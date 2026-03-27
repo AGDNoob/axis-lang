@@ -21,6 +21,7 @@ No new language features in this release. Just making the existing ones faster.
 AXCC now generates native 32-bit x86 instructions for all integer operations. Since AXIS integers are `i32`, there's no reason to use 64-bit encoding — the 32-bit form is shorter, faster to decode, and implicitly zero-extends the upper 32 bits.
 
 **What changed:**
+
 - **`mov`** — 5-byte encoding (`mov r32, imm32`) instead of 10-byte (`movabs r64, imm64`)
 - **`add`, `sub`, `imul`, `idiv`, `cmp`** — 32-bit operand size, no REX.W prefix
 - **`cdq`** replaces `cqo` — sign-extends EAX → EDX:EAX (32-bit) instead of RAX → RDX:RAX (128-bit)
@@ -49,6 +50,7 @@ Six new optimization passes have been added to the AXCC pipeline, bringing the t
 - **Redundant Instruction Elimination** — Post-emission pass that removes instructions whose results are immediately overwritten or never used.
 
 The full AXCC optimizer pipeline (in order):
+
 1. Dead Code Elimination
 2. Constant Folding & Propagation
 3. Copy Propagation *(new)*
@@ -101,12 +103,12 @@ Three of four benchmarks are within 11% of GCC `-O0`. GCD Stress now **beats GCC
 
 #### Binary Size
 
-| Benchmark          | AXCC    | GCC `-O0` | Ratio               |
-|--------------------|---------|-----------|----------------------|
-| Recursive Fibonacci| 2.0 KB  | 59.6 KB   | **30× smaller**      |
-| Prime Count        | 3.0 KB  | 59.6 KB   | **20× smaller**      |
-| Nested Loops       | 2.5 KB  | 59.6 KB   | **24× smaller**      |
-| GCD Stress         | 3.0 KB  | 59.6 KB   | **20× smaller**      |
+| Benchmark | AXCC | GCC `-O0` | Ratio |
+| --- | --- | --- | --- |
+| Recursive Fibonacci | 2.0 KB | 59.6 KB | **30× smaller** |
+| Prime Count | 3.0 KB | 59.6 KB | **20× smaller** |
+| Nested Loops | 2.5 KB | 59.6 KB | **24× smaller** |
+| GCD Stress | 3.0 KB | 59.6 KB | **20× smaller** |
 
 ---
 
@@ -117,14 +119,14 @@ Three of four benchmarks are within 11% of GCC `-O0`. GCD Stress now **beats GCC
 ### Critical
 
 | ID | File | Description |
-|----|------|-------------|
+| --- | --- | --- |
 | XU-01 | `x64.c` | **Parameter offset for argument 5+ was wrong** — `16 + i*8` instead of `16 + (i-4)*8`. Functions with 5+ arguments read garbage from the stack. |
 | L1 | `lexer.c` | **Indent stack overflow only protected by `assert()`** — in release builds (NDEBUG), no bounds check → buffer overflow. |
 
 ### High
 
 | ID | File | Description |
-|----|------|-------------|
+| --- | --- | --- |
 | IR1 | `irgen.c` | Logical NOT returned operand size instead of 1 byte — garbage in upper bytes of boolean result. |
 | IR2 | `irgen.c` | Comparisons (`==`, `!=`, `<`, `>`, `<=`, `>=`) returned operand size instead of 1 byte — wrong result size. |
 | L6 | `lexer.c` | `strtoull(buf, NULL, 0)` didn't recognize `0b` prefix — all binary literals evaluated to 0. |
@@ -139,7 +141,7 @@ Three of four benchmarks are within 11% of GCC `-O0`. GCD Stress now **beats GCC
 ### Medium
 
 | ID | File | Description |
-|----|------|-------------|
+| --- | --- | --- |
 | PE2 | `pe.c` | `.rdata` section had WRITE flag — W^X violation (security). |
 | L8 | `lexer.c` | Mixed tabs/spaces in indentation not detected — unpredictable indent behavior. |
 | L9 | `lexer.c` | Tab character incremented column by 1 only — wrong error positions when using tabs. |
