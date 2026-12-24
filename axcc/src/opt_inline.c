@@ -114,6 +114,17 @@ static bool is_leaf_func(const IRFunc *fn)
     return true;
 }
 
+static bool calls_itself(const IRFunc *fn)
+{
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_CALL && ins->src1.kind == OPER_FUNC &&
+            fn->name && strcmp(ins->src1.func_name, fn->name) == 0)
+            return true;
+    }
+    return false;
+}
+
 bool has_complex_params(const IRFunc *fn)
 {
     for (int i = 0; i < fn->param_count; i++) {
@@ -183,6 +194,8 @@ static bool inline_in_func(IRFunc *fn, const FuncMap *fmap)
         if (!callee) continue;
         if (callee->instr_count == 0) continue;
         if (has_complex_params(callee)) continue;
+        /* Its body would bring the same call back, again and again */
+        if (calls_itself(callee)) continue;
 
         /* Inline-once: single-call functions get a much larger threshold
          * and may contain side-effects (CALL, WRITE, etc.) */
