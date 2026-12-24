@@ -111,6 +111,19 @@ jobs:
           & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 axis-installer.nsi
           Get-Item axis-installer.exe
 
+      - name: Test installer
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\AXIS test"
+          Start-Process installer\axis-installer.exe -ArgumentList "/S", "/D=$dir" -Wait
+          & "$dir\axis.exe" --version
+          Set-Content hello.axis "mode script`nwriteln(`"it works`")"
+          $out = & "$dir\ax.bat" hello.axis
+          if ("$out" -ne "it works") { throw "Installed compiler printed: $out" }
+          Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait
+          Start-Sleep 5   # the uninstaller goes on in a copy of itself
+          if (Test-Path "$dir\axis.exe") { throw "Uninstaller left files behind" }
+
       - uses: actions/upload-artifact@v7
         with:
           name: axis-installer

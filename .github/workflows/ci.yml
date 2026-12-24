@@ -39,6 +39,13 @@ jobs:
       - name: Run full test suite (O0..Os)
         run: python3 .github/scripts/run_tests.py
 
+      - name: Test the Linux installer
+        if: matrix.cc == 'gcc'
+        run: |
+          cat installer/install-linux.sh | AXIS_INSTALL_DIR="$RUNNER_TEMP/axis" bash
+          printf 'mode script\nwriteln("it works")\n' > hello.axis
+          test "$("$RUNNER_TEMP/axis/ax" hello.axis)" = "it works"
+
   # ============================================================
   # Linux: the same tests with a compiler that stops at memory
   # errors and undefined behaviour in its own code
