@@ -130,7 +130,7 @@ static bool at_import(Parser *p)
 {
     Token *next = peek(p, 1);
     if (!at_name(p, 0, "import") || !next) return false;
-    if (next->type == TOK_DOT)  return peek(p, 2)->type == TOK_SLASH;
+    if (next->type == TOK_DOT)  return peek(p, 2)->type != TOK_IDENT;
     if (next->type == TOK_STAR) return at_name(p, 2, "from");
     return is_word(next) || next->type == TOK_DOTDOT ||
            next->type == TOK_SLASH || next->type == TOK_STRING_LIT ||
