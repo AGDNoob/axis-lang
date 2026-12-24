@@ -1,0 +1,21 @@
+// ERROR: Cannot assign to const member 'id' of 'Item'
+mode compile
+
+Item: field:
+    const id: i32 = 4
+    const tags: (i32; 2)
+    count: i32
+
+const Fixed: field:
+    x: i32
+
+Box: field:
+    f: Fixed
+    const inner: field:
+        n: i32
+
+func main() -> i32:
+    i: Item
+    i.count = 1
+    i.id = 5
+    return 0

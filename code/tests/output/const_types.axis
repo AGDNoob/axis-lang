@@ -1,0 +1,62 @@
+// OUTPUT: 1
+// OUTPUT: 9
+// OUTPUT: 4 5
+// OUTPUT: 7 8
+// OUTPUT: 9 2
+// OUTPUT: 3
+// OUTPUT: 30
+mode compile
+
+const Color: enum:
+    Red
+    const Green
+    Blue
+
+const Origin: field:
+    x: i32 = 9
+    y: i32
+
+Item: field:
+    const id: i32 = 4
+    count: i32
+
+Game: field:
+    const limits: field:
+        low: i32 = 7
+        high: i32 = 8
+    home: Origin
+    score: i32
+
+func add(update i: Item, n: i32):
+    i.count += n
+
+func main() -> i32:
+    c: Color = Color.Green
+    writeln(c)
+    o: Origin
+    writeln(o.x)
+
+    i: Item
+    i.count = 2
+    add(i, 3)
+    write(i.id)
+    write(" ")
+    writeln(i.count)
+
+    g: Game
+    write(g.limits.low)
+    write(" ")
+    writeln(g.limits.high)
+    g.score = 2
+    write(g.home.x)
+    write(" ")
+    writeln(g.score)
+
+    // the constructor and copies set const members once
+    k: Item = Item(3, 1)
+    l: Item = copy k
+    writeln(l.id)
+    list: (Item; 2)
+    list[1].count = 30
+    writeln(list[1].count)
+    return 0

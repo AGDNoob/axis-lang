@@ -1182,10 +1182,18 @@ static void parse_field_members(Parser *p, ASTFieldMember **out, int *out_count)
         (*out)[i] = *(ASTFieldMember *)members.items[i];
 }
 
+static bool skip_const(Parser *p)
+{
+    if (!match(p, TOK_CONST)) return false;
+    advance(p);
+    return true;
+}
+
 static ASTFieldMember parse_field_member(Parser *p)
 {
     ASTFieldMember m;
     memset(&m, 0, sizeof(m));
+    m.is_const = skip_const(p);
     m.loc  = loc(p);
     m.name = expect(p, TOK_IDENT)->str_val;
     expect(p, TOK_COLON);
@@ -1314,6 +1322,7 @@ static ASTEnumDef parse_enum_def(Parser *p)
         if (match(p, TOK_NEWLINE)) { advance(p); continue; }
 
         ASTEnumVariant *v = ARENA_NEW(p->arena, ASTEnumVariant);
+        skip_const(p);  /* allowed, but a variant never changes anyway */
         v->loc  = loc(p);
         v->name = expect(p, TOK_IDENT)->str_val;
         v->has_value = false;
@@ -1426,25 +1435,27 @@ ASTProgram *parser_parse(Parser *p)
             continue;
         }
 
-        /* Field or enum definition: Ident : field/enum : ... */
-        if (match(p, TOK_IDENT)) {
-            Token *nxt  = peek(p, 1);
-            Token *nxt2 = peek(p, 2);
-            if (nxt && nxt->type == TOK_COLON && nxt2) {
-                if (nxt2->type == TOK_FIELD) {
+        /* Field or enum definition: [const] Ident : field/enum : ... */
+        {
+            bool   is_const = match(p, TOK_CONST);
+            Token *name = peek(p, is_const), *colon = peek(p, is_const + 1);
+            Token *kind = peek(p, is_const + 2);
+            if (name && name->type == TOK_IDENT &&
+                colon && colon->type == TOK_COLON &&
+                kind && (kind->type == TOK_FIELD || kind->type == TOK_ENUM)) {
+                skip_const(p);
+                if (kind->type == TOK_FIELD) {
                     ASTFieldDef *fd = ARENA_NEW(p->arena, ASTFieldDef);
                     *fd = parse_field_def(p);
+                    fd->is_const = is_const;
                     ptrvec_push(&fields, fd, p->arena);
-                    skip_newlines(p);
-                    continue;
-                }
-                if (nxt2->type == TOK_ENUM) {
+                } else {
                     ASTEnumDef *ed = ARENA_NEW(p->arena, ASTEnumDef);
                     *ed = parse_enum_def(p);
                     ptrvec_push(&enums, ed, p->arena);
-                    skip_newlines(p);
-                    continue;
                 }
+                skip_newlines(p);
+                continue;
             }
         }
 

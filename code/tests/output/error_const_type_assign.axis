@@ -1,0 +1,21 @@
+// ERROR: Cannot assign a new value of type 'Item': it has const members
+mode compile
+
+Item: field:
+    const id: i32 = 4
+    const tags: (i32; 2)
+    count: i32
+
+const Fixed: field:
+    x: i32
+
+Box: field:
+    f: Fixed
+    const inner: field:
+        n: i32
+
+func main() -> i32:
+    i: Item
+    k: Item
+    i = k
+    return 0
