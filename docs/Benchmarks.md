@@ -24,8 +24,7 @@ are out of scope for this release.
 
 ### v1.3.0 Results
 
-AXCC v1.3.0 runs up to 32 optimisation passes at `-O3`; benchmarks here are
-compiled at the default `-O2` level. All integer operations are emitted as
+The benchmarks here are compiled at the default `-O2` level. All integer operations are emitted as
 native 32-bit instructions where the source type is `i32`.
 
 | Benchmark                      | AXCC `-O2` | GCC `-O0` |
@@ -394,13 +393,15 @@ The entire AXCC toolchain — compiler, assembler, linker, PE/ELF generator — 
 
 ## Notes
 
-- AXCC v1.3.0 runs up to 32 optimisation passes at `-O3` (dead-code elimination,
+- AXCC runs many optimisation passes (dead-code elimination,
   constant folding and propagation, copy propagation, function inlining, LICM,
-  loop unrolling, linear-scan register allocation, strength reduction,
+  linear-scan register allocation, strength reduction,
   register-aware instruction selection, CMP+Branch fusion, IR load/store
   elimination, x64 spill/reload caching, peephole optimisation, redundant
   instruction elimination, and others). Benchmarks in this document were
   compiled at `-O2`, which is the default.
+- v1.3.1 removed several passes that changed what programs do. The four
+  compile-mode benchmarks run at the same speed as before.
 - Script-mode timings include the overhead of loading the cached binary from
   disk and executing it as a child process. First-run compilation time is
   excluded; the cache was pre-warmed before measurement.
