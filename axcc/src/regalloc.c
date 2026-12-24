@@ -623,7 +623,9 @@ void regalloc_prepare(RegAlloc *ra, const IRFunc *fn, InstrInfo *info,
     build_ranges(ra, &flow, &crossing);
     for (int i = 0; i < entry_count; i++) {
         LiveClass *c = &ra->classes[entry[i].temp];
-        if (!c->ranges) add_range(ra, c, POS_ENTRY, POS_ENTRY + 1);
+        /* Also a parameter that is not needed arrives in a register */
+        if (!c->ranges || c->ranges->from != POS_ENTRY)
+            add_range(ra, c, POS_ENTRY, POS_ENTRY + 1);
         c->cost += 1;
     }
     coalesce(ra, &flow);

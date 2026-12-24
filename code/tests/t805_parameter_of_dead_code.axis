@@ -1,0 +1,33 @@
+// INPUT: 1
+// OUTPUT: 31
+// OUTPUT: 8
+// OUTPUT: 62
+// OUTPUT: 16
+mode compile
+
+// The code after the first return is never reached, but it is the only one
+// that needs the old value of b
+func step(update a: i8, update b: i8, k: i8, z: i32) -> i8:
+    a += k
+    when ((z - z) % 1025) == 0:
+        b = -(a << 3)
+        return a
+    when ((-a) >> b) < ((b & a) >> b):
+        a += 1
+    b = ((k | a) * (a | 1)) % 20
+    a = -(-(-a))
+    return -b
+
+func main() -> i32:
+    z: i32 = input()
+    x: i8 = 31
+    x += z
+    y: i8 = -63
+    for i in range(0, 1):
+        x = step(x, y, -1, z)
+    writeln(x)
+    writeln(y)
+    x = step(x, y, x, z)
+    writeln(x)
+    writeln(y)
+    return 0
