@@ -6,11 +6,11 @@
  *
  * Architecture:
  *   Tier 1 – SSA Construction  (CFG, Dominators, Phi Insertion, Renaming)
- *   Tier 2 – Scalar Opts       (SCCP, ADCE, GVN, Copy Prop, Phi Elim)
- *   Tier 3 – Loop Opts         (LICM, Unrolling, IV Simp, Strength Red, Rotation)
- *   Tier 4 – Lowering / ISel   (Addr Mode Selection, Instruction Scheduling)
- *   Tier 5 – Register Alloc    (SSA Linear Scan, Live Range Split, Phi Decon)
- *   Tier 6 – Post-RA           (Peephole, RIE, Branch Relaxation, NOP Align)
+ *   Tier 2 – Scalar Opts       (SCCP, Copy Prop, GVN, Phi Elim, ADCE)
+ *   Tier 3 – Loop Opts         (LICM)
+ *   Tier 4 – Lowering          (Instruction Scheduling)
+ *   Tier 5 – Flat-IR passes    (axis_opt.h)
+ *   Tier 6 – Final             (Peephole, Branch Relaxation, Scheduling)
  *
  * The SSA pass operates between IR generation and x64 code generation:
  *   AST → IRGen → [SSA Construction → SSA Opts → SSA Destruction] → x64
@@ -26,11 +26,11 @@
  * ═════════════════════════════════════════════════════════════ */
 
 typedef enum {
-    OPT_O0,    /* No SSA, opt_constfold + opt_dce                  */
-    OPT_O1,    /* SSA + Scalar + Inlining + flat-IR + Post-RA     */
-    OPT_O2,    /* All 32 passes: GVN, Loop Opts, Unroll, Sched    */
-    OPT_O3,    /* Same as O2 with more aggressive thresholds      */
-    OPT_Os,    /* Like O2 but no unroll – smallest code           */
+    OPT_O0,    /* No SSA, only opt_dce                            */
+    OPT_O1,    /* SSA, inlining and flat-IR passes                */
+    OPT_O2,    /* Same as O1                                      */
+    OPT_O3,    /* Same as O1 with more inlining                   */
+    OPT_Os,    /* Same as O1                                      */
 } OptLevel;
 
 /* ═════════════════════════════════════════════════════════════
@@ -191,37 +191,15 @@ void ssa_phi_elim(SSAFunc *sf);
 /* SSA Loop-Invariant Code Motion */
 void ssa_licm(SSAFunc *sf);
 
-/* SSA Loop Unrolling (2× unroll) */
-void ssa_unroll(SSAFunc *sf);
-
-/* Induction Variable Simplification */
-void ssa_iv_simplify(SSAFunc *sf);
-
-/* Loop Strength Reduction – MUL with IV → ADD chain */
-void ssa_loop_strength_reduce(SSAFunc *sf);
-
-/* Loop Rotation – while → do-while transformation */
-void ssa_loop_rotate(SSAFunc *sf);
-
 /* ═════════════════════════════════════════════════════════════
- * Tier 4 – Lowering & Instruction Selection
+ * Tier 4 – Lowering
  * ═════════════════════════════════════════════════════════════ */
-
-/* Address Mode Selection: fold base+index*scale patterns */
-void ssa_addr_mode_select(SSAFunc *sf);
 
 /* Instruction Scheduling: reduce pipeline stalls */
 void ssa_insn_schedule(SSAFunc *sf);
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 5 – Register Allocation (SSA-aware)
- * ═════════════════════════════════════════════════════════════ */
-
-/* SSA Live Range Splitting: split long-lived temps at loop boundaries */
-void ssa_live_range_split(SSAFunc *sf);
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 6 – Post-RA Optimizations
+ * Tier 6 – Final passes on the flat IR
  * ═════════════════════════════════════════════════════════════ */
 
 /* Post-RA Peephole: x64 instruction-level patterns */
@@ -229,9 +207,6 @@ void ssa_post_peephole(IRFunc *fn);
 
 /* Branch Relaxation: shorten branches where possible */
 void ssa_branch_relax(IRFunc *fn);
-
-/* NOP Alignment: align hot loop headers to 16- or 32-byte boundaries */
-void ssa_nop_align(IRFunc *fn);
 
 /* Post-RA Scheduling: reduce stalls after register assignment */
 void ssa_post_schedule(IRFunc *fn);
@@ -241,7 +216,7 @@ void ssa_post_schedule(IRFunc *fn);
  * ═════════════════════════════════════════════════════════════ */
 
 /* Run the complete SSA optimization pipeline on an IRProgram.
- * Uses the given OptLevel to decide which passes to enable. */
+ * OptLevel decides how often functions are inlined. */
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose);
 
 #endif /* AXIS_SSA_H */
