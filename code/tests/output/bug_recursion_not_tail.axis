@@ -1,0 +1,23 @@
+// OUTPUT: 11
+// OUTPUT: 12
+mode compile
+
+// A recursive call whose result is still used after it returns
+func alternate(n: i32, x: u8, y: u8) -> u8:
+    when n <= 0:
+        return x
+    return alternate(n - 2, y, x) + y
+
+func first(copy a: i32, copy b: i32, c: u8) -> i32:
+    return a
+
+func walk(n: i32, x: i32, y: u8) -> i32:
+    when n <= 0:
+        return 3
+    return walk(n - 2, first(x - n, n, y), y) + x
+
+func main() -> i32:
+    one: u8 = 1
+    writeln(alternate(19, one, one))
+    writeln(walk(3, 6, one))
+    return 0

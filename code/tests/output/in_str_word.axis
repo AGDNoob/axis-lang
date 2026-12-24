@@ -1,0 +1,8 @@
+// INPUT: Alice
+// OUTPUT: Alice
+mode compile
+
+func main() -> i32:
+    s: str = input()
+    writeln(s)
+    return 0

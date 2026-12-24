@@ -1,0 +1,6 @@
+// INPUT: 3
+// OUTPUT: n? 3
+mode script
+
+x: i32 = input("n? ")
+writeln(x)

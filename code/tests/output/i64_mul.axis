@@ -1,0 +1,8 @@
+// OUTPUT: 9000000000000000000
+mode compile
+
+func main() -> i32:
+    a: i64 = 3000000000
+    b: i64 = copy a
+    writeln(a * b)
+    return 0

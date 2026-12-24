@@ -1,0 +1,40 @@
+// OUTPUT: -6
+// OUTPUT: 306783371
+// OUTPUT: -74051160
+// OUTPUT: -61356675
+// OUTPUT: 0
+// OUTPUT: -1
+// OUTPUT: -5
+// OUTPUT: 613566756
+// OUTPUT: 142807663
+// OUTPUT: -536870911
+mode compile
+
+func big() -> i32:
+    v: i32 = 2147483645
+    return v
+
+func low() -> i32:
+    v: i32 = -2147483645
+    return v
+
+func huge() -> u32:
+    v: u32 = 4294967295
+    return v
+
+func odd() -> i32:
+    v: i32 = -1866180229
+    return v * v
+
+func main() -> i32:
+    writeln(odd() % -7)
+    writeln(big() / 7 - 6)
+    writeln(low() / 29)
+    writeln(low() / 35)
+    writeln(low() / 2147483647)
+    writeln((low() / 8) / 268435455)
+    writeln(low() % 8)
+    writeln(huge() / 7)
+    writeln(huge() / 30 - 357913)
+    writeln(low() / 4)
+    return 0

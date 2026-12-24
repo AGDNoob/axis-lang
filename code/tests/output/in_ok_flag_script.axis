@@ -1,0 +1,9 @@
+// INPUT: 5
+// OUTPUT: ok
+mode script
+
+x: i32 = input()
+when x_input_failed():
+    writeln("bad")
+else:
+    writeln("ok")

@@ -1,0 +1,6 @@
+// INPUT: Alice
+// OUTPUT: Alice
+mode script
+
+s: str = input()
+writeln(s)

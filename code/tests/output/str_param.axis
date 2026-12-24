@@ -1,0 +1,14 @@
+// OUTPUT: Hi Bob
+// OUTPUT: a!
+mode compile
+
+func greet(n: str):
+    writeln("Hi " + n)
+
+func mk(n: str) -> str:
+    return n + "!"
+
+func main() -> i32:
+    greet("Bob")
+    writeln(mk("a"))
+    return 0

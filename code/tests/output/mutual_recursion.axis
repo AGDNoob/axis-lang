@@ -1,0 +1,20 @@
+// OUTPUT: 6
+// OUTPUT: 106
+// OUTPUT: 107
+mode compile
+
+func ping(n: i32) -> i32:
+    when n <= 0:
+        return 0
+    return pong(n - 1) + 1
+
+func pong(n: i32) -> i32:
+    when n <= 0:
+        return 100
+    return ping(n - 1) + 1
+
+func main() -> i32:
+    writeln(ping(6))
+    writeln(pong(6))
+    writeln(ping(7))
+    return 0

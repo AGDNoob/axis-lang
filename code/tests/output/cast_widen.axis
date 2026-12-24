@@ -1,0 +1,12 @@
+// OUTPUT: -1000
+// OUTPUT: 4294967295
+mode compile
+
+func main() -> i32:
+    x: i32 = -1000
+    w: i64 = copy x as i64
+    writeln(w)
+    y: u32 = 4294967295
+    z: u64 = copy y as u64
+    writeln(z)
+    return 0

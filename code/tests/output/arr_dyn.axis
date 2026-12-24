@@ -1,0 +1,12 @@
+// OUTPUT: 30
+mode compile
+
+func main() -> i32:
+    a: (i32; 5)
+    for i in range(0, 5):
+        a[i] = i * i
+    s: i32 = 0
+    for i in range(0, 5):
+        s += a[i]
+    writeln(s)
+    return 0

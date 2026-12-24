@@ -1,0 +1,23 @@
+// OUTPUT: 255
+// OUTPUT: -1
+// OUTPUT: 65535
+// OUTPUT: 7
+mode compile
+
+S: field:
+    a: u8 = 0
+    b: i8 = 0
+    c: u16 = 0
+    d: i64 = 0
+
+func main() -> i32:
+    p: S
+    p.a = 255
+    p.b = -1
+    p.c = 65535
+    p.d = 7
+    writeln(p.a)
+    writeln(p.b)
+    writeln(p.c)
+    writeln(p.d)
+    return 0

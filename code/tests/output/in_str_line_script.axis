@@ -1,0 +1,6 @@
+// INPUT: Hello big World
+// OUTPUT: Hello big World
+mode script
+
+s: str = input()
+writeln(s)

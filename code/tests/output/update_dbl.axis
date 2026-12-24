@@ -1,0 +1,11 @@
+// OUTPUT: 10
+mode compile
+
+func double(update x: i32):
+    x = x * 2
+
+func main() -> i32:
+    v: i32 = 5
+    double(v)
+    writeln(v)
+    return 0

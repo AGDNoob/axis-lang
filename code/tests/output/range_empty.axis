@@ -1,0 +1,8 @@
+// OUTPUT: d
+mode compile
+
+func main() -> i32:
+    for i in range(5, 5):
+        writeln(i)
+    writeln("d")
+    return 0

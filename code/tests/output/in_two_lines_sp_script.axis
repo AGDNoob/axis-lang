@@ -1,0 +1,10 @@
+// INPUT: one two
+// INPUT: three four
+// OUTPUT: one two
+// OUTPUT: three four
+mode script
+
+a: str = input()
+b: str = input()
+writeln(a)
+writeln(b)

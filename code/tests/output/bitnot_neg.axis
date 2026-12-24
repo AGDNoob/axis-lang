@@ -1,0 +1,9 @@
+// OUTPUT: -5
+// OUTPUT: 5
+mode compile
+
+func main() -> i32:
+    a: i32 = 5
+    writeln(-a)
+    writeln(-(-a))
+    return 0

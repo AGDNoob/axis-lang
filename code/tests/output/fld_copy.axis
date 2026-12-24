@@ -1,0 +1,16 @@
+// OUTPUT: 100
+// OUTPUT: 999
+mode compile
+
+Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+func main() -> i32:
+    a: Vec2
+    a.x = 100
+    b: Vec2 = copy a
+    b.x = 999
+    writeln(a.x)
+    writeln(b.x)
+    return 0

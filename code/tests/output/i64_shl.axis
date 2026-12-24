@@ -1,0 +1,7 @@
+// OUTPUT: 1099511627776
+mode compile
+
+func main() -> i32:
+    a: i64 = 1
+    writeln(a << 40)
+    return 0

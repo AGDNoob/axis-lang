@@ -1,0 +1,4 @@
+// OUTPUT: 100%d %s %n
+mode script
+
+writeln("100%d %s %n")

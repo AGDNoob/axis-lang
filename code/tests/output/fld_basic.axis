@@ -1,0 +1,15 @@
+// OUTPUT: 100
+// OUTPUT: 200
+mode compile
+
+Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+func main() -> i32:
+    p: Vec2
+    p.x = 100
+    p.y = 200
+    writeln(p.x)
+    writeln(p.y)
+    return 0

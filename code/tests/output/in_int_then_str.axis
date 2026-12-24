@@ -1,0 +1,12 @@
+// INPUT: 7
+// INPUT: abc def
+// OUTPUT: 7
+// OUTPUT: abc def
+mode compile
+
+func main() -> i32:
+    a: i32 = input()
+    b: str = input()
+    writeln(a)
+    writeln(b)
+    return 0

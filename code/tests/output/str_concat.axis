@@ -1,0 +1,11 @@
+// OUTPUT: Hello, World
+// OUTPUT: Hello, World!
+mode compile
+
+func main() -> i32:
+    a: str = "Hello, "
+    b: str = "World"
+    c: str = a + b
+    writeln(c)
+    writeln(a + b + "!")
+    return 0

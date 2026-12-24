@@ -1,0 +1,13 @@
+// OUTPUT: 7
+// OUTPUT: -3
+mode compile
+
+D: field:
+    a: i32 = 7
+    b: i64 = -3
+
+func main() -> i32:
+    p: D
+    writeln(p.a)
+    writeln(p.b)
+    return 0

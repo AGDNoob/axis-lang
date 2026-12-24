@@ -1,0 +1,12 @@
+// OUTPUT: Hi Bob
+// OUTPUT: a!
+mode script
+
+func greet(n: str):
+    writeln("Hi " + n)
+
+func mk(n: str) -> str:
+    return n + "!"
+
+greet("Bob")
+writeln(mk("a"))

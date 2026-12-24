@@ -1,0 +1,10 @@
+// INPUT: first
+// INPUT: second
+// OUTPUT: first
+// OUTPUT: second
+mode script
+
+a: str = input()
+b: str = input()
+writeln(a)
+writeln(b)

@@ -1,0 +1,16 @@
+// OUTPUT: green
+// OUTPUT: notred
+mode compile
+
+Color: enum:
+    Red
+    Green
+    Blue
+
+func main() -> i32:
+    c: Color = Color.Green
+    when c == Color.Green:
+        writeln("green")
+    when c != Color.Red:
+        writeln("notred")
+    return 0

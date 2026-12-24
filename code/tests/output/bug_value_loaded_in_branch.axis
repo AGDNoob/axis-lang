@@ -1,0 +1,17 @@
+// OUTPUT: 5
+// OUTPUT: 2
+mode compile
+
+// "index" is first read inside a branch that does not run
+func pick(index: i32, values: (u32; 8)) -> i8:
+    limit: i8 = 2
+    when limit >= 124:
+        when 1 > values[index]:
+            writeln("no")
+    writeln(index)
+    return limit
+
+func main() -> i32:
+    values: (u32; 8)
+    writeln(pick(5, values))
+    return 0

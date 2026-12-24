@@ -1,0 +1,8 @@
+// OUTPUT: 44
+mode compile
+
+func main() -> i32:
+    y: i32 = 300
+    update y as i8
+    writeln(y)
+    return 0

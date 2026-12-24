@@ -1,0 +1,26 @@
+// OUTPUT: false
+// OUTPUT: true
+// OUTPUT: false
+// OUTPUT: 9281908373664045968
+// OUTPUT: 9
+// OUTPUT: 10
+mode compile
+
+// Of two numbers, the one that needs more room decides the type
+func main() -> i32:
+    writeln(1 > 9281908373664045968)
+    writeln(9281908373664045968 > 1)
+    one: u64 = 1
+    writeln(one > 9281908373664045968)
+    writeln(9281908373664045968)
+    c: i32 = 0
+    for i in range(4294967290, 4294967299):
+        c += 1
+    writeln(c)
+    c = 0
+    for i in range(0, 4294967299):
+        c += 1
+        when c > 9:
+            stop
+    writeln(c)
+    return 0

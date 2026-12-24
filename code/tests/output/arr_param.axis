@@ -1,0 +1,13 @@
+// OUTPUT: 6
+mode compile
+
+func sum(a: (i32; 3)) -> i32:
+    s: i32 = 0
+    for x in a:
+        s += x
+    return s
+
+func main() -> i32:
+    a: (i32; 3) = [1, 2, 3]
+    writeln(sum(a))
+    return 0

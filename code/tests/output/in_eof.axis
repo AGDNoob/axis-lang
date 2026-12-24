@@ -1,0 +1,10 @@
+// OUTPUT: bad
+mode compile
+
+func main() -> i32:
+    x: i32 = input()
+    when x_input_failed():
+        writeln("bad")
+    else:
+        writeln("ok")
+    return 0

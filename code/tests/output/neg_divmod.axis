@@ -1,0 +1,14 @@
+// OUTPUT: -3
+// OUTPUT: -1
+// OUTPUT: -3
+// OUTPUT: 1
+mode compile
+
+func main() -> i32:
+    a: i32 = -7
+    b: i32 = 2
+    writeln(a / b)
+    writeln(a % b)
+    writeln(7 / -2)
+    writeln(7 % -2)
+    return 0

@@ -1,0 +1,6 @@
+// OUTPUT:
+// OUTPUT: x
+mode script
+
+writeln("")
+writeln("x")

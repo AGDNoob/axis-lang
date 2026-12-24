@@ -1,0 +1,10 @@
+// OUTPUT: Al
+// OUTPUT: Bo
+// OUTPUT: Cy
+// OUTPUT: Bo
+mode script
+
+n: (str; 3) = ["Al", "Bo", "Cy"]
+for x in n:
+    writeln(x)
+writeln(n[1])

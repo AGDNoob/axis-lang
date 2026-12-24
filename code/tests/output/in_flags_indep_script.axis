@@ -1,0 +1,10 @@
+// INPUT: x
+// INPUT: 5
+// OUTPUT: true
+// OUTPUT: false
+mode script
+
+a: i32 = input()
+b: i32 = input()
+writeln(a_input_failed())
+writeln(b_input_failed())

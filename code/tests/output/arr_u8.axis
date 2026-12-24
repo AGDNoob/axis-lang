@@ -1,0 +1,11 @@
+// OUTPUT: 0
+// OUTPUT: 127
+// OUTPUT: 200
+// OUTPUT: 255
+mode compile
+
+func main() -> i32:
+    a: (u8; 4) = [0, 127, 200, 255]
+    for x in a:
+        writeln(x)
+    return 0

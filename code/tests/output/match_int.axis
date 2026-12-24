@@ -1,0 +1,17 @@
+// OUTPUT: other
+// OUTPUT: one
+// OUTPUT: two
+// OUTPUT: other
+// OUTPUT: other
+mode compile
+
+func main() -> i32:
+    for x in range(0, 5):
+        match x:
+            1:
+                writeln("one")
+            2:
+                writeln("two")
+            _:
+                writeln("other")
+    return 0

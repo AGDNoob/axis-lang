@@ -1,0 +1,12 @@
+// OUTPUT: 65280
+// OUTPUT: 240
+// OUTPUT: 1000000
+// OUTPUT: -255
+mode compile
+
+func main() -> i32:
+    writeln(0xFF_00)
+    writeln(0b1111_0000)
+    writeln(1_000_000)
+    writeln(-0xFF)
+    return 0

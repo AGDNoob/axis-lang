@@ -1,0 +1,11 @@
+// OUTPUT: m1
+mode compile
+
+func main() -> i32:
+    x: i32 = -1
+    match x:
+        -1:
+            writeln("m1")
+        _:
+            writeln("o")
+    return 0

@@ -1,0 +1,9 @@
+// OUTPUT: 123456
+mode compile
+
+func f(a: i32, b: i32, c: i32, d: i32, e: i32, g: i32) -> i32:
+    return a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + g
+
+func main() -> i32:
+    writeln(f(1, 2, 3, 4, 5, 6))
+    return 0

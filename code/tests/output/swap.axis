@@ -1,0 +1,16 @@
+// OUTPUT: 2
+// OUTPUT: 1
+mode compile
+
+func swap(update a: i32, update b: i32):
+    temp: i32 = copy a
+    a = copy b
+    b = copy temp
+
+func main() -> i32:
+    x: i32 = 1
+    y: i32 = 2
+    swap(x, y)
+    writeln(x)
+    writeln(y)
+    return 0

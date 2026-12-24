@@ -1,0 +1,12 @@
+// OUTPUT: on
+mode compile
+
+S: enum u8:
+    Off
+    On
+
+func main() -> i32:
+    s: S = S.On
+    when s == S.On:
+        writeln("on")
+    return 0

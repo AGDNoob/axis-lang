@@ -1,0 +1,16 @@
+// OUTPUT: 0
+// OUTPUT: 12
+mode compile
+
+// The compiler crashed while turning the last call into a jump
+func shuffle(n: i32, x: u16, y: i32) -> u16:
+    when n <= 0:
+        return x + x
+    v: i32 = copy y
+    a: (i32; 8) = [-7, -8, 12, 3, 2147483647, 12, -6, 6]
+    return shuffle(n - 2, (x % ((x & 15) + 1)) - (x / ((x & 15) + 1)), (v & y) + (y >> 27))
+
+func main() -> i32:
+    writeln(shuffle(3, 5, 7) - shuffle(3, 5, 7))
+    writeln(shuffle(0, 6, 7))
+    return 0

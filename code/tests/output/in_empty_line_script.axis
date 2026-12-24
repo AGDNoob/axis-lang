@@ -1,0 +1,10 @@
+// INPUT:
+// INPUT: x
+// OUTPUT: []
+// OUTPUT: [x]
+mode script
+
+a: str = input()
+b: str = input()
+writeln("[" + a + "]")
+writeln("[" + b + "]")

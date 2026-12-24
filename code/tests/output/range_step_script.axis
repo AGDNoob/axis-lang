@@ -1,0 +1,8 @@
+// OUTPUT: 0
+// OUTPUT: 3
+// OUTPUT: 6
+// OUTPUT: 9
+mode script
+
+for i in range(0, 10, 3):
+    writeln(i)

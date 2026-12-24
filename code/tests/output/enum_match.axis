@@ -1,0 +1,18 @@
+// OUTPUT: b
+mode compile
+
+Color: enum:
+    Red
+    Green
+    Blue
+
+func main() -> i32:
+    c: Color = Color.Blue
+    match c:
+        Color.Red:
+            writeln("r")
+        Color.Green:
+            writeln("g")
+        Color.Blue:
+            writeln("b")
+    return 0

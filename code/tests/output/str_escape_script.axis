@@ -1,0 +1,8 @@
+// OUTPUT: a	b
+// OUTPUT: q"q
+// OUTPUT: b\s
+mode script
+
+writeln("a\tb")
+writeln("q\"q")
+writeln("b\\s")

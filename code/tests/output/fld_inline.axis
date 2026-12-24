@@ -1,0 +1,25 @@
+// OUTPUT: A
+// OUTPUT: 3
+// OUTPUT: B
+// OUTPUT: 1
+mode compile
+
+Game: field:
+    home: field:
+        name: str = ""
+        score: i32 = 0
+    away: field:
+        name: str = ""
+        score: i32 = 0
+
+func main() -> i32:
+    g: Game
+    g.home.name = "A"
+    g.home.score = 3
+    g.away.name = "B"
+    g.away.score = 1
+    writeln(g.home.name)
+    writeln(g.home.score)
+    writeln(g.away.name)
+    writeln(g.away.score)
+    return 0
