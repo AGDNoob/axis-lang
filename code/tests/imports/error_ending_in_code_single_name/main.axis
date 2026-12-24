@@ -1,0 +1,7 @@
+// ERROR: write 'len' here, '.axis' only belongs in the import line
+// ERROR AT: main.axis:7
+mode script
+
+import length2 as len, Vec2 from geometry.axis
+
+writeln(geometry.axis.length2(5))

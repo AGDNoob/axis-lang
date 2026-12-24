@@ -159,7 +159,7 @@ The ending is also in the code:
   File "main.axis", line 6
     writeln(geometry.axis.length2(v))
                      ^
-  Error: write 'geometry' without '.axis' here, the ending only belongs in the import line
+  Error: write 'geometry.length2' here, '.axis' only belongs in the import line
 ```
 
 The name is private:

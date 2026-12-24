@@ -156,13 +156,30 @@ static bool at_export(Parser *p)
  * called if ".axis" cannot be something that the file exports. */
 static void reject_ending(Parser *p, const char *file)
 {
+    if (!at_name(p, 1, "axis") || peek(p, 2)->type != TOK_DOT ||
+        peek(p, 3)->type != TOK_IDENT)
+        return;
+    const char *name  = peek(p, 3)->str_val;
+    const char *right = NULL;               /* name of the file in the code */
     for (int i = 0; i < p->import_count; i++) {
-        const char *local = p->imports[i]->local;
-        if (local && strcmp(local, file) == 0) {
+        const ASTImport *imp  = p->imports[i];
+        const char      *last = strrchr(imp->path, '/');
+        last = last ? last + 1 : imp->path;
+        if (imp->local && strcmp(imp->local, file) == 0) {
+            right = file;
+            break;
+        }
+        if (strcmp(last, file) != 0) continue;
+        right = imp->local ? imp->local : file;
+        for (int n = 0; n < imp->name_count; n++) {
+            if (strcmp(imp->names[n].name, name) != 0) continue;
             advance(p);
-            parse_error(p, ENDING_IN_CODE, file);
+            parse_error(p, ENDING_IN_CODE, "", "", imp->names[n].local);
         }
     }
+    if (!right) return;
+    advance(p);
+    parse_error(p, ENDING_IN_CODE, right, ".", name);
 }
 
 static void skip_newlines(Parser *p)
@@ -286,8 +303,7 @@ static ASTTypeNode *parse_type_node(Parser *p)
         n->simple.name = cur(p)->str_val;
         advance(p);
         if (match(p, TOK_DOT)) {        /* file.Type */
-            if (at_name(p, 1, "axis") && peek(p, 2)->type == TOK_DOT)
-                reject_ending(p, n->simple.name);
+            reject_ending(p, n->simple.name);
             advance(p);
             n->simple.file = n->simple.name;
             n->simple.name = expect(p, TOK_IDENT)->str_val;
@@ -543,10 +559,9 @@ static ASTExpr *parse_postfix(Parser *p)
             n->index.index = idx;
             e = n;
         } else { /* TOK_DOT */
-            if (e->kind == EXPR_IDENT && at_name(p, 1, "axis") &&
-                peek(p, 2)->type == TOK_DOT && peek(p, 3)->type == TOK_IDENT &&
-                (peek(p, 4)->type == TOK_LPAREN ||
-                 peek(p, 4)->type == TOK_COLONCOLON))
+            Token *t = peek(p, 4);      /* file.axis.name( or :: */
+            if (e->kind == EXPR_IDENT && t &&
+                (t->type == TOK_LPAREN || t->type == TOK_COLONCOLON))
                 reject_ending(p, e->ident.name);
             advance(p);
             if (!match(p, TOK_IDENT))

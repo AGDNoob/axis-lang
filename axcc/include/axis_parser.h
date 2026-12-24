@@ -12,9 +12,9 @@
 
 #include <setjmp.h>
 
-/* Error message for "geometry.axis.length2", needs the name of the file */
-#define ENDING_IN_CODE "write '%s' without '.axis' here, the ending only " \
-                       "belongs in the import line"
+/* Error message for "geometry.axis.length2", needs "geometry", ".", "length2" */
+#define ENDING_IN_CODE "write '%s%s%s' here, '.axis' only belongs in the " \
+                       "import line"
 
 typedef struct {
     Token      *tokens;

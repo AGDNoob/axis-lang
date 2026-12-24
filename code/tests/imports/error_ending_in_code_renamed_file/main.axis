@@ -1,0 +1,7 @@
+// ERROR: write 'geo.length2' here, '.axis' only belongs in the import line
+// ERROR AT: main.axis:7
+mode script
+
+import geometry.axis as geo
+
+writeln(geometry.axis.length2(5))

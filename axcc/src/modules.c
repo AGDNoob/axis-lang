@@ -516,17 +516,6 @@ static const char *resolve_name(Resolver *r, const char *name, DefKind kind,
     return unique_name(r->ms, r->m, name, kind);
 }
 
-/* geometry.axis.Vec2 instead of geometry.Vec2 */
-static bool ending_in_code(Resolver *r, const Binding *b, const char *name,
-                           SrcLoc loc)
-{
-    Def def;
-    if (strcmp(name, "axis") != 0 || find_def(b->file, name, DEF_ANY, &def))
-        return false;
-    module_error(r->ms, r->m, loc, ENDING_IN_CODE, b->local);
-    return true;
-}
-
 /* file.name */
 static const char *resolve_in_file(Resolver *r, const char *file,
                                    const char *name, DefKind kind, SrcLoc loc)
@@ -535,7 +524,6 @@ static const char *resolve_in_file(Resolver *r, const char *file,
     if (b) {
         b->is_used = true;
         Def def;
-        if (ending_in_code(r, b, name, loc)) return name;
         return find_export(r->ms, r->m, b->file, name, kind, loc, &def);
     }
     for (int i = 0; i < r->m->ast->import_count; i++) {
@@ -608,7 +596,6 @@ static void resolve_field_access(Resolver *r, ASTExpr *e)
         Binding    *b    = find_binding(r->m, name);
         Def         def;
         if (b && b->file) {
-            if (ending_in_code(r, b, e->field_access.member, e->loc)) return;
             int errors = r->ms->error_count;
             find_export(r->ms, r->m, b->file, e->field_access.member, DEF_ANY,
                         e->loc, &def);
@@ -629,6 +616,15 @@ static void resolve_field_access(Resolver *r, ASTExpr *e)
         find_file(r->m, obj->field_access.object->ident.name))
     {
         const char *variant = e->field_access.member;
+        Binding    *b = find_file(r->m, obj->field_access.object->ident.name);
+        Def         def;
+        if (strcmp(obj->field_access.member, "axis") == 0 &&
+            !find_def(b->file, "axis", DEF_ANY, &def)) {
+            b->is_used = true;
+            module_error(r->ms, r->m, e->loc, ENDING_IN_CODE, b->local, ".",
+                         variant);
+            return;
+        }
         const char *name    = resolve_in_file(
             r, obj->field_access.object->ident.name, obj->field_access.member,
             DEF_TYPE, e->loc);

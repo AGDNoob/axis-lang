@@ -1,4 +1,4 @@
-// ERROR: write 'geometry' without '.axis' here, the ending only belongs in the import line
+// ERROR: write 'geometry.Vec2' here, '.axis' only belongs in the import line
 // ERROR AT: main.axis:7
 mode script
 
