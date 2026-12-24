@@ -1,0 +1,36 @@
+// OUTPUT: 26
+// OUTPUT: 26
+// OUTPUT: 7
+// OUTPUT: 45
+mode compile
+
+Pair: field:
+    a: i64
+    b: i64
+
+// The fifth and sixth argument come from the stack and are copied
+func fill(a: i64, update b: i8, copy c: Pair, d: str, copy e: (i64; 17), copy f: (i32; 45)) -> i64:
+    e[16] += 5
+    f[44] += 1
+    b = 7
+    sum: i64 = a + c.b + e[16]
+    sum += f[44]
+    writeln(sum)
+    sum = copy e[0]
+    sum += f[0]
+    return sum
+
+func main() -> i32:
+    p: Pair = Pair(1, 2)
+    e: (i64; 17)
+    f: (i32; 45)
+    e[0] = 20
+    e[16] = 4
+    f[0] = 25
+    f[44] = 13
+    b: i8 = 0
+    sum: i64 = fill(1, b, p, "", e, f)
+    sum = fill(1, b, p, "", e, f)
+    writeln(b)
+    writeln(sum)
+    return 0

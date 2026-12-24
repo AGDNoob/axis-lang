@@ -1622,9 +1622,13 @@ static void copy_field_param(Gen *g, RM to, int from, int size)
     if (rest)
         copy_pieces(g, moved_by(to, size - 8), rm_mem(from, size - 8), 8, RAX);
     asm_mov(cb, RAX, RCX, true);
-    asm_mov(cb, R10, RSI, true);
     asm_mov(cb, R11, RDI, true);
-    asm_mov(cb, RSI, from, true);
+    if (from == R10) {
+        asm_xchg(cb, RSI, R10);
+    } else {
+        asm_mov(cb, R10, RSI, true);
+        asm_mov(cb, RSI, from, true);
+    }
     asm_lea(cb, RDI, to, true);
     asm_mov_imm(cb, RCX, size / 8, false);
     asm_rep_movs(cb);
