@@ -464,8 +464,8 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     arena_init(&arena);
 
     /* Register atexit cleanup so exit() from sem_error / axis_fatal
-     * still frees heap resources.  Clear pointers on normal cleanup
-     * to prevent double-free. */
+     * still frees heap resources.  Every return below uses axis_cleanup()
+     * too, because freeing them here would free them twice. */
     g_source = source;
     g_arena  = &arena;
 
@@ -479,7 +479,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     Token *tokens = lexer_tokenize_all(&lex, &token_count);
     if (!tokens) {
         fprintf(stderr, "error: lexer failed\n");
-        free(source); arena_free(&arena);
+        axis_cleanup();
         return 1;
     }
 
@@ -495,7 +495,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     ASTProgram *ast = parser_parse(&parser);
     if (!ast) {
         fprintf(stderr, "error: parser failed\n");
-        free(source); arena_free(&arena);
+        axis_cleanup();
         return 1;
     }
 
@@ -512,7 +512,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
             "  This file uses 'mode compile' and cannot be run as a script.\n"
             "  Use 'axis build %s -o output' to compile it.\n",
             input_path, input_path);
-        free(source); arena_free(&arena);
+        axis_cleanup();
         return 1;
     }
 
@@ -522,7 +522,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
             "  This file uses 'mode script' and is meant to be run, not compiled.\n"
             "  Use 'axis run %s' to execute it.\n",
             input_path, input_path);
-        free(source); arena_free(&arena);
+        axis_cleanup();
         return 1;
     }
 
@@ -536,7 +536,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     if (sem_result != 0) {
         fprintf(stderr, "error: semantic analysis failed (%d error%s)\n",
                 sem_result, sem_result == 1 ? "" : "s");
-        free(source); arena_free(&arena);
+        axis_cleanup();
         return 1;
     }
 
@@ -612,7 +612,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
         int pe_result = pe_write(&pe, &x64);
         if (pe_result != 0) {
             fprintf(stderr, "error: PE generation failed\n");
-            free(source); arena_free(&arena);
+            axis_cleanup();
             return 1;
         }
 
@@ -621,7 +621,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
         int save_result = pe_save(&pe, output_path);
         if (save_result != 0) {
             fprintf(stderr, "error: cannot write '%s'\n", output_path);
-            pe_free(&pe); free(source); arena_free(&arena);
+            pe_free(&pe); axis_cleanup();
             return 1;
         }
 
@@ -637,7 +637,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
         int elf_result = elf_write(&elf, &x64);
         if (elf_result != 0) {
             fprintf(stderr, "error: ELF generation failed\n");
-            free(source); arena_free(&arena);
+            axis_cleanup();
             return 1;
         }
 
@@ -646,7 +646,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
         int save_result = elf_save(&elf, output_path);
         if (save_result != 0) {
             fprintf(stderr, "error: cannot write '%s'\n", output_path);
-            elf_free(&elf); free(source); arena_free(&arena);
+            elf_free(&elf); axis_cleanup();
             return 1;
         }
 
@@ -655,10 +655,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     }
 
     /* ── Cleanup ────────────────────────────────────────── */
-    free(source);
-    arena_free(&arena);
-    g_source = NULL;
-    g_arena  = NULL;
+    axis_cleanup();
 
     return 0;
 }
