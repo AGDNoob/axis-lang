@@ -81,8 +81,8 @@ static IROper value_in(const Way *way, IROper op)
 static void read_way(Selects *sel, int i, Way *way)
 {
     way->set_count = way->calc_count = 0;
-    for (; i < sel->fn->instr_count; i++) {
-        IRInstr ins = sel->fn->instrs[i];
+    for (way->end = i; way->end < sel->fn->instr_count; way->end++) {
+        IRInstr ins = sel->fn->instrs[way->end];
         if (ins.op == IR_NOP) continue;
         if (ins.dest.kind != OPER_TEMP) break;
         ins.src1 = value_in(way, ins.src1);
@@ -113,7 +113,6 @@ static void read_way(Selects *sel, int i, Way *way)
             way->calcs[way->calc_count++] = ins;
         }
     }
-    way->end = i;
 }
 
 /* Is the label one of those that start at instruction i? */
