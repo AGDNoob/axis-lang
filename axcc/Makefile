@@ -21,6 +21,7 @@ OBJDIR   := build
 
 SRCS := $(wildcard $(SRCDIR)/*.c)
 OBJS := $(patsubst $(SRCDIR)/%.c,$(OBJDIR)/%.o,$(SRCS))
+DEPS := $(OBJS:.o=.d)
 
 .PHONY: all clean
 
@@ -35,7 +36,10 @@ else
 endif
 
 $(OBJDIR)/%.o: $(SRCDIR)/%.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+# Rebuild an object file when a header it includes has changed
+-include $(DEPS)
 
 $(OBJDIR):
 ifeq ($(OS),Windows_NT)
