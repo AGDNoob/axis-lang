@@ -1,0 +1,25 @@
+// Benchmark 5: Sieve of Eratosthenes
+// Tests: array writes in simple loops, steps larger than 1
+// 1500 sieves of 20000 numbers
+mode compile
+func main() -> i32:
+    s: (i32; 20000)
+    total: i32 = 0
+    r: i32 = 0
+    while r < 1500:
+        i: i32 = 0
+        while i < 20000:
+            s[i] = 1
+            i = i + 1
+        p: i32 = 2
+        while p * p < 20000:
+            when s[p] == 1:
+                k: i32 = p * p
+                while k < 20000:
+                    s[k] = 0
+                    k = k + p
+            p = p + 1
+        total = total + s[19997] + s[r]
+        r = r + 1
+    writeln(total)
+    return 0

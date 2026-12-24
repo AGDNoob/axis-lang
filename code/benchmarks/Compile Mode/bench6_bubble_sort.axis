@@ -1,0 +1,29 @@
+// Benchmark 6: Bubble Sort
+// Tests: neighbouring array elements, compare and swap, unpredictable branches
+// 12 sorts of 3000 numbers
+mode compile
+func main() -> i32:
+    a: (i32; 3000)
+    sum: i32 = 0
+    r: i32 = 0
+    while r < 12:
+        x: i32 = 12345 + r
+        i: i32 = 0
+        while i < 3000:
+            x = (x * 1103 + 12345) % 1000003
+            a[i] = x
+            i = i + 1
+        i = 0
+        while i < 2999:
+            j: i32 = 0
+            while j < 2999 - i:
+                when a[j] > a[j + 1]:
+                    t: i32 = copy a[j]
+                    a[j] = a[j + 1]
+                    a[j + 1] = t
+                j = j + 1
+            i = i + 1
+        sum = sum + a[0] + a[1500]
+        r = r + 1
+    writeln(sum)
+    return 0

@@ -1,0 +1,24 @@
+// Benchmark 14: Hashes and Pseudo Random Numbers
+// Tests: shifts, xor and multiplication with u32 and u64
+// 60 million rounds
+mode compile
+func main() -> i32:
+    // xorshift64* and a murmur-like mixer for 32 bits
+    state: u64 = 88172645463325252
+    sum: u64 = 0
+    hash: u32 = 2166136261
+    i: u32 = 0
+    while i < 60000000:
+        state = state ^ (state >> 12)
+        state = state ^ (state << 25)
+        state = state ^ (state >> 27)
+        sum = sum + state * 2685821657736338717
+        k: u32 = i * 3432918353
+        k = (k << 15) | (k >> 17)
+        hash = hash ^ (k * 461845907)
+        hash = ((hash << 13) | (hash >> 19)) * 5 + 3864292196
+        i = i + 1
+    hash = hash ^ (hash >> 16)
+    writeln(sum)
+    writeln(hash)
+    return 0

@@ -1,0 +1,46 @@
+// Benchmark 17: Fields as Parameters
+// Tests: functions with fields by value and with update parameters
+// 12 million iterations with three calls each
+mode compile
+Account: field:
+    balance: i64 = 0
+    fee: i32 = 1
+    moves: i32 = 0
+    limit: i64 = 0
+func value(a: Account, factor: i32) -> i64:
+    when a.balance > a.limit:
+        return a.limit
+    cost: i32 = a.fee * factor
+    wide: i64 = copy cost as i64
+    return a.balance - wide
+func deposit(update a: Account, amount: i32):
+    wide: i64 = copy amount as i64
+    a.balance = a.balance + wide
+    a.moves = a.moves + 1
+    when a.balance > a.limit:
+        a.balance = a.balance - a.limit
+        a.fee = (a.fee + 1) & 7
+func count(update total: i64, update largest: i64, v: i64):
+    total = total + v
+    when v > largest:
+        largest = v
+func main() -> i32:
+    a: Account
+    b: Account
+    a.limit = 100000
+    b.limit = 77777
+    total: i64 = 0
+    largest: i64 = 0
+    i: i32 = 0
+    while i < 12000000:
+        when (i & 3) == 0:
+            deposit(b, i & 1023)
+            count(total, largest, value(b, 3))
+        else:
+            deposit(a, i & 511)
+            count(total, largest, value(a, 2))
+        i = i + 1
+    writeln(total)
+    writeln(largest)
+    writeln(a.moves + b.moves + a.fee * 8 + b.fee)
+    return 0

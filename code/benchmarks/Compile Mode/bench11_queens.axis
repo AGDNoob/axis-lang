@@ -1,0 +1,29 @@
+// Benchmark 11: N-Queens
+// Tests: recursion with small arrays as update parameters, array reads in conditions
+// All solutions for 11 x 11 and 12 x 12 boards
+mode compile
+func place(row: i32, n: i32, update cols: (i32; 12), update up: (i32; 23), update down: (i32; 23)) -> i32:
+    when row == n:
+        return 1
+    count: i32 = 0
+    col: i32 = 0
+    while col < n:
+        when cols[col] == 0 and up[row + col] == 0 and down[row - col + n - 1] == 0:
+            cols[col] = 1
+            up[row + col] = 1
+            down[row - col + n - 1] = 1
+            count = count + place(row + 1, n, cols, up, down)
+            cols[col] = 0
+            up[row + col] = 0
+            down[row - col + n - 1] = 0
+        col = col + 1
+    return count
+func main() -> i32:
+    cols: (i32; 12)
+    up: (i32; 23)
+    down: (i32; 23)
+    n: i32 = 11
+    while n <= 12:
+        writeln(place(0, n, cols, up, down))
+        n = n + 1
+    return 0

@@ -1,0 +1,40 @@
+// Benchmark 16: Minimum, Maximum and Clamp
+// Tests: small functions with comparisons in a loop over an array (conditional moves)
+// 10000 passes over 8000 numbers
+mode compile
+func min(a: i32, b: i32) -> i32:
+    when a < b:
+        return a
+    return b
+func max(a: i32, b: i32) -> i32:
+    when a > b:
+        return a
+    return b
+func clamp(n: i32, lo: i32, hi: i32) -> i32:
+    return max(lo, min(n, hi))
+func main() -> i32:
+    a: (i32; 8000)
+    x: i32 = 4711
+    i: i32 = 0
+    while i < 8000:
+        x = (x * 1103 + 12345) % 1000003
+        a[i] = x - 500000
+        i = i + 1
+    total: i32 = 0
+    round: i32 = 0
+    while round < 10000:
+        lowest: i32 = 2147483647
+        highest: i32 = -2147483648
+        sum: i32 = 0
+        i = 0
+        while i < 8000:
+            v: i32 = copy a[i]
+            lowest = min(lowest, v)
+            highest = max(highest, v)
+            sum = sum + clamp(v, -300000, round * 30)
+            i = i + 1
+        total = total ^ (sum + lowest + highest)
+        a[round % 8000] = total % 500000
+        round = round + 1
+    writeln(total)
+    return 0

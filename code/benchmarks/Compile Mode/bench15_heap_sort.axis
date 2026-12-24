@@ -1,0 +1,50 @@
+// Benchmark 15: Heap Sort
+// Tests: jumping array accesses, conditions with array elements, loops with stop
+// 60 sorts of 20000 numbers
+mode compile
+func main() -> i32:
+    a: (i32; 20000)
+    x: u32 = 1
+    check: i32 = 0
+    round: i32 = 0
+    while round < 60:
+        i: i32 = 0
+        while i < 20000:
+            x = x * 1664525 + 1013904223
+            y: u32 = x >> 8
+            n: i32 = copy y as i32
+            a[i] = n
+            i = i + 1
+        // first build the heap, then take the largest number out again and again
+        start: i32 = 10000
+        end: i32 = 20000
+        while end > 1:
+            value: i32 = 0
+            when start > 0:
+                start = start - 1
+                value = copy a[start]
+            else:
+                end = end - 1
+                value = copy a[end]
+                a[end] = a[0]
+            hole: i32 = start
+            child: i32 = start * 2 + 1
+            while child < end:
+                when child + 1 < end and a[child + 1] > a[child]:
+                    child = child + 1
+                when a[child] <= value:
+                    stop
+                a[hole] = a[child]
+                hole = child
+                child = child * 2 + 1
+            a[hole] = value
+        i = 1
+        while i < 20000:
+            when a[i - 1] > a[i]:
+                writeln("not sorted")
+                return 1
+            i = i + 1
+        check = check * 31 + a[round * 300]
+        round = round + 1
+    writeln(check)
+    return 0

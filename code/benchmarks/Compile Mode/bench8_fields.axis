@@ -1,0 +1,28 @@
+// Benchmark 8: Array of Fields
+// Tests: reading and writing members of fields in an array
+// 1.5 million steps for 64 bodies
+mode compile
+Body: field:
+    x: i32 = 0
+    y: i32 = 0
+    vx: i32 = 1
+    vy: i32 = 2
+func main() -> i32:
+    b: (Body; 64)
+    i: i32 = 0
+    while i < 64:
+        b[i].x = i
+        b[i].y = i * 3
+        b[i].vx = i % 5 + 1
+        b[i].vy = i % 7 + 1
+        i = i + 1
+    s: i32 = 0
+    while s < 1500000:
+        i = 0
+        while i < 64:
+            b[i].x = (b[i].x + b[i].vx) & 1023
+            b[i].y = (b[i].y + b[i].vy) & 1023
+            i = i + 1
+        s = s + 1
+    writeln(b[7].x + b[63].y)
+    return 0

@@ -1,0 +1,34 @@
+// Benchmark 13: Digit Sums
+// Tests: % 10 and / 10 with i64 and u32
+// The digits of 3 million numbers of both types
+mode compile
+func digit_sum_i64(n: i64) -> i64:
+    rest: i64 = n
+    sum: i64 = 0
+    while rest != 0:
+        sum = sum + rest % 10
+        rest = rest / 10
+    return sum
+func digit_sum_u32(n: u32) -> u32:
+    rest: u32 = n
+    sum: u32 = 0
+    while rest > 0:
+        sum = sum + rest % 10
+        rest = rest / 10
+    return sum
+func main() -> i32:
+    total: i64 = 0
+    n: i64 = -30000000000
+    while n < 30000000000:
+        total = total * 3 + digit_sum_i64(n)
+        n = n + 20011
+    writeln(total)
+    sum: u32 = 0
+    m: u32 = 5
+    i: i32 = 0
+    while i < 3000000:
+        sum = sum ^ (digit_sum_u32(m) + m)
+        m = m + 1429
+        i = i + 1
+    writeln(sum)
+    return 0

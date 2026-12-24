@@ -1,0 +1,47 @@
+// Benchmark 10: Matrix Multiplication
+// Tests: arrays in arrays, three nested loops, multiply and add
+// 40 products of 120 x 120 matrices
+mode compile
+func main() -> i32:
+    a: ((i32; 120); 120)
+    b: ((i32; 120); 120)
+    c: ((i32; 120); 120)
+    i: i32 = 0
+    j: i32 = 0
+    while i < 120:
+        j = 0
+        while j < 120:
+            a[i][j] = (i * 7 + j * 3) % 19 - 9
+            b[i][j] = (i * 5 + j * 11) % 23 - 11
+            j = j + 1
+        i = i + 1
+    round: i32 = 0
+    while round < 40:
+        i = 0
+        while i < 120:
+            j = 0
+            while j < 120:
+                sum: i32 = 0
+                k: i32 = 0
+                while k < 120:
+                    sum = sum + a[i][k] * b[k][j]
+                    k = k + 1
+                c[i][j] = sum
+                j = j + 1
+            i = i + 1
+        // the next product depends on this one
+        i = 0
+        while i < 120:
+            a[i][round] = c[round][i] & 15
+            i = i + 1
+        round = round + 1
+    check: i32 = 0
+    i = 0
+    while i < 120:
+        j = 0
+        while j < 120:
+            check = check * 31 + c[i][j]
+            j = j + 1
+        i = i + 1
+    writeln(check)
+    return 0

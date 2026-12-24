@@ -1,0 +1,52 @@
+// Benchmark 18: Particles
+// Tests: fields in fields in an array, reading and writing nested members
+// 200000 steps for 100 particles in a box
+mode compile
+Vec3: field:
+    x: i32 = 0
+    y: i32 = 0
+    z: i32 = 0
+Particle: field:
+    position: Vec3
+    speed: Vec3
+    hits: i32 = 0
+func main() -> i32:
+    p: (Particle; 100)
+    gravity: Vec3
+    gravity.y = -1
+    i: i32 = 0
+    while i < 100:
+        p[i].position.x = i * 97
+        p[i].position.y = 5000 + i * 31
+        p[i].position.z = i * 53
+        p[i].speed.x = i % 13 - 6
+        p[i].speed.y = i % 7
+        p[i].speed.z = i % 17 - 8
+        i = i + 1
+    step: i32 = 0
+    while step < 200000:
+        i = 0
+        while i < 100:
+            p[i].speed.x = p[i].speed.x + gravity.x
+            p[i].speed.y = p[i].speed.y + gravity.y
+            p[i].speed.z = p[i].speed.z + gravity.z
+            p[i].position.x = p[i].position.x + p[i].speed.x
+            p[i].position.y = p[i].position.y + p[i].speed.y
+            p[i].position.z = p[i].position.z + p[i].speed.z
+            when p[i].position.y < 0:
+                p[i].position.y = 0 - p[i].position.y
+                p[i].speed.y = 0 - p[i].speed.y
+                p[i].hits = p[i].hits + 1
+            when p[i].position.x < 0 or p[i].position.x > 10000:
+                p[i].speed.x = 0 - p[i].speed.x
+            when p[i].position.z < 0 or p[i].position.z > 10000:
+                p[i].speed.z = 0 - p[i].speed.z
+            i = i + 1
+        step = step + 1
+    check: i32 = 0
+    i = 0
+    while i < 100:
+        check = check * 31 + p[i].position.x + p[i].position.y * 3 + p[i].position.z * 7 + p[i].hits
+        i = i + 1
+    writeln(check)
+    return 0

@@ -1,0 +1,21 @@
+// Benchmark 9: Collatz Sequences
+// Tests: i64 arithmetic, % 2 and / 2, unpredictable branches
+// The longest sequence of all start values below 1 million
+mode compile
+func main() -> i32:
+    best: i64 = 0
+    n: i64 = 1
+    while n < 1000000:
+        x: i64 = n
+        c: i64 = 0
+        while x != 1:
+            when x % 2 == 0:
+                x = x / 2
+            else:
+                x = x * 3 + 1
+            c = c + 1
+        when c > best:
+            best = c
+        n = n + 1
+    writeln(best)
+    return 0
