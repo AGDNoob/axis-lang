@@ -162,17 +162,34 @@ static bool is_worth_moving(const IRInstr *ins)
     }
 }
 
+/* Is the address surely valid?  An index that is always the same can still be
+ * wrong, if the load is behind a condition that is never true. */
+static bool is_in_variable(const Motion *m, const MemAccess *at)
+{
+    const IRFunc *fn = m->ls.sf->ir_func;
+    if (at->index.kind != OPER_NONE) return false;
+    if (at->base.kind == OPER_STACK) {
+        int64_t start = (int64_t)at->base.stack_off + at->disp;
+        const IRObject *o = start < 0 ? ir_object_at(fn, (int)start) : NULL;
+        return o && start + at->size <= (int64_t)o->offset + o->size;
+    }
+    int d = at->base.kind == OPER_TEMP ? m->def[at->base.temp_id] : -1;
+    if (d < 0 || fn->instrs[d].op != IR_LOAD_VAR) return false;
+    for (int p = 0; p < fn->param_count; p++) {
+        const IRParamInfo *info = &fn->param_info[p];
+        if (info->copy_size > 0 && info->offset == fn->instrs[d].src1.stack_off)
+            return at->disp >= 0 && (int64_t)at->disp + at->size <= info->copy_size;
+    }
+    return false;
+}
+
 /* Is the load part of a valid program at the start of every iteration, or can
  * its address not be wrong at all? */
 static bool can_load_early(const Motion *m, const MemAccess *at, int i, int b, int l)
 {
     const IRFunc *fn   = m->ls.sf->ir_func;
     const SSALoop   *loop = &m->ls.loops[l];
-    if (at->index.kind == OPER_NONE) {
-        if (at->base.kind == OPER_STACK) return true;
-        int d = at->base.kind == OPER_TEMP ? m->def[at->base.temp_id] : -1;
-        if (d >= 0 && fn->instrs[d].op == IR_LOAD_VAR) return true;
-    }
+    if (is_in_variable(m, at)) return true;
     if (b == loop->header) {
         for (int k = m->ls.sf->blocks[b].instr_start; k < i; k++)
             if (is_observable(&fn->instrs[k])) return false;
