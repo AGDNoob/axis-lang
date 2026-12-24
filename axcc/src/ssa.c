@@ -112,7 +112,6 @@ static void build_basic_blocks(SSAFunc *sf)
         memset(&sf->blocks[0], 0, sizeof(SSABlock));
         sf->blocks[0].id = 0;
         sf->blocks[0].idom = -1;
-        sf->blocks[0].loop_header = -1;
         sf->blocks[0].instr_start = 0;
         sf->blocks[0].instr_end = 0;
         return;
@@ -161,7 +160,6 @@ static void build_basic_blocks(SSAFunc *sf)
             sf->blocks[blk_idx].id = blk_idx;
             sf->blocks[blk_idx].instr_start = i;
             sf->blocks[blk_idx].idom = -1;
-            sf->blocks[blk_idx].loop_header = -1;
         }
     }
     if (blk_idx >= 0) {
@@ -278,93 +276,117 @@ static int pred_index(const SSABlock *blk, int b)
  * Step 3: Compute Dominator Tree
  *
  * Iterative dominator algorithm (Cooper, Harvey, Kennedy 2001).
- * Simple and robust for our modestly-sized CFGs.
+ * It works on positions in reverse postorder, where a block comes
+ * after everything that dominates it.
  * ═════════════════════════════════════════════════════════════ */
 
-static int intersect_doms(const int *doms, int b1, int b2)
+/* The reachable blocks in reverse postorder; returns how many there are */
+static int reverse_postorder(const SSAFunc *sf, int *order)
 {
-    int finger1 = b1, finger2 = b2;
-    while (finger1 != finger2) {
-        while (finger1 > finger2) finger1 = doms[finger1];
-        while (finger2 > finger1) finger2 = doms[finger2];
+    int   n     = sf->block_count, top = 0, first = n;
+    int  *stack = (int *)xmalloc((size_t)n * sizeof(int));
+    int  *next  = (int *)xcalloc((size_t)n, sizeof(int));   /* successor to visit */
+    bool *seen  = (bool *)xcalloc((size_t)n, sizeof(bool));
+
+    stack[top++] = 0;
+    seen[0] = true;
+    while (top > 0) {
+        int b = stack[top - 1];
+        if (next[b] < sf->blocks[b].succ_count) {
+            int s = sf->blocks[b].succs[next[b]++];
+            if (!seen[s]) { seen[s] = true; stack[top++] = s; }
+        } else {
+            order[--first] = b;
+            top--;
+        }
     }
-    return finger1;
+    memmove(order, order + first, (size_t)(n - first) * sizeof(int));
+    free(stack);
+    free(next);
+    free(seen);
+    return n - first;
+}
+
+static int intersect_doms(const int *doms, int a, int b)
+{
+    while (a != b) {
+        while (a > b) a = doms[a];
+        while (b > a) b = doms[b];
+    }
+    return a;
+}
+
+/* Number the blocks so that a block and everything it dominates have the
+ * numbers from dom_first to dom_last */
+static void number_dom_tree(SSAFunc *sf, const int *order, int count)
+{
+    for (int i = count - 1; i >= 0; i--) {
+        SSABlock *blk = &sf->blocks[order[i]];
+        blk->dom_last++;                        /* so far the size of the subtree */
+        if (blk->idom >= 0) sf->blocks[blk->idom].dom_last += blk->dom_last;
+    }
+    int *next = (int *)xcalloc((size_t)sf->block_count, sizeof(int));
+    for (int i = 0; i < count; i++) {
+        SSABlock *blk = &sf->blocks[order[i]];
+        int size = blk->dom_last;
+        if (blk->idom >= 0) {
+            blk->dom_first = next[blk->idom];
+            next[blk->idom] += size;
+        }
+        blk->dom_last  = blk->dom_first + size - 1;
+        next[order[i]] = blk->dom_first + 1;
+    }
+    free(next);
 }
 
 static void compute_dominators(SSAFunc *sf)
 {
-    int n = sf->block_count;
-    if (n == 0) return;
+    int  n     = sf->block_count;
+    int *order = (int *)xmalloc((size_t)n * sizeof(int));
+    int *pos   = (int *)xmalloc((size_t)n * sizeof(int));   /* of a block, or -1 */
+    int *doms  = (int *)xmalloc((size_t)n * sizeof(int));   /* by position */
+    int  count = reverse_postorder(sf, order);
 
-    int *doms = (int *)arena_alloc(sf->arena, (size_t)n * sizeof(int));
-    for (int i = 0; i < n; i++) doms[i] = -1;
-    doms[0] = 0; /* entry block dominates itself */
+    for (int b = 0; b < n; b++) pos[b] = -1;
+    for (int i = 0; i < count; i++) { pos[order[i]] = i; doms[i] = -1; }
+    doms[0] = 0;
 
-    /* Iterative fixed-point computation */
     bool changed = true;
     while (changed) {
         changed = false;
-        /* Process blocks in reverse postorder (ascending id is a good
-         * approximation since blocks are already ordered) */
-        for (int b = 1; b < n; b++) {
-            SSABlock *blk = &sf->blocks[b];
-            int new_idom = -1;
-
-            /* Pick first processed predecessor */
+        for (int i = 1; i < count; i++) {
+            const SSABlock *blk = &sf->blocks[order[i]];
+            int dom = -1;
             for (int p = 0; p < blk->pred_count; p++) {
-                int pred = blk->preds[p];
-                if (doms[pred] != -1) {
-                    new_idom = pred;
-                    break;
-                }
+                int pred = pos[blk->preds[p]];
+                if (pred < 0 || doms[pred] < 0) continue;
+                dom = dom < 0 ? pred : intersect_doms(doms, pred, dom);
             }
-
-            if (new_idom == -1) continue; /* unreachable -- skip */
-
-            /* Intersect with other processed predecessors */
-            for (int p = 0; p < blk->pred_count; p++) {
-                int pred = blk->preds[p];
-                if (pred == new_idom) continue;
-                if (doms[pred] != -1) {
-                    new_idom = intersect_doms(doms, pred, new_idom);
-                }
-            }
-
-            if (doms[b] != new_idom) {
-                doms[b] = new_idom;
-                changed = true;
-            }
+            if (doms[i] != dom) { doms[i] = dom; changed = true; }
         }
     }
 
-    /* Store idom in each block */
-    for (int b = 0; b < n; b++) {
-        sf->blocks[b].idom = doms[b];
-    }
-    sf->blocks[0].idom = -1; /* entry has no dominator */
-
-    /* Compute dom_depth */
-    for (int b = 0; b < n; b++) sf->blocks[b].dom_depth = 0;
+    /* Unreachable blocks have no dominator and stay out of the tree */
+    for (int i = 1; i < count; i++)
+        sf->blocks[order[i]].idom = order[doms[i]];
     for (int b = 1; b < n; b++) {
-        int depth = 0;
-        int cur = b;
-        while (cur != 0 && cur != -1 && depth < n) {
-            cur = doms[cur];
-            depth++;
-        }
-        sf->blocks[b].dom_depth = depth;
+        if (pos[b] < 0) continue;
+        SSABlock *parent = &sf->blocks[sf->blocks[b].idom];
+        int_array_push(&parent->dom_children, &parent->dom_child_count,
+                       &parent->dom_child_cap, b, sf->arena);
     }
+    number_dom_tree(sf, order, count);
 
-    /* Build dominator tree children lists */
-    for (int b = 1; b < n; b++) {
-        int parent = sf->blocks[b].idom;
-        if (parent >= 0 && parent < n) {
-            int_array_push(&sf->blocks[parent].dom_children,
-                           &sf->blocks[parent].dom_child_count,
-                           &sf->blocks[parent].dom_child_cap,
-                           b, sf->arena);
-        }
-    }
+    free(order);
+    free(pos);
+    free(doms);
+}
+
+bool ssa_dominates(const SSAFunc *sf, int a, int b)
+{
+    const SSABlock *x = &sf->blocks[a], *y = &sf->blocks[b];
+    return a == b || (x->dom_first <= y->dom_first && y->dom_first <= x->dom_last &&
+                      y->idom >= 0);
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -376,23 +398,19 @@ static void compute_dominators(SSAFunc *sf)
 
 static void compute_dom_frontiers(SSAFunc *sf)
 {
-    int n = sf->block_count;
-    for (int b = 0; b < n; b++) {
-        SSABlock *blk = &sf->blocks[b];
+    for (int b = 0; b < sf->block_count; b++) {
+        const SSABlock *blk = &sf->blocks[b];
         if (blk->pred_count < 2) continue;
 
         for (int p = 0; p < blk->pred_count; p++) {
             int runner = blk->preds[p];
             while (runner != -1 && runner != blk->idom) {
-                /* Add b to DF(runner) */
-                if (!int_array_contains(sf->blocks[runner].dom_frontier,
-                                        sf->blocks[runner].df_count, b)) {
-                    int_array_push(&sf->blocks[runner].dom_frontier,
-                                   &sf->blocks[runner].df_count,
-                                   &sf->blocks[runner].df_cap,
-                                   b, sf->arena);
-                }
-                runner = sf->blocks[runner].idom;
+                SSABlock *r = &sf->blocks[runner];
+                /* The way up from here has been walked before */
+                if (r->df_count > 0 && r->dom_frontier[r->df_count - 1] == b) break;
+                int_array_push(&r->dom_frontier, &r->df_count, &r->df_cap,
+                               b, sf->arena);
+                runner = r->idom;
             }
         }
     }
@@ -639,79 +657,14 @@ static void ssa_rename(SSAFunc *sf)
     }
 }
 
-/* ═════════════════════════════════════════════════════════════
- * Detect Natural Loops (SSA form)
- *
- * Find back-edges (succ dominates pred) and mark loop headers
- * and loop depths.
- * ═════════════════════════════════════════════════════════════ */
-
-static bool dominates(const SSAFunc *sf, int a, int b)
+/* A block that something it dominates jumps back to starts a loop */
+static void find_loop_headers(SSAFunc *sf)
 {
-    /* Does block a dominate block b? */
-    if (a == b) return true;
-    int cur = b;
-    while (cur != -1) {
-        if (cur == a) return true;
-        cur = sf->blocks[cur].idom;
-    }
-    return false;
-}
-
-static void detect_loops(SSAFunc *sf)
-{
-    /* Find back-edges and mark loop headers */
-    for (int b = 0; b < sf->block_count; b++) {
-        SSABlock *blk = &sf->blocks[b];
-        for (int s = 0; s < blk->succ_count; s++) {
-            int target = blk->succs[s];
-            if (dominates(sf, target, b)) {
-                /* Back-edge: b → target, so target is a loop header */
-                sf->blocks[target].is_loop_header = true;
-
-                /* Mark all blocks in the loop body */
-                /* Walk backwards from b to target in the dominator tree */
-                int *loop_body = (int *)arena_alloc(sf->arena,
-                                     (size_t)sf->block_count * sizeof(int));
-                bool *in_loop = (bool *)arena_alloc(sf->arena,
-                                     (size_t)sf->block_count * sizeof(bool));
-                memset(in_loop, 0, (size_t)sf->block_count * sizeof(bool));
-
-                int body_count = 0;
-                in_loop[target] = true;
-                in_loop[b] = true;
-                loop_body[body_count++] = b;
-
-                /* BFS/DFS: add predecessors of loop body nodes
-                 * until we reach the header */
-                int wl = 0;
-                while (wl < body_count) {
-                    int node = loop_body[wl++];
-                    if (node == target) continue;   /* a loop of one block */
-                    SSABlock *nb = &sf->blocks[node];
-                    for (int p = 0; p < nb->pred_count; p++) {
-                        int pred = nb->preds[p];
-                        if (!in_loop[pred]) {
-                            in_loop[pred] = true;
-                            loop_body[body_count++] = pred;
-                        }
-                    }
-                }
-
-                /* Increase loop depth for all body blocks */
-                for (int i = 0; i < body_count; i++) {
-                    sf->blocks[loop_body[i]].loop_depth++;
-                    if (sf->blocks[loop_body[i]].loop_header < 0) {
-                        sf->blocks[loop_body[i]].loop_header = target;
-                    }
-                }
-                sf->blocks[target].loop_depth++;
-                if (sf->blocks[target].loop_header < 0) {
-                    sf->blocks[target].loop_header = target;
-                }
-            }
+    for (int b = 0; b < sf->block_count; b++)
+        for (int s = 0; s < sf->blocks[b].succ_count; s++) {
+            int target = sf->blocks[b].succs[s];
+            if (ssa_dominates(sf, target, b)) sf->blocks[target].is_loop_header = true;
         }
-    }
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -744,8 +697,7 @@ void ssa_construct(SSAFunc *sf, IRFunc *fn, Arena *arena)
     /* Step 6: SSA renaming */
     ssa_rename(sf);
 
-    /* Bonus: Detect natural loops */
-    detect_loops(sf);
+    find_loop_headers(sf);
 }
 
 /* ═════════════════════════════════════════════════════════════

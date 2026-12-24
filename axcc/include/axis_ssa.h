@@ -71,7 +71,8 @@ typedef struct {
     int       *dom_frontier;     /* dominance frontier set           */
     int        df_count;
     int        df_cap;
-    int        dom_depth;        /* depth in dominator tree          */
+    int        dom_first;        /* numbers of the blocks below it   */
+    int        dom_last;         /* (see ssa_dominates)              */
     int       *dom_children;     /* children in the dominator tree   */
     int        dom_child_count;
     int        dom_child_cap;
@@ -81,9 +82,6 @@ typedef struct {
     int        phi_count;
     int        phi_cap;
 
-    /* Loop info */
-    int        loop_depth;       /* 0 = not in loop                  */
-    int        loop_header;      /* block id of header (-1 if none)  */
     bool       is_loop_header;
 } SSABlock;
 
@@ -101,8 +99,6 @@ typedef struct {
 
     /* SSA versioning */
     int         ssa_temp_count;  /* total SSA temps allocated        */
-    int        *version_stacks;  /* renaming stacks (internal use)   */
-    int        *version_stack_tops;
     int         orig_temp_count; /* original temp count before SSA   */
 
     /* Use-def chains */
@@ -153,6 +149,9 @@ typedef struct {
  * Returns a new SSAFunc with basic blocks, CFG, dominator tree,
  * phi functions, and all temps renamed to SSA versions. */
 void ssa_construct(SSAFunc *sf, IRFunc *fn, Arena *arena);
+
+/* Does every way to block b lead through block a? */
+bool ssa_dominates(const SSAFunc *sf, int a, int b);
 
 /* Destroy SSA form: deconstruct phis into copies, flatten back
  * to linear IR.  After this call, fn->instrs is updated. */
