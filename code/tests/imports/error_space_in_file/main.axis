@@ -1,0 +1,8 @@
+// ERROR: write the file without spaces: shapes/circle.axis
+// ERROR AT: main.axis:5
+mode compile
+
+import shapes/ circle.axis
+
+func main() -> i32:
+    return 0

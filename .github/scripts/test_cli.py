@@ -339,6 +339,8 @@ def test_check_import_lines(f):
         ("import geometry.*", "'geometry.*' cannot be imported"),
         ("import geometry.axis.number", "write 'import number from geometry.axis' for a single name"),
         ("import number from geometry.axis.number", "unexpected '.' after the import"),
+        ("import geometry .axis", "write the file without spaces: geometry.axis"),
+        ("import shapes / circle.axis", "write the file without spaces: shapes/circle.axis"),
         ("import geometry.axis number", "unexpected 'number' after the import"),
         ("import geometry.axis/number.axis", "unexpected '/' after the import"),
         ("import shapes.circle.axis", "folders are separated by '/': import shapes/circle.axis"),

@@ -1548,6 +1548,12 @@ static bool parse_import_ending(Parser *p, const ASTImport *imp, int first,
     if (has_dot && at_name(p, 1, "axis")) {
         advance(p);
         advance(p);
+        for (int i = file + 1; i < p->pos; i++) {
+            const Token *before = &p->tokens[i - 1];
+            if (p->tokens[i].start == before->start + before->length) continue;
+            go_back(p, i);
+            parse_error(p, "write the file without spaces: %s.axis", imp->path);
+        }
         if (!is_names && match(p, TOK_DOT) && is_word(peek(p, 1))) {
             advance(p);
             parse_error(p, "write 'import %.*s from %s.axis' for a single name",
