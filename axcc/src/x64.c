@@ -25,6 +25,7 @@
  */
 
 #include "axis_x64.h"
+#include "axis_opt.h"
 #include "axis_regalloc.h"
 
 static const int arg_regs[4] = { RCX, RDX, R8, R9 };
@@ -318,6 +319,7 @@ typedef struct {
     int  *uses;             /* definition -> reads in the same block */
     bool *exposed;          /* temp -> also read in other blocks? */
     int   block;            /* first instruction of the block */
+    int   last_write;       /* the last one that wrote memory, or a call */
 } Select;
 
 /* The definition of a temp, if it is in this block and has no other reader */
@@ -375,6 +377,152 @@ static void select_test(Gen *g, const Select *s, int i, const IROper *value)
     if (k >= 0 && g->fn->instrs[k].op == IR_BIT_AND &&
         operands_unchanged(g, s, k))
         include_part(g, k, i, DROP_SRC1);
+}
+
+static bool is_load(IROpcode op)
+{
+    return op == IR_LOAD_VAR || op == IR_FIELD_LOAD || op == IR_INDEX_LOAD;
+}
+
+/* The load of 'size' bytes that is only there for this operand and could as
+ * well happen at instruction i */
+static int load_for(const Gen *g, const Select *s, const IROper *op, int size)
+{
+    int k = only_use_of(g, s, op);
+    MemAccess at;
+    if (k < 0 || !is_load(g->fn->instrs[k].op) || s->last_write > k ||
+        !leaves_flags(&g->fn->instrs[k]) || !operands_unchanged(g, s, k) ||
+        !mem_access(&g->fn->instrs[k], &at))
+        return -1;
+    return at.size == size && g->fn->instrs[k].dest.size == size ? k : -1;
+}
+
+/* Is the value of the operand probably not needed after instruction i? */
+static bool ends_at(const Gen *g, const Select *s, const IROper *op, int i)
+{
+    if (op->kind != OPER_TEMP) return true;
+    int def = s->def[op->temp_id] - 1;
+    if (!s->exposed[op->temp_id] && def >= s->block && s->uses[def] == 1) return true;
+    for (int k = i; k < g->fn->instr_count && k < i + 40; k++) {
+        const IRInstr *ins = &g->fn->instrs[k];
+        if (k > i && ir_uses(ins, op->temp_id)) return false;
+        if (ir_defines(ins, op->temp_id)) return true;
+        if (ins->op == IR_LABEL || ins->op == IR_JMP) return false;
+        if (ins->op == IR_RET || ins->op == IR_RET_VOID) return true;
+    }
+    return false;
+}
+
+/* An operand can come directly from memory.  If the other one is needed later
+ * on, that saves nothing: it would have to be copied to another register. */
+static void select_load(Gen *g, const Select *s, int i)
+{
+    const IRInstr *ins = &g->fn->instrs[i];
+    if (g->info[i].part >= 0 || g->info[i].at != i) return;
+    bool commutes = false, late = true;
+    int  size = ins->dest.size;
+    switch (ins->op) {
+    case IR_ADD: case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR:
+        if (ins->src2.kind == OPER_IMM) return;
+        commutes = true;
+        break;
+    case IR_MUL:
+        commutes = true;
+        break;
+    case IR_SUB:
+        break;
+    case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT: case IR_CMP_LE:
+    case IR_CMP_GT: case IR_CMP_GE:
+        size     = ins->src1.size;
+        commutes = true;                        /* it can be turned around */
+        late     = false;
+        break;
+    default:
+        return;
+    }
+    if (size < 4 && !is_compare(ins->op)) size = 4;
+    bool copies = !is_compare(ins->op) && ins->src2.kind != OPER_IMM;
+    int  k = -1, operand = DROP_SRC2;
+    if (!copies || ends_at(g, s, &ins->src1, i))
+        k = load_for(g, s, &ins->src2, size);
+    if (k < 0 && commutes && (!copies || ends_at(g, s, &ins->src2, i))) {
+        k = load_for(g, s, &ins->src1, size);
+        operand = DROP_SRC1;
+    }
+    if (k < 0 || size < 4) return;
+    include_part(g, k, i, operand);
+    g->info[k].late = late;
+}
+
+/* Conversions, conditional moves and jumps with a value from memory */
+static void select_loaded_value(Gen *g, const Select *s, int i, int size)
+{
+    if (g->info[i].part >= 0 || g->info[i].at != i) return;
+    int k = load_for(g, s, &g->fn->instrs[i].src1, size);
+    if (k >= 0) include_part(g, k, i, DROP_SRC1);
+}
+
+static bool same_access(const IRInstr *x, const IRInstr *y)
+{
+    MemAccess a, b;
+    if (!mem_access(x, &a) || !mem_access(y, &b)) return false;
+    if (a.base.kind != b.base.kind || a.index.kind != b.index.kind ||
+        a.size != b.size || a.disp != b.disp)
+        return false;
+    if (a.base.kind == OPER_STACK ? a.base.stack_off != b.base.stack_off
+                                  : a.base.temp_id != b.base.temp_id)
+        return false;
+    return a.index.kind == OPER_NONE ||
+           (a.index.temp_id == b.index.temp_id && a.scale == b.scale);
+}
+
+/* Load, change and store the same place: one instruction that changes memory */
+static void select_update(Gen *g, const Select *s, int i, const IROper *value,
+                          int operand)
+{
+    const IRInstr *fn = g->fn->instrs;
+    MemAccess at;
+    if (value->kind != OPER_TEMP || s->exposed[value->temp_id] ||
+        !mem_access(&fn[i], &at) || at.size < 4 || value->size != at.size)
+        return;
+    int k = s->def[value->temp_id] - 1;
+    if (k < s->block || s->uses[k] != 1 || g->info[k].at != k || g->info[k].drop & DROP_DEST)
+        return;
+    const IRInstr *op = &fn[k];
+    if (op->op != IR_ADD && op->op != IR_SUB && op->op != IR_BIT_AND &&
+        op->op != IR_BIT_OR && op->op != IR_BIT_XOR)
+        return;
+    int part = g->info[k].part, load = -1, from = 0;
+    if (part >= 0 && !is_load(fn[part].op)) return;
+    if (part >= 0) {                            /* start again without it */
+        g->info[part].at    = part;
+        g->info[part].drop &= (uint8_t)~DROP_DEST;
+        g->info[part].late  = false;
+        g->info[k].part     = -1;
+        g->info[k].drop     = 0;
+    }
+    for (int n = 0; n < 2 && load < 0; n++) {
+        if (n == 1 && op->op == IR_SUB) break;
+        load = load_for(g, s, n == 0 ? &op->src1 : &op->src2, at.size);
+        from = n == 0 ? DROP_SRC1 : DROP_SRC2;
+        if (load >= 0 && !same_access(&fn[load], &fn[i])) load = -1;
+    }
+    const IROper *other = from == DROP_SRC1 ? &op->src2 : &op->src1;
+    bool fits = other->kind == OPER_TEMP ||
+                (other->kind == OPER_IMM && other->imm >= INT32_MIN &&
+                 other->imm <= INT32_MAX);
+    if (load < 0 || !fits || !operands_unchanged(g, s, k)) {
+        if (part >= 0) {
+            include_part(g, part, k, is_temp(&op->src2, fn[part].dest.temp_id)
+                                     ? DROP_SRC2 : DROP_SRC1);
+            g->info[part].late = true;
+        }
+        return;
+    }
+    include_part(g, load, k, from);
+    include_part(g, k, i, operand);
+    g->info[load].at   = i;
+    g->info[load].late = false;
 }
 
 /* A comparison whose result is only used by jumps and conditional moves in the
@@ -438,7 +586,7 @@ static void select_parts(Gen *g)
     size_t tc = (size_t)fn->temp_count;
     Select s  = { arena_alloc(g->arena, tc * sizeof(int)),
                   arena_alloc(g->arena, (size_t)n * sizeof(int)),
-                  arena_alloc(g->arena, tc * sizeof(bool)), 0 };
+                  arena_alloc(g->arena, tc * sizeof(bool)), 0, -1 };
 
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < n; i++) {
@@ -453,24 +601,37 @@ static void select_parts(Gen *g)
                     else                    s.exposed[t] = true;
                 }
             } else if (g->info[i].at == i) {
-                if (ins->op == IR_ADD) {
-                    select_scaled_add(g, &s, i);
-                } else if (is_compare(ins->op) || ins->op == IR_LOG_NOT ||
+                if (ins->op == IR_ADD) select_scaled_add(g, &s, i);
+                if (!is_compare(ins->op)) select_load(g, &s, i);
+                if (is_compare(ins->op) || ins->op == IR_LOG_NOT ||
                            ins->op == IR_STR_EQ) {
                     if ((ins->op == IR_CMP_EQ || ins->op == IR_CMP_NE) &&
                         ins->src2.kind == OPER_IMM && ins->src2.imm == 0)
                         select_test(g, &s, i, &ins->src1);
                     select_compare(g, &s, i);
+                    select_load(g, &s, i);
                 } else if ((ins->op == IR_JZ || ins->op == IR_JNZ) &&
                            !g->info[i].drop) {
                     select_test(g, &s, i, &ins->src1);
+                    int size = ins->src1.size;
+                    if (size != 2) select_loaded_value(g, &s, i, size);
+                } else if (ins->op == IR_SEXT || ins->op == IR_ZEXT) {
+                    select_loaded_value(g, &s, i, ins->extra);
+                } else if (ins->op == IR_CMOV && ins->dest.size >= 4) {
+                    select_loaded_value(g, &s, i, ins->dest.size);
+                } else if (ins->op == IR_STORE_VAR || ins->op == IR_STORE_IND) {
+                    select_update(g, &s, i, &ins->src1, DROP_SRC1);
+                } else if (ins->op == IR_FIELD_STORE || ins->op == IR_INDEX_STORE) {
+                    select_update(g, &s, i, &ins->src2, DROP_SRC2);
                 }
             }
+            if (ir_writes_memory(ins->op) || ir_is_call(ins->op)) s.last_write = i;
             if (ins->dest.kind == OPER_TEMP &&
                 (!ir_reads_dest(ins->op) || ins->op == IR_CMOV))
                 s.def[ins->dest.temp_id] = i + 1;
         }
         s.block = 0;
+        s.last_write = -1;
         memset(s.def, 0, tc * sizeof(int));
     }
 }
@@ -571,8 +732,26 @@ static void load_const(Gen *g, int reg, int64_t v)
     asm_mov_imm(g->cb, reg, v, g->info[g->cur].keep_flags);
 }
 
+static RM access_mem(Gen *g, const IRInstr *ins);
+
+/* The load that the current instruction includes, if the operand is its result */
+static const IRInstr *loaded_by(const Gen *g, const IROper *op)
+{
+    int k = g->info[g->cur].part;
+    for (; k >= 0; k = g->info[k].part)
+        if (is_load(g->fn->instrs[k].op) && is_temp(op, g->fn->instrs[k].dest.temp_id))
+            return &g->fn->instrs[k];
+    return NULL;
+}
+
 static void load_into(Gen *g, int reg, const IROper *op)
 {
+    const IRInstr *load = loaded_by(g, op);
+    if (load) {
+        bool wide = load->dest.size == 8;
+        asm_extend(g->cb, reg, access_mem(g, load), wide ? 8 : 4, false, false);
+        return;
+    }
     switch (op->kind) {
     case OPER_TEMP: {
         int from = g->ra.reg[op->temp_id];
@@ -609,6 +788,8 @@ static int use_reg(Gen *g, const IROper *op)
 /* The operand for an instruction that can also read it from memory */
 static RM use_rm(Gen *g, const IROper *op, bool wide)
 {
+    const IRInstr *load = loaded_by(g, op);
+    if (load) return access_mem(g, load);
     if (in_slot(g, op) && (!wide || g->ra.wide[op->temp_id]))
         return slot_mem(g, op->temp_id);
     if (op->kind == OPER_STACK && op->size == (wide ? 8 : 4))
@@ -681,6 +862,22 @@ static RM address(Gen *g, const IROper *base, const IROper *index, int scale,
     m.reg  = far;
     m.disp = 0;
     return m;
+}
+
+/* The place that a load or store uses */
+static RM access_mem(Gen *g, const IRInstr *ins)
+{
+    switch (ins->op) {
+    case IR_LOAD_VAR:    return var_mem(g, ins->src1.stack_off);
+    case IR_STORE_VAR:   return var_mem(g, ins->dest.stack_off);
+    case IR_FIELD_LOAD:  return address(g, &ins->src1, NULL, 1, ins->src2.imm);
+    case IR_FIELD_STORE: return address(g, &ins->dest, NULL, 1, ins->src1.imm);
+    case IR_INDEX_LOAD:
+        return address(g, &ins->src1, &ins->src2, index_scale(ins), ins->disp);
+    case IR_INDEX_STORE:
+        return address(g, &ins->dest, &ins->src1, index_scale(ins), ins->disp);
+    default:             return address(g, &ins->dest, NULL, 1, 0);
+    }
 }
 
 static void store_value(Gen *g, RM to, const IROper *v, int size)
@@ -773,7 +970,7 @@ static void gen_alu(Gen *g, const IRInstr *ins, AluOp op)
     const IROper *a = &ins->src1, *b = &ins->src2;
     if (op != ALU_SUB && b->kind != OPER_IMM &&
         (a->kind == OPER_IMM || same_reg(g, b, &ins->dest) ||
-         same_slot(g, ins, b))) {
+         same_slot(g, ins, b) || loaded_by(g, a))) {
         const IROper *t = a; a = b; b = t;
     }
 
@@ -828,8 +1025,8 @@ static void gen_mul(Gen *g, const IRInstr *ins)
     CodeBuf *cb = g->cb;
     bool wide = ins->dest.size == 8;
     const IROper *a = &ins->src1, *b = &ins->src2;
-    if (b->kind != OPER_IMM &&
-        (a->kind == OPER_IMM || same_reg(g, b, &ins->dest))) {
+    if (b->kind != OPER_IMM && (a->kind == OPER_IMM || loaded_by(g, a) ||
+                                same_reg(g, b, &ins->dest))) {
         const IROper *t = a; a = b; b = t;
     }
     int d  = dest_reg(g, ins, false);
@@ -996,7 +1193,8 @@ static void emit_compare(Gen *g, int k)
         op = IR_CMP_EQ;
         b  = &zero;
     }
-    if (g->info[k].part >= 0) {
+    int part = g->info[k].part;
+    if (part >= 0 && g->fn->instrs[part].op == IR_BIT_AND) {
         emit_test_and(g, &g->fn->instrs[g->info[k].part]);
         g->cc = condition(op, false, false);
         return;
@@ -1053,7 +1251,12 @@ static CondCode emit_condition(Gen *g, const IROper *value, int dropped)
         emit_test_and(g, &g->fn->instrs[part]);
         return CC_NE;
     }
-    if (part >= 0) emit_compare(g, part);
+    if (part >= 0 && !is_load(g->fn->instrs[part].op)) emit_compare(g, part);
+    const IRInstr *load = loaded_by(g, value);
+    if (load && dropped == DROP_SRC1) {
+        asm_alu_imm(g->cb, ALU_CMP, access_mem(g, load), 0, load->dest.size);
+        return CC_NE;
+    }
     if (g->info[g->cur].drop & dropped) return g->cc;
 
     if (value->kind == OPER_STACK && value->size != 2) {
@@ -1192,11 +1395,35 @@ static void gen_lea(Gen *g, const IRInstr *ins)
 static void gen_convert(Gen *g, const IRInstr *ins)
 {
     int from = ins->op == IR_TRUNC ? 4 : ins->extra;
-    const IROper *v = &ins->src1;
-    RM x = in_slot(g, v)                                ? slot_mem(g, v->temp_id)
+    const IROper  *v    = &ins->src1;
+    const IRInstr *load = loaded_by(g, v);
+    RM x = load                                         ? access_mem(g, load)
+         : in_slot(g, v)                                ? slot_mem(g, v->temp_id)
          : v->kind == OPER_STACK && v->size >= from ? var_mem(g, v->stack_off)
                                                     : rm_reg(use_reg(g, v));
     gen_load(g, ins, x, from, ins->op == IR_SEXT);
+}
+
+static void gen_store(Gen *g, const IRInstr *ins, const IROper *value)
+{
+    int k = g->info[g->cur].part;
+    if (k < 0) {
+        int size = ins->op == IR_STORE_VAR ? ins->dest.size : elem_size(ins);
+        store_value(g, access_mem(g, ins), value, size);
+        return;
+    }
+    /* Change what is there */
+    const IRInstr *op    = &g->fn->instrs[k];
+    const IROper  *other = g->info[k].drop & DROP_SRC1 ? &op->src2 : &op->src1;
+    AluOp alu = op->op == IR_ADD     ? ALU_ADD : op->op == IR_SUB    ? ALU_SUB
+              : op->op == IR_BIT_AND ? ALU_AND : op->op == IR_BIT_OR ? ALU_OR
+                                                                     : ALU_XOR;
+    bool wide = op->dest.size == 8;
+    RM   m    = access_mem(g, ins);
+    if (other->kind == OPER_IMM)
+        asm_alu_imm(g->cb, alu, m, (int32_t)other->imm, wide ? 8 : 4);
+    else
+        asm_alu_store(g->cb, alu, m, use_reg(g, other), wide);
 }
 
 /* Blocks up to this size are copied and cleared with single moves */
@@ -1397,17 +1624,20 @@ static void gen_instr(Gen *g, int i)
         break;
     }
     case IR_LOAD_VAR:
-        gen_load(g, ins, var_mem(g, ins->src1.stack_off), ins->src1.size,
-                 !ins->extra);
+        gen_load(g, ins, access_mem(g, ins), ins->src1.size, !ins->extra);
         break;
-    case IR_STORE_VAR:
-        store_value(g, var_mem(g, ins->dest.stack_off), &ins->src1,
-                    ins->dest.size);
+    case IR_STORE_VAR: case IR_STORE_IND:
+        gen_store(g, ins, &ins->src1);
+        break;
+    case IR_FIELD_STORE: case IR_INDEX_STORE:
+        gen_store(g, ins, &ins->src2);
         break;
 
     case IR_ADD:
-        if (g->info[i].part >= 0) gen_scaled_add(g, ins);
-        else                      gen_alu(g, ins, ALU_ADD);
+        if (g->info[i].part >= 0 && !is_load(g->fn->instrs[g->info[i].part].op))
+            gen_scaled_add(g, ins);
+        else
+            gen_alu(g, ins, ALU_ADD);
         break;
     case IR_SUB:     gen_alu(g, ins, ALU_SUB); break;
     case IR_BIT_AND: gen_alu(g, ins, ALU_AND); break;
@@ -1467,27 +1697,11 @@ static void gen_instr(Gen *g, int i)
 
     case IR_INDEX_LOAD:
         spare_dest(g, ins, &ins->src1, &ins->src2);
-        gen_load(g, ins, address(g, &ins->src1, &ins->src2, index_scale(ins),
-                                 ins->disp),
-                 elem_size(ins), !(ins->extra & 0x100));
-        break;
-    case IR_INDEX_STORE:
-        store_value(g, address(g, &ins->dest, &ins->src1, index_scale(ins),
-                               ins->disp),
-                    &ins->src2, elem_size(ins));
+        gen_load(g, ins, access_mem(g, ins), elem_size(ins), !(ins->extra & 0x100));
         break;
     case IR_FIELD_LOAD:
         spare_dest(g, ins, &ins->src1, &ins->src1);
-        gen_load(g, ins, address(g, &ins->src1, NULL, 1, ins->src2.imm),
-                 elem_size(ins), !(ins->extra & 0x100));
-        break;
-    case IR_FIELD_STORE:
-        store_value(g, address(g, &ins->dest, NULL, 1, ins->src1.imm),
-                    &ins->src2, elem_size(ins));
-        break;
-    case IR_STORE_IND:
-        store_value(g, address(g, &ins->dest, NULL, 1, 0), &ins->src1,
-                    elem_size(ins));
+        gen_load(g, ins, access_mem(g, ins), elem_size(ins), !(ins->extra & 0x100));
         break;
     case IR_LEA:
         gen_lea(g, ins);

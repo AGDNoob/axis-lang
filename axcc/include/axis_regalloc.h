@@ -29,6 +29,8 @@ typedef struct {
     int      next_part;     /* used by the allocator */
     uint8_t  drop;          /* operands that do not need a place (DROP_...) */
     bool     keep_flags;    /* the CPU flags are still needed afterwards */
+    bool     late;          /* this part reads its operands when the register of
+                             * the result may be overwritten already */
     uint16_t clobber;       /* registers overwritten after reading operands */
     uint16_t reserve;       /* registers needed for intermediate results */
 } InstrInfo;

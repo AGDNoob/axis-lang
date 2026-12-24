@@ -369,7 +369,7 @@ static void read_operands(RegAlloc *ra, LiveSet *ls, int i, int at, double freq)
 {
     int r[3], n = temps_read(&ra->fn->instrs[i], &ra->info[i], r);
     for (int k = 0; k < n; k++) {
-        live_add(ls, r[k], POS(at) + 1);
+        live_add(ls, r[k], POS(at) + (ra->info[i].late ? POS_DEST + 1 : 1));
         ra->classes[r[k]].cost += freq;
     }
 }
