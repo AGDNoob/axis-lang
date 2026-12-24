@@ -41,6 +41,16 @@ check_cmd() {
     command -v "$1" >/dev/null 2>&1
 }
 
+# ask QUESTION DEFAULT: with "curl ... | bash" stdin is this script, so the
+# answer has to come from the terminal. Without one, the default is used.
+ask() {
+    ANSWER=""
+    if { : </dev/tty; } 2>/dev/null; then
+        read -rp "$1" ANSWER </dev/tty || true
+    fi
+    ANSWER="${ANSWER:-$2}"
+}
+
 # ── Detect platform ─────────────────────────────────────────
 detect_platform() {
     local os arch
@@ -98,10 +108,12 @@ install_build_tools() {
     info "Detected package manager: ${pkg_mgr}"
     echo -e "  Will run: ${BOLD}${install_cmd}${RESET}"
     echo ""
-    read -rp "  Install now? [Y/n] " answer
-    answer="${answer:-Y}"
+    if ! { : </dev/tty; } 2>/dev/null; then
+        fail "No terminal to ask for permission. Please run the command above yourself."
+    fi
+    ask "  Install now? [Y/n] " Y
 
-    if [[ "$answer" =~ ^[Yy]$ ]]; then
+    if [[ "$ANSWER" =~ ^[Yy]$ ]]; then
         info "Installing build tools..."
         eval "$install_cmd"
         if ! check_cmd gcc && ! check_cmd cc; then
@@ -123,8 +135,7 @@ build_from_source() {
     fi
 
     # Clone or update
-    local tmpdir
-    tmpdir="$(mktemp -d)"
+    tmpdir="$(mktemp -d)"   # not local, the trap needs it at the very end
     trap 'rm -rf "$tmpdir"' EXIT
 
     info "Cloning repository..."
@@ -189,21 +200,7 @@ check_path() {
 }
 
 # ── Success message ──────────────────────────────────────────
-hello${RESET}"
-    echo -e "    ${BOLD}./hello${RESET}"
-    echo ""
-    read -rp "  Would you like to download the AXIS Guide? [Y/n] " openguide
-    openguide="${openguide:-Y}"
-    if [[ "$openguide" =~ ^[Yy]$ ]]; then
-        local url="https://github.com/${REPO}/tree/main/docs/guide"
-        if check_cmd xdg-open; then
-            xdg-open "$url" 2>/dev/null &
-        elif check_cmd open; then
-            open "$url" 2>/dev/null &
-        else
-            echo -e "  Open manually: ${CYAN}${url}${RESET}"
-        fi
-    fishow_success() {
+show_success() {
     echo ""
     echo -e "${GREEN}════════════════════════════════════════${RESET}"
     echo -e "${GREEN}  Installation complete!${RESET}"
@@ -216,7 +213,7 @@ hello${RESET}"
     echo "  analysis, x86-64 code generation, PE/ELF emission -- is 100%"
     echo "  handwritten by a single person."
     echo ""
-    echo "  While AXCC has been extensively tested (26 test cases covering"
+    echo "  While AXCC has been extensively tested (470 test cases covering"
     echo "  all language features), you may still encounter bugs."
     echo ""
     echo -e "  If you find a bug, please open an issue on GitHub:"
@@ -224,10 +221,23 @@ hello${RESET}"
     echo ""
     echo -e "  ${YELLOW}════════════════════════════════════════${RESET}"
     echo ""
-    read -rp "  Did you understand? [Y/n] " understood
+    ask "  Did you understand? [Y/n] " Y
     echo ""
     echo -e "  Quick start:"
-    echo -e "    ${BOLD}axis hello.axis -o 
+    echo -e "    ${BOLD}axis hello.axis -o hello${RESET}"
+    echo -e "    ${BOLD}./hello${RESET}"
+    echo ""
+    ask "  Would you like to open the AXIS Guide? [y/N] " n
+    if [[ "$ANSWER" =~ ^[Yy]$ ]]; then
+        local url="https://github.com/${REPO}/tree/main/docs/guide"
+        if check_cmd xdg-open; then
+            xdg-open "$url" 2>/dev/null &
+        elif check_cmd open; then
+            open "$url" 2>/dev/null &
+        else
+            echo -e "  Open manually: ${CYAN}${url}${RESET}"
+        fi
+    fi
     echo ""
     echo -e "  ${GREEN}Happy coding!${RESET}"
     echo ""
