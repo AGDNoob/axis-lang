@@ -108,9 +108,14 @@ static LatticeVal lattice_const(int64_t v)
     return (LatticeVal){ LATTICE_CONST, v };
 }
 
+/* A place that reads a temp: an instruction, or phi number -1 - instr */
+typedef struct { int block, instr; } TempUse;
+
 typedef struct {
     SSAFunc    *sf;
     LatticeVal *lat;            /* per SSA temp */
+    TempUse    *uses;           /* those of temp t start at uses[first_use[t]] */
+    int        *first_use;      /* and end where those of t + 1 start */
     bool       *reachable;      /* per block */
     int        *ssa_wl;         /* temps whose lattice value changed */
     bool       *in_ssa_wl;
@@ -206,6 +211,61 @@ static void sccp_visit_branch(Sccp *s, const SSABlock *blk)
         if (known < 0 || known == i) sccp_visit_edge(s, blk->succs[i]);
 }
 
+/* Go through all reads of temps: count them, or put them into s->uses */
+static void sccp_each_use(Sccp *s, bool count)
+{
+    int tc = s->sf->ssa_temp_count;
+    for (int b = 0; b < s->sf->block_count; b++) {
+        const SSABlock *blk = &s->sf->blocks[b];
+        for (int p = 0; p < blk->phi_count; p++)
+            for (int a = 0; a < blk->phis[p].arg_count; a++) {
+                int t = blk->phis[p].args[a];
+                if (t < 0 || t >= tc) continue;
+                if (count) s->first_use[t + 1]++;
+                else       s->uses[s->first_use[t]++] = (TempUse){ b, -1 - p };
+            }
+        for (int i = blk->instr_start; i < blk->instr_end; i++) {
+            const IRInstr *ins = &s->sf->ir_func->instrs[i];
+            const IROper *src[] = { &ins->src1, &ins->src2 };
+            for (int k = 0; k < 2; k++) {
+                if (src[k]->kind != OPER_TEMP) continue;
+                if (count) s->first_use[src[k]->temp_id + 1]++;
+                else       s->uses[s->first_use[src[k]->temp_id]++] = (TempUse){ b, i };
+            }
+        }
+    }
+}
+
+static void sccp_find_uses(Sccp *s)
+{
+    int tc = s->sf->ssa_temp_count;
+    s->first_use = (int *)xcalloc((size_t)tc + 1, sizeof(int));
+    sccp_each_use(s, true);
+    for (int t = 0; t < tc; t++) s->first_use[t + 1] += s->first_use[t];
+    s->uses = (TempUse *)xmalloc(((size_t)s->first_use[tc] + 1) * sizeof(TempUse));
+    sccp_each_use(s, false);
+    /* Filling in moved every start to the end, where the next temp starts */
+    memmove(s->first_use + 1, s->first_use, (size_t)tc * sizeof(int));
+    s->first_use[0] = 0;
+}
+
+/* Look again at everything that uses a changed temp */
+static void sccp_visit_uses(Sccp *s, int temp)
+{
+    for (int u = s->first_use[temp]; u < s->first_use[temp + 1]; u++) {
+        TempUse use = s->uses[u];
+        const SSABlock *blk = &s->sf->blocks[use.block];
+        if (!s->reachable[use.block]) continue;
+        if (use.instr < 0) {
+            sccp_visit_phi(s, &blk->phis[-1 - use.instr]);
+            continue;
+        }
+        const IRInstr *ins = &s->sf->ir_func->instrs[use.instr];
+        sccp_visit_instr(s, ins);
+        if (ins->op == IR_JZ || ins->op == IR_JNZ) sccp_visit_branch(s, blk);
+    }
+}
+
 void ssa_sccp(SSAFunc *sf)
 {
     IRFunc *fn = sf->ir_func;
@@ -220,6 +280,7 @@ void ssa_sccp(SSAFunc *sf)
     s.in_ssa_wl = (bool *)xcalloc((size_t)tc, sizeof(bool));
     s.cfg_wl    = (int *)xmalloc((size_t)sf->block_count * sizeof(int));
     for (int i = 0; i < tc; i++) s.lat[i].kind = LATTICE_TOP;
+    sccp_find_uses(&s);
 
     sccp_visit_edge(&s, 0);
     while (s.cfg_wl_count > 0 || s.ssa_wl_count > 0) {
@@ -232,30 +293,10 @@ void ssa_sccp(SSAFunc *sf)
             sccp_visit_branch(&s, blk);
         }
 
-        /* Look again at everything that uses a changed temp */
         while (s.ssa_wl_count > 0) {
-            int tid = s.ssa_wl[--s.ssa_wl_count];
-            s.in_ssa_wl[tid] = false;
-
-            for (int b = 0; b < sf->block_count; b++) {
-                if (!s.reachable[b]) continue;
-                SSABlock *blk = &sf->blocks[b];
-                for (int p = 0; p < blk->phi_count; p++)
-                    for (int a = 0; a < blk->phis[p].arg_count; a++)
-                        if (blk->phis[p].args[a] == tid) {
-                            sccp_visit_phi(&s, &blk->phis[p]);
-                            break;
-                        }
-                for (int i = blk->instr_start; i < blk->instr_end; i++) {
-                    IRInstr *ins = &fn->instrs[i];
-                    if (!oper_uses_temp(&ins->src1, tid) &&
-                        !oper_uses_temp(&ins->src2, tid))
-                        continue;
-                    sccp_visit_instr(&s, ins);
-                    if (ins->op == IR_JZ || ins->op == IR_JNZ)
-                        sccp_visit_branch(&s, blk);
-                }
-            }
+            int temp = s.ssa_wl[--s.ssa_wl_count];
+            s.in_ssa_wl[temp] = false;
+            sccp_visit_uses(&s, temp);
         }
     }
 
@@ -333,6 +374,8 @@ void ssa_sccp(SSAFunc *sf)
     }
 
     free(s.lat);
+    free(s.uses);
+    free(s.first_use);
     free(s.reachable);
     free(s.ssa_wl);
     free(s.in_ssa_wl);
