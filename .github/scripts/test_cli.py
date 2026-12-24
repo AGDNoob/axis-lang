@@ -71,6 +71,80 @@ def number_file(n):
     return f"export func number() -> i32:\n    return {n}\n"
 
 
+# ── Scripts ──────────────────────────────────────────────────
+
+def test_script_output(f):
+    """Optimized functions, top level code between them, and how a script ends"""
+    f.write("main.axis", """
+        mode script
+
+        func fact(n: i32, product: i64) -> i64:
+            when n <= 1:
+                return product
+            factor: i64 = copy n as i64
+            return fact(n - 1, product * factor)
+
+        numbers: (i32; 50)
+        seed: i32 = input()
+        for i in range(0, 50):
+            seed = (seed * 421 + 1663) % 7875
+            numbers[i] = seed
+
+        func largest(values: (i32; 50)) -> i32:
+            best: i32 = 0
+            for i in range(0, 50):
+                when values[i] > best:
+                    best = copy values[i]
+            return best
+
+        func halve(update values: (i32; 50), start: i32):
+            for i in range(start, 50):
+                values[i] = values[i] / 2
+
+        writeln(fact(15, 1))
+        writeln(largest(numbers))
+        halve(numbers, 1)
+        halve(numbers, 1)
+        writeln(largest(numbers))
+        rest: i32 = 3
+        while rest >= 0:
+            writeln(12 / rest)
+            rest -= 1
+        writeln("not reached")
+        """)
+    for level in "-O0", "-O2":          # makes no difference for scripts
+        f.axis("run", "main.axis", level, stdin="5\n").expect(
+            1, "1307674368000\n7710\n3768\n4\n6\n12\n", "runtime error: division by zero")
+
+
+def test_long_script(f):
+    """A script that is too long to be optimized does the same"""
+    def script(count):
+        lines = ["mode script", "sum: i32 = input()", "values: (i32; 10)"]
+        for i in range(count):
+            lines += [f"func f{i}(x: i32) -> i32:",
+                      f"    when x % {i % 7 + 2} == 0:",
+                      f"        return x / {i % 5 + 1} + {i}",
+                      f"    return x * 3 - {i}",
+                      f"values[{i % 10}] = f{i}(sum) % 1000",
+                      f"sum = (sum + values[{i % 10}] * {i}) % 100000"]
+        return "\n".join(lines + ["writeln(sum)"]) + "\n"
+
+    def expected(count):
+        total, value = 7, 0
+        div = lambda a, b: abs(a) // b * (1 if a >= 0 else -1)
+        mod = lambda a, b: a - div(a, b) * b
+        for i in range(count):
+            r = div(total, i % 5 + 1) + i if mod(total, i % 7 + 2) == 0 else total * 3 - i
+            value = mod(r, 1000)
+            total = mod(total + value * i, 100000)
+        return f"{total}\n"
+
+    for count in 100, 3000:
+        f.write("main.axis", script(count))
+        f.axis("run", "main.axis", stdin="7\n").expect(0, expected(count))
+
+
 # ── Cache of scripts ─────────────────────────────────────────
 # All changes happen within the same second, so timestamps cannot be used.
 
