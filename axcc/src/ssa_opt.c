@@ -439,6 +439,10 @@ void ssa_copyprop(SSAFunc *sf)
                 int t = ins->src2.temp_id;
                 if (t >= 0 && t < tc) ins->src2.temp_id = copy_of[t];
             }
+            if (ins->dest.kind == OPER_TEMP && instr_dest_is_use(ins->op)) {
+                int t = ins->dest.temp_id;
+                if (t >= 0 && t < tc) ins->dest.temp_id = copy_of[t];
+            }
         }
     }
 
@@ -637,82 +641,100 @@ typedef struct {
     int       count;
 } GVNTable;
 
-static uint32_t gvn_hash_cap(IROpcode op, int vn1, int vn2, int extra, int cap)
+static uint32_t gvn_hash(const GVNKey *k)
 {
-    uint32_t h = (uint32_t)op * 2654435761u;
-    h ^= (uint32_t)vn1 * 2246822519u;
-    h ^= (uint32_t)vn2 * 3266489917u;
-    h ^= (uint32_t)extra * 668265263u;
-    return h % (uint32_t)cap;
-}
-
-/* Linear-probing lookup: returns slot index or -1 if not found. */
-static int gvn_find(const GVNTable *t,
-                    IROpcode op, int v1, int v2, int extra)
-{
-    uint32_t h = gvn_hash_cap(op, v1, v2, extra, t->cap);
-    for (int i = 0; i < t->cap; i++) {
-        uint32_t idx = (h + (uint32_t)i) % (uint32_t)t->cap;
-        if (!t->valid[idx]) return -1;
-        if (t->entries[idx].op == op && t->entries[idx].src1_vn == v1 &&
-            t->entries[idx].src2_vn == v2 && t->entries[idx].extra == extra)
-            return (int)idx;
+    uint64_t h = (uint64_t)k->op * 31 + (uint64_t)k->extra;
+    h = h * 31 + (uint64_t)k->dest_size;
+    h = h * 31 + (uint64_t)k->src_size;
+    for (int i = 0; i < 2; i++) {
+        h = (h ^ (uint64_t)k->kind[i]) * 0x9E3779B97F4A7C15ull;
+        h = (h ^ (uint64_t)k->val[i])  * 0x9E3779B97F4A7C15ull;
     }
-    return -1;
+    return (uint32_t)(h >> 32);
 }
 
-/* Grow the table to double capacity and rehash all entries. */
+static bool gvn_equal(const GVNKey *a, const GVNKey *b)
+{
+    return a->op == b->op && a->extra == b->extra &&
+           a->dest_size == b->dest_size && a->src_size == b->src_size &&
+           a->kind[0] == b->kind[0] && a->val[0] == b->val[0] &&
+           a->kind[1] == b->kind[1] && a->val[1] == b->val[1];
+}
+
+/* The slot of a key, or the free slot where it belongs (linear probing) */
+static int gvn_slot(const GVNTable *t, const GVNKey *key)
+{
+    uint32_t i = gvn_hash(key) % (uint32_t)t->cap;
+    while (t->valid[i] && !gvn_equal(&t->entries[i].key, key))
+        i = (i + 1) % (uint32_t)t->cap;
+    return (int)i;
+}
+
 static void gvn_grow(GVNTable *t)
 {
-    int new_cap = t->cap * 2;
-    GVNEntry *new_entries = (GVNEntry *)xcalloc((size_t)new_cap, sizeof(GVNEntry));
-    bool     *new_valid   = (bool *)xcalloc((size_t)new_cap, sizeof(bool));
-
-    for (int i = 0; i < t->cap; i++) {
-        if (!t->valid[i]) continue;
-        GVNEntry *e = &t->entries[i];
-        uint32_t h = gvn_hash_cap(e->op, e->src1_vn, e->src2_vn, e->extra, new_cap);
-        for (int j = 0; j < new_cap; j++) {
-            uint32_t idx = (h + (uint32_t)j) % (uint32_t)new_cap;
-            if (!new_valid[idx]) {
-                new_entries[idx] = *e;
-                new_valid[idx] = true;
-                break;
-            }
-        }
+    GVNTable old = *t;
+    t->cap     = old.cap * 2;
+    t->entries = (GVNEntry *)xcalloc((size_t)t->cap, sizeof(GVNEntry));
+    t->valid   = (bool *)xcalloc((size_t)t->cap, sizeof(bool));
+    for (int i = 0; i < old.cap; i++) {
+        if (!old.valid[i]) continue;
+        int slot = gvn_slot(t, &old.entries[i].key);
+        t->entries[slot] = old.entries[i];
+        t->valid[slot]   = true;
     }
-
-    free(t->entries);
-    free(t->valid);
-    t->entries = new_entries;
-    t->valid   = new_valid;
-    t->cap     = new_cap;
+    free(old.entries);
+    free(old.valid);
 }
 
-/* Linear-probing insert with automatic resize at 70% load. */
-static void gvn_insert(GVNTable *t,
-                       IROpcode op, int v1, int v2, int dest, int extra)
+static void gvn_insert(GVNTable *t, const GVNKey *key, int temp)
 {
-    /* Grow if load factor exceeds threshold */
-    if ((t->count + 1) * GVN_LOAD_DEN > t->cap * GVN_LOAD_NUM)
-        gvn_grow(t);
+    if ((t->count + 1) * GVN_LOAD_DEN > t->cap * GVN_LOAD_NUM) gvn_grow(t);
+    int slot = gvn_slot(t, key);
+    if (!t->valid[slot]) t->count++;
+    t->valid[slot]   = true;
+    t->entries[slot] = (GVNEntry){ *key, temp };
+}
 
-    uint32_t h = gvn_hash_cap(op, v1, v2, extra, t->cap);
-    for (int i = 0; i < t->cap; i++) {
-        uint32_t idx = (h + (uint32_t)i) % (uint32_t)t->cap;
-        if (!t->valid[idx]) {
-            t->entries[idx] = (GVNEntry){ op, v1, v2, dest, extra };
-            t->valid[idx] = true;
-            t->count++;
-            return;
-        }
-        /* If same key exists, update it. */
-        if (t->entries[idx].op == op && t->entries[idx].src1_vn == v1 &&
-            t->entries[idx].src2_vn == v2 && t->entries[idx].extra == extra) {
-            t->entries[idx].result_temp = dest;
-            return;
+/* Describe what a pure instruction computes.  Returns false if it cannot be
+ * compared with others. */
+static bool gvn_key(const IRInstr *ins, const int *vn, int tc, GVNKey *key)
+{
+    const IROper *src[2] = { &ins->src1, &ins->src2 };
+    memset(key, 0, sizeof(*key));
+    key->op        = ins->op;
+    key->extra     = ins->extra;
+    key->dest_size = ins->dest.size;
+    key->src_size  = ins->src1.size;
+    for (int i = 0; i < 2; i++) {
+        key->kind[i] = src[i]->kind;
+        switch (src[i]->kind) {
+        case OPER_NONE: break;
+        case OPER_IMM:  key->val[i] = src[i]->imm; break;
+        case OPER_TEMP:
+            if (src[i]->temp_id < 0 || src[i]->temp_id >= tc) return false;
+            key->val[i] = vn[src[i]->temp_id];
+            break;
+        default: return false;
         }
     }
+
+    /* a + b and b + a are the same */
+    bool commutes = ins->op == IR_ADD || ins->op == IR_MUL ||
+                    ins->op == IR_BIT_AND || ins->op == IR_BIT_OR ||
+                    ins->op == IR_BIT_XOR ||
+                    ins->op == IR_CMP_EQ || ins->op == IR_CMP_NE;
+    if (commutes && (key->kind[0] > key->kind[1] ||
+                     (key->kind[0] == key->kind[1] && key->val[0] > key->val[1]))) {
+        IROperKind k = key->kind[0]; key->kind[0] = key->kind[1]; key->kind[1] = k;
+        int64_t    v = key->val[0];  key->val[0]  = key->val[1];  key->val[1]  = v;
+    }
+    return true;
+}
+
+static void gvn_replace(IROper *op, const int *vn, int tc)
+{
+    if (op->kind == OPER_TEMP && op->temp_id >= 0 && op->temp_id < tc)
+        op->temp_id = vn[op->temp_id];
 }
 
 void ssa_gvn(SSAFunc *sf)
@@ -776,24 +798,6 @@ void ssa_gvn(SSAFunc *sf)
             int dest = ins->dest.temp_id;
             if (dest < 0 || dest >= tc) continue;
 
-            /* LOAD_IMM: value number by constant value */
-            if (ins->op == IR_LOAD_IMM) {
-                /* Look for existing temp with same imm */
-                int slot = gvn_find(&tbl,
-                                    IR_LOAD_IMM, (int)ins->src1.imm, 0, 0);
-                if (slot >= 0) {
-                    int existing = tbl.entries[slot].result_temp;
-                    if (existing >= 0 && existing < tc &&
-                        dominates(sf, sf->def_block[existing], b)) {
-                        vn[dest] = vn[existing];
-                        continue;
-                    }
-                }
-                gvn_insert(&tbl,
-                           IR_LOAD_IMM, (int)ins->src1.imm, 0, dest, 0);
-                continue;
-            }
-
             /* MOV: inherit value number */
             if (ins->op == IR_MOV && ins->src1.kind == OPER_TEMP) {
                 int src = ins->src1.temp_id;
@@ -801,78 +805,39 @@ void ssa_gvn(SSAFunc *sf)
                 continue;
             }
 
-            /* Pure binary/unary: hash-based lookup */
-            if (!is_ssa_pure(ins->op)) continue;
+            /* Constants are operands of their own after SCCP */
+            if (ins->op == IR_LOAD_IMM || ins->op == IR_MOV) continue;
+            if (!is_ssa_pure(ins->op) || instr_dest_is_use(ins->op)) continue;
 
-            int v1 = 0, v2 = 0;
-            if (ins->src1.kind == OPER_TEMP && ins->src1.temp_id >= 0 &&
-                ins->src1.temp_id < tc)
-                v1 = vn[ins->src1.temp_id];
-            else if (ins->src1.kind == OPER_IMM)
-                v1 = (int)ins->src1.imm + tc; /* offset to avoid collision */
-
-            if (ins->src2.kind == OPER_TEMP && ins->src2.temp_id >= 0 &&
-                ins->src2.temp_id < tc)
-                v2 = vn[ins->src2.temp_id];
-            else if (ins->src2.kind == OPER_IMM)
-                v2 = (int)ins->src2.imm + tc;
-
-            /* For commutative ops, canonicalize order */
-            if ((ins->op == IR_ADD || ins->op == IR_MUL ||
-                 ins->op == IR_BIT_AND || ins->op == IR_BIT_OR ||
-                 ins->op == IR_BIT_XOR ||
-                 ins->op == IR_CMP_EQ || ins->op == IR_CMP_NE) &&
-                v1 > v2) {
-                int tmp = v1; v1 = v2; v2 = tmp;
-            }
-
-            int slot = gvn_find(&tbl,
-                                ins->op, v1, v2, ins->extra);
-            if (slot >= 0) {
+            GVNKey key;
+            if (!gvn_key(ins, vn, tc, &key)) continue;
+            int slot = gvn_slot(&tbl, &key);
+            if (tbl.valid[slot]) {
                 int existing = tbl.entries[slot].result_temp;
-                if (existing >= 0 && existing < tc &&
-                    dominates(sf, sf->def_block[existing], b)) {
-                    /* Reuse existing computation */
-                    vn[dest] = vn[existing];
-                    ins->op = IR_MOV;
-                    ins->src1.kind = OPER_TEMP;
-                    ins->src1.temp_id = existing;
-                    ins->src2 = (IROper){0};
+                if (dominates(sf, sf->def_block[existing], b)) {
+                    vn[dest] = vn[existing];    /* computed before */
                     continue;
                 }
             }
-            gvn_insert(&tbl,
-                       ins->op, v1, v2, dest, ins->extra);
+            gvn_insert(&tbl, &key, dest);
         }
     }
 
-    /* Apply value numbers: replace temp uses with canonical reps */
+    /* Use the first temp that holds each value.  The later computations are
+     * left without uses, and ADCE removes them. */
     for (int b = 0; b < sf->block_count; b++) {
         SSABlock *blk = &sf->blocks[b];
         for (int i = blk->instr_start; i < blk->instr_end; i++) {
             IRInstr *ins = &fn->instrs[i];
-            if (ins->src1.kind == OPER_TEMP) {
-                int t = ins->src1.temp_id;
-                if (t >= 0 && t < tc && vn[t] != t &&
-                    vn[t] >= 0 && vn[t] < tc)
-                    ins->src1.temp_id = vn[t];
-            }
-            if (ins->src2.kind == OPER_TEMP) {
-                int t = ins->src2.temp_id;
-                if (t >= 0 && t < tc && vn[t] != t &&
-                    vn[t] >= 0 && vn[t] < tc)
-                    ins->src2.temp_id = vn[t];
-            }
+            gvn_replace(&ins->src1, vn, tc);
+            gvn_replace(&ins->src2, vn, tc);
+            if (instr_dest_is_use(ins->op)) gvn_replace(&ins->dest, vn, tc);
         }
-        /* Phi args */
         for (int p = 0; p < blk->phi_count; p++) {
             SSAPhi *phi = &blk->phis[p];
-            if (phi->eliminated) continue;
             for (int a = 0; a < phi->arg_count; a++) {
                 int t = phi->args[a];
-                if (t >= 0 && t < tc && vn[t] != t &&
-                    vn[t] >= 0 && vn[t] < tc)
-                    phi->args[a] = vn[t];
+                if (t >= 0 && t < tc) phi->args[a] = vn[t];
             }
         }
     }
@@ -945,6 +910,8 @@ void ssa_phi_elim(SSAFunc *sf)
                         IRInstr *ins = &fn->instrs[i];
                         oper_replace_temp(&ins->src1, old_dest, unique);
                         oper_replace_temp(&ins->src2, old_dest, unique);
+                        if (instr_dest_is_use(ins->op))
+                            oper_replace_temp(&ins->dest, old_dest, unique);
                     }
                 }
             }
