@@ -157,7 +157,7 @@ The driver handles:
 
 1. **Command-line parsing**: Source file, output path, `--pe`/`--elf` format flags
 2. **Mode detection**: Scans the first non-comment line for `mode script` or `mode compile`
-3. **Script mode caching**: If the source file is in script mode, AXCC checks `<dir>/__axcache__/<basename>-<version>.exe` (or no extension on Linux). The compiler version is part of the name, so a new version never runs programs built by an old one. Next to the binary, `<basename>-<version>.sources` lists the main file and all imported files, one per line: size, FNV-1a hash (64 bit) of the text, and path from the folder of the main file. If all these files still have the same text, AXCC runs the cached binary directly. Otherwise it recompiles and updates the cache. The time of the last change does not matter.
+3. **Script mode caching**: If the source file is in script mode, AXCC checks `<dir>/__axcache__/<basename>-<version>.exe` (or no extension on Linux). The compiler version is part of the name, so a new version never runs programs built by an old one. Next to the binary, a file with the same name and `.sources` at the end lists the binary itself, the main file and all imported files, one per line: size, FNV-1a hash (64 bit) of the content, and path from the folder of the main file. If all these files are still the same, AXCC runs the cached binary directly. Otherwise it recompiles and updates the cache. The time of the last change does not matter.
 4. **Pipeline execution**: Calls each stage in sequence, passing the output of one stage as input to the next.
 
 ## Next

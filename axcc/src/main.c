@@ -265,7 +265,7 @@ static void ensure_cache_dir(const char *input_path) {
  * Build cache path for a given input file
  *
  * e.g. "examples/hello.axis" → "examples/__axcache__/hello-1.3.1.exe",
- * and next to it "hello-1.3.1.sources", see write_source_list().
+ * and next to it "hello-1.3.1.exe.sources", see write_source_list().
  *
  * The version is part of the name, so that a new compiler does not run
  * programs that an old one has built.
@@ -310,44 +310,61 @@ static void build_cache_path(const char *input_path, const char *cache_ext,
 /* ═════════════════════════════════════════════════════════════
  * Which source files is a cached program made of?
  *
- * The list has a line for the main file and for every file that is imported:
+ * The list has a line for the program itself, for the main file and for every
+ * file that is imported:
  *
- *   <size> <hash of the text> <path from the folder of the main file>
+ *   <size> <hash of the content> <path from the folder of the main file>
  *
  * and "end" in the last line.  The cached program is only used if all these
- * files still have the same text.
+ * files are still the same.
  * ═════════════════════════════════════════════════════════════ */
 
-static uint64_t hash_text(const char *text, size_t len) {     /* FNV-1a */
+static uint64_t hash_of(const void *data, size_t len) {       /* FNV-1a */
+    const unsigned char *bytes = data;
     uint64_t hash = 0xcbf29ce484222325u;
     for (size_t i = 0; i < len; i++)
-        hash = (hash ^ (unsigned char)text[i]) * 0x100000001b3u;
+        hash = (hash ^ bytes[i]) * 0x100000001b3u;
     return hash;
 }
 
-static void write_source_list(const char *list_path, const Modules *modules) {
+typedef struct {
+    const char *path;
+    size_t      len;
+    uint64_t    hash;
+} Program;
+
+static void write_list_line(FILE *f, size_t len, uint64_t hash,
+                            const char *name) {
+    fprintf(f, "%llu %016llx %s\n", (unsigned long long)len,
+            (unsigned long long)hash, name);
+}
+
+static void write_source_list(const char *list_path, const Program *program,
+                              const Modules *modules) {
     FILE *f = fopen(list_path, "wb");
     if (!f) return;     /* then the script is compiled again next time */
 
     size_t folder_len = path_folder_len(modules->first->file.path);
+    write_list_line(f, program->len, program->hash, program->path + folder_len);
     for (const Module *m = modules->first; m; m = m->next)
-        fprintf(f, "%llu %016llx %s\n", (unsigned long long)m->text_len,
-                (unsigned long long)hash_text(m->file.text, m->text_len),
-                m->file.path + folder_len);
+        write_list_line(f, m->text_len, hash_of(m->file.text, m->text_len),
+                        m->file.path + folder_len);
     fprintf(f, "end\n");
     fclose(f);
 }
 
-/* line is a line of the list, without the line break */
-static bool source_is_unchanged(const char *input_path, const char *line,
-                                bool is_main) {
+/* line is a line of the list, without the line break.  expected_path is the
+ * file it has to be about, NULL for imported files. */
+static bool file_is_unchanged(const char *input_path, const char *line,
+                              const char *expected_path) {
     unsigned long long len, hash;
     int at = 0;
     if (sscanf(line, "%llu %llx%n", &len, &hash, &at) != 2 || line[at] != ' ')
         return false;
     const char *name       = line + at + 1;
     size_t      folder_len = path_folder_len(input_path);
-    if (is_main && strcmp(name, input_path + folder_len) != 0) return false;
+    if (expected_path && strcmp(name, expected_path + folder_len) != 0)
+        return false;
 
     Arena arena;
     arena_init(&arena);
@@ -360,7 +377,7 @@ static bool source_is_unchanged(const char *input_path, const char *line,
     if (f) {
         const char *error;
         const char *text = file_read(&arena, f, &text_len, &error);
-        same = text && text_len == len && hash_text(text, text_len) == hash;
+        same = text && text_len == len && hash_of(text, text_len) == hash;
         fclose(f);
     }
     arena_free(&arena);
@@ -369,8 +386,7 @@ static bool source_is_unchanged(const char *input_path, const char *line,
 
 static bool cache_is_fresh(const char *input_path, const char *exe_path,
                            const char *list_path) {
-    struct stat st;
-    if (stat(exe_path, &st) != 0) return false;
+    const char *expected[] = { exe_path, input_path };
     FILE *f = fopen(list_path, "rb");
     if (!f) return false;
 
@@ -381,10 +397,11 @@ static bool cache_is_fresh(const char *input_path, const char *exe_path,
         if (!end) break;
         *end = '\0';
         if (strcmp(line, "end") == 0) {
-            is_complete = count > 0;
+            is_complete = count >= 2;
             break;
         }
-        if (!source_is_unchanged(input_path, line, count == 0)) break;
+        if (!file_is_unchanged(input_path, line, count < 2 ? expected[count] : NULL))
+            break;
     }
     fclose(f);
     return is_complete;
@@ -571,6 +588,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
 #endif
     }
 
+    Program program = { output_path, 0, 0 };
     if (fmt == FMT_PE) {
         /* ── PE generation ──────────────────────────────── */
         if (opts->verbose) fprintf(stderr, "[axis] generating PE...\n");
@@ -595,6 +613,8 @@ static int compile_to_exe(const char *input_path, const char *output_path,
         }
 
         if (opts->verbose) fprintf(stderr, "[axis] wrote '%s'\n", output_path);
+        program.len  = (size_t)pe.len;
+        program.hash = hash_of(pe.buf, program.len);
         pe_free(&pe);
     } else {
         /* ── ELF generation ─────────────────────────────── */
@@ -620,10 +640,12 @@ static int compile_to_exe(const char *input_path, const char *output_path,
         }
 
         if (opts->verbose) fprintf(stderr, "[axis] wrote '%s'\n", output_path);
+        program.len  = (size_t)elf.len;
+        program.hash = hash_of(elf.buf, program.len);
         elf_free(&elf);
     }
 
-    if (list_path) write_source_list(list_path, &modules);
+    if (list_path) write_source_list(list_path, &program, &modules);
 
     /* ── Cleanup ────────────────────────────────────────── */
     axis_cleanup();
@@ -639,7 +661,8 @@ static int run_script(const Options *opts)
 {
     char cache_path[1024], list_path[1024];
     build_cache_path(opts->input_file, CACHE_EXE_EXT, cache_path, sizeof(cache_path));
-    build_cache_path(opts->input_file, ".sources", list_path, sizeof(list_path));
+    build_cache_path(opts->input_file, CACHE_EXE_EXT ".sources", list_path,
+                     sizeof(list_path));
 
     if (!cache_is_fresh(opts->input_file, cache_path, list_path)) {
         ensure_cache_dir(opts->input_file);

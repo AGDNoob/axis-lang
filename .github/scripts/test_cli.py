@@ -202,21 +202,35 @@ def test_cache_with_missing_files(f):
         os.remove(os.path.join(cache, name))
         f.axis("run", "main.axis").expect(0, "101\n")
         assert sorted(os.listdir(cache)) == names, "the cache was not repaired"
-    # everything but the program itself, half written or not from AXIS at all
+    # half written or not from AXIS at all
     for name in names:
-        if name != max(names, key=lambda n: os.path.getsize(os.path.join(cache, n))):
-            path = os.path.join(cache, name)
-            with open(path, "rb") as file:
-                whole = file.read()
-            for text in b"", b"\n", whole[:len(whole) // 2], b"x" * 10_000:
-                with open(path, "wb") as file:
-                    file.write(text)
-                f.write("parts/second.axis", number_file(2))
-                f.axis("run", "main.axis").expect(0, "102\n")
-                f.write("parts/second.axis", number_file(1))
-                f.axis("run", "main.axis").expect(0, "101\n")
+        path = os.path.join(cache, name)
+        with open(path, "rb") as file:
+            whole = file.read()
+        for text in b"", b"\n", whole[:len(whole) // 2], b"x" * 10_000:
+            with open(path, "wb") as file:
+                file.write(text)
+            f.axis("run", "main.axis").expect(0, "101\n")
+            f.write("parts/second.axis", number_file(2))
+            f.axis("run", "main.axis").expect(0, "102\n")
+            f.write("parts/second.axis", number_file(1))
+            f.axis("run", "main.axis").expect(0, "101\n")
     shutil.rmtree(cache)
     f.axis("run", "main.axis").expect(0, "101\n")
+
+
+def test_cache_with_program_of_other_text(f):
+    """The list of files is only right for one program.  Two runs at the same
+    time can leave the program of one and the list of the other."""
+    write_script(f)
+    f.axis("run", "main.axis").expect(0, "101\n")
+    cache = f.file("__axcache__")
+    program = os.path.join(cache, max(os.listdir(cache), key=lambda n: os.path.getsize(os.path.join(cache, n))))
+    shutil.copy(program, f.file("saved"))
+    f.write("parts/second.axis", number_file(2))
+    f.axis("run", "main.axis").expect(0, "102\n")
+    shutil.copy(f.file("saved"), program)
+    f.axis("run", "main.axis").expect(0, "102\n")
 
 
 # ── axis check ───────────────────────────────────────────────
