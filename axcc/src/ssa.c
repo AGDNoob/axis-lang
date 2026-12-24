@@ -445,8 +445,9 @@ static void insert_phis(SSAFunc *sf)
                                         (size_t)sf->block_count * sizeof(bool));
     bool *in_worklist = (bool *)arena_alloc(sf->arena,
                                             (size_t)sf->block_count * sizeof(bool));
+    /* A block can be queued twice: as a definition and for its phi */
     int *worklist = (int *)arena_alloc(sf->arena,
-                                       (size_t)sf->block_count * sizeof(int));
+                                       (size_t)sf->block_count * 2 * sizeof(int));
 
     for (int t = 0; t < n_temps; t++) {
         if (def_counts[t] < 2) continue; /* single-def → no phi needed */
@@ -807,6 +808,16 @@ void ssa_construct(SSAFunc *sf, IRFunc *fn, Arena *arena)
 
 typedef struct { int dest, src; } PhiCopy;
 
+/* A copy of the whole register: the phi does not know the temp's size */
+static IRInstr copy_instr(int dest, int src)
+{
+    IRInstr mov = {0};
+    mov.op   = IR_MOV;
+    mov.dest = (IROper){ .kind = OPER_TEMP, .size = 8, .temp_id = dest };
+    mov.src1 = (IROper){ .kind = OPER_TEMP, .size = 8, .temp_id = src };
+    return mov;
+}
+
 static void sequentialize_copies(SSAFunc *sf, const PhiCopy *par, int count,
                                  IRInstr *out, int *wp)
 {
@@ -837,11 +848,7 @@ static void sequentialize_copies(SSAFunc *sf, const PhiCopy *par, int count,
                 if (copies[j].src == copies[i].dest) { blocked = true; break; }
             }
             if (!blocked) {
-                IRInstr mov = {0};
-                mov.op = IR_MOV;
-                mov.dest.kind = OPER_TEMP; mov.dest.temp_id = copies[i].dest; mov.dest.size = 4;
-                mov.src1.kind = OPER_TEMP; mov.src1.temp_id = copies[i].src;  mov.src1.size = 4;
-                out[w++] = mov;
+                out[w++] = copy_instr(copies[i].dest, copies[i].src);
                 copies[i].done = true;
                 progress = true;
             }
@@ -854,11 +861,7 @@ static void sequentialize_copies(SSAFunc *sf, const PhiCopy *par, int count,
 
         /* Save the blocked destination into a fresh temp */
         int tmp = sf->ssa_temp_count++;
-        IRInstr sv = {0};
-        sv.op = IR_MOV;
-        sv.dest.kind = OPER_TEMP; sv.dest.temp_id = tmp;             sv.dest.size = 4;
-        sv.src1.kind = OPER_TEMP; sv.src1.temp_id = copies[i].dest;  sv.src1.size = 4;
-        out[w++] = sv;
+        out[w++] = copy_instr(tmp, copies[i].dest);
 
         /* Redirect all remaining copies that read copies[i].dest → tmp */
         for (int j = 0; j < count; j++) {
@@ -879,11 +882,7 @@ static void sequentialize_copies(SSAFunc *sf, const PhiCopy *par, int count,
                     if (copies[j].src == copies[k].dest) { blocked = true; break; }
                 }
                 if (!blocked) {
-                    IRInstr mov = {0};
-                    mov.op = IR_MOV;
-                    mov.dest.kind = OPER_TEMP; mov.dest.temp_id = copies[k].dest; mov.dest.size = 4;
-                    mov.src1.kind = OPER_TEMP; mov.src1.temp_id = copies[k].src;  mov.src1.size = 4;
-                    out[w++] = mov;
+                    out[w++] = copy_instr(copies[k].dest, copies[k].src);
                     copies[k].done = true;
                     progress = true;
                 }
@@ -897,115 +896,109 @@ static void sequentialize_copies(SSAFunc *sf, const PhiCopy *par, int count,
 /* ═════════════════════════════════════════════════════════════
  * SSA Destruction
  *
- * 1. Deconstruct phi functions into parallel copies
- * 2. Sequentialize copies (cycle-aware, no lost-copy bugs)
- * 3. Flatten blocks back into linear instruction array
- * 4. Update the original IRFunc
+ * 1. Flatten blocks back into a linear instruction array
+ * 2. Turn the phis into copies on the edges that lead to them; copies for
+ *    the taken edge of a conditional jump get a block of their own
+ * 3. Update the original IRFunc
  * ═════════════════════════════════════════════════════════════ */
+
+/* Emit the copies that the edge from -> to needs */
+static void emit_edge_copies(SSAFunc *sf, int from, int to, IRInstr *out, int *wp)
+{
+    const SSABlock *blk = &sf->blocks[to];
+    PhiCopy *copies = (PhiCopy *)arena_alloc(sf->arena,
+                          (size_t)(blk->phi_count + 1) * sizeof(PhiCopy));
+    int count = 0;
+    for (int p = 0; p < blk->phi_count; p++) {
+        const SSAPhi *phi = &blk->phis[p];
+        if (phi->eliminated || phi->dest < 0) continue;
+        for (int a = 0; a < phi->arg_count; a++) {
+            int src = phi->args[a];
+            /* No copy for a value that was never set on this path */
+            if (phi->arg_blocks[a] != from || src < 0 || sf->def_block[src] < 0)
+                continue;
+            copies[count++] = (PhiCopy){ phi->dest, src };
+            break;
+        }
+    }
+    sequentialize_copies(sf, copies, count, out, wp);
+}
+
+/* Upper bound for the instructions the phi copies of a block take */
+static int count_live_phis(const SSABlock *blk)
+{
+    int count = 0;
+    for (int p = 0; p < blk->phi_count; p++)
+        if (!blk->phis[p].eliminated) count++;
+    return count;
+}
 
 void ssa_destruct(SSAFunc *sf)
 {
     IRFunc *fn = sf->ir_func;
 
-    /* ── Phase 1: collect phi copies per predecessor block ──────── */
-    /* For each phi  dest = phi(a0[B_p0], a1[B_p1], ...),
-     * we need  MOV dest, a_k  at the end of predecessor B_pk.      */
-
-    /* Max phi-copies per block (conservative upper bound) */
-    int *pcopy_count = (int *)arena_alloc(sf->arena,
-                            (size_t)sf->block_count * sizeof(int));
-    memset(pcopy_count, 0, (size_t)sf->block_count * sizeof(int));
-
-    /* First pass: count copies per predecessor */
-    int total_phi_copies = 0;
+    int cap = fn->instr_count + 8;
     for (int b = 0; b < sf->block_count; b++) {
-        SSABlock *blk = &sf->blocks[b];
-        for (int p = 0; p < blk->phi_count; p++) {
-            SSAPhi *phi = &blk->phis[p];
-            if (phi->eliminated || phi->dest < 0) continue;
-            for (int a = 0; a < phi->arg_count; a++) {
-                if (phi->args[a] >= 0) {
-                    int pred = phi->arg_blocks[a];
-                    pcopy_count[pred]++;
-                    total_phi_copies++;
-                }
-            }
-        }
+        const SSABlock *blk = &sf->blocks[b];
+        /* Copies, one more per cycle, a label and a jump */
+        for (int e = 0; e < blk->succ_count; e++)
+            cap += 2 * count_live_phis(&sf->blocks[blk->succs[e]]) + 2;
     }
-
-    /* Allocate copy arrays per predecessor block */
-    PhiCopy **pcopies = (PhiCopy **)arena_alloc(sf->arena,
-                            (size_t)sf->block_count * sizeof(PhiCopy *));
-    int *pcopy_idx = (int *)arena_alloc(sf->arena,
-                            (size_t)sf->block_count * sizeof(int));
-    for (int b = 0; b < sf->block_count; b++) {
-        if (pcopy_count[b] > 0) {
-            pcopies[b] = (PhiCopy *)arena_alloc(sf->arena,
-                              (size_t)pcopy_count[b] * sizeof(PhiCopy));
-        } else {
-            pcopies[b] = NULL;
-        }
-        pcopy_idx[b] = 0;
-    }
-
-    /* Second pass: fill copy arrays */
-    for (int b = 0; b < sf->block_count; b++) {
-        SSABlock *blk = &sf->blocks[b];
-        for (int p = 0; p < blk->phi_count; p++) {
-            SSAPhi *phi = &blk->phis[p];
-            if (phi->eliminated || phi->dest < 0) continue;
-            for (int a = 0; a < phi->arg_count; a++) {
-                if (phi->args[a] >= 0) {
-                    int pred = phi->arg_blocks[a];
-                    PhiCopy *pc = &pcopies[pred][pcopy_idx[pred]++];
-                    pc->dest = phi->dest;
-                    pc->src  = phi->args[a];
-                }
-            }
-        }
-    }
-
-    /* ── Phase 2: flatten blocks, inserting copies before terminators ── */
-    /* Extra space for cycle-breaking temporaries (worst case: +1 MOV per cycle) */
-    int total = fn->instr_count + total_phi_copies * 2;
     IRInstr *new_instrs = (IRInstr *)arena_alloc(sf->arena,
-                                                  (size_t)(total + 8) * sizeof(IRInstr));
+                                                 (size_t)cap * sizeof(IRInstr));
     int w = 0;
 
+    /* Conditional jumps whose copies go into a block of their own */
+    typedef struct { int from, to, jump; } SplitEdge;
+    SplitEdge *split = (SplitEdge *)arena_alloc(sf->arena,
+                           (size_t)(sf->block_count + 1) * sizeof(SplitEdge));
+    int split_count = 0;
+
     for (int b = 0; b < sf->block_count; b++) {
         SSABlock *blk = &sf->blocks[b];
+        int end = blk->instr_end;
+        bool has_term = end > blk->instr_start &&
+                        is_terminator(fn->instrs[end - 1].op);
+        IROpcode term = has_term ? fn->instrs[end - 1].op : IR_NOP;
 
-        /* Find the terminator: last non-NOP instruction that is JMP/JZ/RET/RET_VOID */
-        int term_pos = -1;
-        for (int i = blk->instr_end - 1; i >= blk->instr_start; i--) {
-            IROpcode op = fn->instrs[i].op;
-            if (op == IR_NOP) continue;
-            if (op == IR_JMP || op == IR_JZ || op == IR_RET
-                || op == IR_RET_VOID) {
-                term_pos = i;
-            }
-            break;
-        }
-
-        /* Emit all instructions except the terminator */
-        int end_before_term = (term_pos >= 0) ? term_pos : blk->instr_end;
-        for (int i = blk->instr_start; i < end_before_term; i++) {
+        for (int i = blk->instr_start; i < end - (has_term ? 1 : 0); i++)
             new_instrs[w++] = fn->instrs[i];
-        }
 
-        /* Emit phi-deconstruction MOVs (parallel-copy sequentialization) */
-        sequentialize_copies(sf, pcopies[b], pcopy_idx[b],
-                             new_instrs, &w);
-
-        /* Emit the terminator */
-        if (term_pos >= 0) {
-            new_instrs[w++] = fn->instrs[term_pos];
+        if ((term == IR_JZ || term == IR_JNZ) && blk->succ_count == 2) {
+            /* The copies must only run if their edge is taken: the other path
+             * and the condition may still need the old values. */
+            if (count_live_phis(&sf->blocks[blk->succs[0]]) > 0)
+                split[split_count++] = (SplitEdge){ b, blk->succs[0], w };
+            new_instrs[w++] = fn->instrs[end - 1];
+            emit_edge_copies(sf, b, blk->succs[1], new_instrs, &w);
+            continue;
         }
+        for (int e = 0; e < blk->succ_count; e++)
+            emit_edge_copies(sf, b, blk->succs[e], new_instrs, &w);
+        if (has_term) new_instrs[w++] = fn->instrs[end - 1];
     }
 
-    /* Update the function */
+    /* Append the blocks for the taken edges.  They cannot be reached from
+     * above, because a function ends with a return. */
+    int next_label = func_max_label(fn) + 1;
+    for (int i = 0; i < split_count; i++) {
+        IRInstr *jump = &new_instrs[split[i].jump];
+        int start = w;
+        emit_edge_copies(sf, split[i].from, split[i].to, new_instrs, &w);
+        if (w == start) continue;               /* nothing to copy after all */
+
+        memmove(&new_instrs[start + 1], &new_instrs[start],
+                (size_t)(w - start) * sizeof(IRInstr));
+        w++;
+        new_instrs[start] = (IRInstr){ .op = IR_LABEL,
+            .dest = { .kind = OPER_LABEL, .label_id = next_label } };
+        new_instrs[w++] = (IRInstr){ .op = IR_JMP, .dest = jump->dest };
+        jump->dest.label_id = next_label++;
+    }
+
     fn->instrs = new_instrs;
     fn->instr_count = w;
+    fn->instr_cap = cap;
     fn->temp_count = sf->ssa_temp_count;
 }
 
