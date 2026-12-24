@@ -63,8 +63,8 @@ int opt_read_base(const IRInstr *ins, int escape_base)
  *   - when the slot, or anything overlapping it, may be written
  *   - when the temp gets a new value
  *   - at a label, because other paths lead there.  Only slots that are
- *     never written keep their temp, if it was loaded before the first
- *     label and is not changed later.
+ *     never written keep their temp, if it was loaded in the first basic
+ *     block and is not changed later.
  * ═════════════════════════════════════════════════════════════ */
 
 typedef struct {
@@ -116,7 +116,7 @@ static void loadstore_elim_func(IRFunc *fn)
     SlotValue *known = (SlotValue *)xmalloc((size_t)(fn->instr_count + 1) *
                                             sizeof(SlotValue));
     int  count = 0;
-    bool in_entry = true;           /* before the first label? */
+    bool in_entry = true;           /* before the first label or jump? */
 
     for (int i = 0; i < fn->instr_count; i++) {
         IRInstr *ins = &fn->instrs[i];
@@ -129,6 +129,9 @@ static void loadstore_elim_func(IRFunc *fn)
             count = w;
             continue;
         }
+
+        if (ins->op == IR_JZ || ins->op == IR_JNZ || ins->op == IR_JMP)
+            in_entry = false;
 
         int written = opt_write_base(ins, escape_base);
         if (written != NOTHING) forget_range(known, &count, written, NOTHING);
