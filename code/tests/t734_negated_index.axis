@@ -1,0 +1,24 @@
+// OUTPUT: 60
+mode compile
+
+// The index is a negated number: its sign must not get lost when it is
+// multiplied by the size of an element
+Point: field:
+    x: i32
+    y: i32
+    z: i32
+
+func sum(from: i32) -> i32:
+    points: ((Point; 3); 1)
+    for i in range(0, 3):
+        points[0][i].y = (i + 1) * 10
+    total: i32 = 0
+    c: i32 = 0
+    while c > from:
+        total += points[0][0 - c].y
+        c -= 1
+    return total
+
+func main() -> i32:
+    writeln(sum(-3))
+    return 0
