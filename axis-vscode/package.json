@@ -1,8 +1,8 @@
 {
   "name": "axis-language",
   "displayName": "AXIS Programming Language (axcc)",
-  "description": "Syntax highlighting, linting and IntelliSense for AXIS v1.3.0.",
-  "version": "1.3.0",
+  "description": "Syntax highlighting, linting and IntelliSense for AXIS v1.3.1.",
+  "version": "1.3.1",
   "publisher": "axis-lang",
   "main": "./out/extension.js",
   "engines": { "vscode": "^1.75.0" },

@@ -84,7 +84,7 @@ Commands: **AXIS: Check current file**, **AXIS: Clear all diagnostics**.
 MIT — see the [AXIS repository](https://github.com/AGDNoob/axis-lang) for source and issues.
 # AXIS Language Support for VS Code
 
-VS Code extension for the AXIS programming language (v1.3.0).
+VS Code extension for the AXIS programming language (v1.3.1).
 
 ## Features
 
