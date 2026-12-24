@@ -122,14 +122,12 @@ void opt_dead_store(IRProgram *ir);
 void opt_tail_call(IRProgram *ir);
 
 /* ═════════════════════════════════════════════════════════════
- * If-Conversion (CMOV)
+ * Values without jumps (opt_select.c)
  * ═════════════════════════════════════════════════════════════ */
 
 /*
- * opt_if_convert – Replace simple if/else diamonds with CMOV.
- *
- * Pattern: CMP → JZ/JNZ → MOV/LOAD_IMM → JMP → LABEL → MOV/LOAD_IMM → LABEL
- * Converted to: CMP → MOV default → CMOV alternate, cond
+ * opt_if_convert – If the two ways after a condition only set one or two
+ * temps, calculate both values and choose with IR_CMOV.
  */
 void opt_if_convert(IRProgram *ir);
 

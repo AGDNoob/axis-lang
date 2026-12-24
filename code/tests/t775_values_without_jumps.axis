@@ -1,0 +1,197 @@
+// INPUT: 1
+// OUTPUT: 5
+// OUTPUT: 5
+// OUTPUT: -2147483648
+// OUTPUT: 34
+// OUTPUT: 34
+// OUTPUT: 409
+// OUTPUT: 409
+// OUTPUT: 504
+// OUTPUT: 101
+// OUTPUT: 304
+// OUTPUT: 3
+// OUTPUT: -1
+// OUTPUT: 1
+// OUTPUT: 100
+// OUTPUT: -99
+// OUTPUT: 45
+// OUTPUT: 57
+// OUTPUT: 145
+// OUTPUT: 6
+// OUTPUT: 9294967296
+// OUTPUT: true
+// OUTPUT: 2002
+// OUTPUT: false
+// OUTPUT: 3007
+// OUTPUT: 0
+// OUTPUT: 11
+// OUTPUT: 6
+// OUTPUT: true
+// OUTPUT: false
+// OUTPUT: true
+// OUTPUT: 4999
+// OUTPUT: 4882
+// OUTPUT: 51
+// OUTPUT: 393426
+// OUTPUT: 0
+mode compile
+
+// Conditions that only choose between values, or change one or two variables
+func absolute(x: i32) -> i32:
+    when x < 0:
+        return 0 - x
+    return x
+
+func order(a: i32, b: i32) -> i32:
+    // Both variables get a new value from the other one
+    x: i32 = a
+    y: i32 = b
+    when x > y:
+        x = b
+        y = a
+    return x * 10 + y
+
+func turn(a: i32, b: i32) -> i32:
+    x: i32 = a
+    y: i32 = b
+    i: i32 = 0
+    while i < 3:
+        when x > y - i:
+            t: i32 = x
+            x = y
+            y = t
+        i += 1
+    return x * 100 + y
+
+func chain(a: i32, b: i32) -> i32:
+    x: i32 = a
+    y: i32 = b
+    when a != b:
+        x = y + 1
+        y = x + 1
+    return x * 100 + y
+
+func quotient(a: i32, b: i32) -> i32:
+    q: i32 = -1
+    when b != 0:
+        q = a / b
+    return q
+
+func small(a: u8, b: i8) -> i32:
+    x: u8 = a
+    y: i8 = b
+    when a > 100:
+        x = a + 200
+        y = b - 100
+    writeln(y)
+    r: i32 = copy x as i32
+    return r
+
+func wide(a: i64, b: u64) -> i64:
+    x: i64 = a
+    when b > 9223372036854775807:
+        x = 0 - a
+    y: i64 = 5
+    when a < -4294967296:
+        y = 4294967296
+    return x + y
+
+func used_twice(a: i32, b: i32) -> i32:
+    less: bool = a < b
+    x: i32 = 3
+    when less:
+        x = a
+    y: i32 = b
+    when not less:
+        y = 7
+    when less:
+        x += 1
+    writeln(less)
+    return x * 1000 + y
+
+func condition_changes(a: i32) -> i32:
+    x: i32 = a
+    when x > 5:
+        x = x - 5
+    when x > 5:
+        x = x - 5
+    when x == 3:
+        x = 0
+    else:
+        x = x + 1
+    return x
+
+func flag(a: i32, b: i32) -> bool:
+    ok: bool = False
+    when a == b:
+        ok = True
+    no: bool = True
+    when a > b:
+        no = False
+    return ok or no
+
+func main() -> i32:
+    one: i32 = input()
+    writeln(absolute(5 * one))
+    writeln(absolute(-5 * one))
+    writeln(absolute(-2147483647 - one))
+    writeln(order(3, 4 * one))
+    writeln(order(4, 3 * one))
+    writeln(turn(9 * one, 4))
+    writeln(turn(4 * one, 9))
+    writeln(turn(4 * one, 5))
+    writeln(chain(one, 1))
+    writeln(chain(one, 2))
+    writeln(quotient(17, 5 * one))
+    writeln(quotient(17, one - 1))
+    c: u8 = copy one as u8
+    d: i8 = copy one as i8
+    writeln(small(c + 99, d))
+    writeln(small(c + 100, d))
+    writeln(small(c + 200, d - 100))
+    big: i64 = copy one as i64
+    ubig: u64 = copy one as u64
+    writeln(wide(big, ubig))
+    writeln(wide(big * -5000000000, ubig << 63))
+    writeln(used_twice(one, 2))
+    writeln(used_twice(one, 1))
+    writeln(condition_changes(8 * one))
+    writeln(condition_changes(20 * one))
+    writeln(condition_changes(5 * one))
+    writeln(flag(one, 1))
+    writeln(flag(one, 0))
+    writeln(flag(one, 2))
+
+    // In a loop, with values that are needed in the next round
+    best: i32 = -1000
+    at: i32 = 0
+    second: i32 = -1000
+    sum: i32 = 0
+    ring: i32 = 0
+    v: i32 = one
+    i: i32 = 0
+    while i < 200:
+        v = (v * 1103 + 12345) % 10007
+        x: i32 = v - 5000
+        when x > best:
+            second = best
+            best = x
+        else:
+            when x > second:
+                second = x
+        when x == best:
+            at = i
+        when x > 0:
+            sum += x
+        else:
+            sum -= x / 2
+        ring += 7
+        when ring >= 50:
+            ring -= 50
+        i += 1
+    writeln(best)
+    writeln(second)
+    writeln(at)
+    writeln(sum)
+    writeln(ring)
+    return 0
