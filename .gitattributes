@@ -27,3 +27,6 @@ axis text eol=lf
 *.elf binary
 *.o binary
 *.so binary
+
+# Prebuilt Linux compiler, not a script
+axcc/axis binary
