@@ -12,6 +12,10 @@
 
 #include <setjmp.h>
 
+/* Error message for "geometry.axis.length2", needs the name of the file */
+#define ENDING_IN_CODE "write '%s' without '.axis' here, the ending only " \
+                       "belongs in the import line"
+
 typedef struct {
     Token      *tokens;
     int         token_count;
@@ -21,6 +25,8 @@ typedef struct {
     const SourceFile *file;     /* for error messages */
     bool        is_imported;    /* the mode of this file does not matter */
     bool        seen_code;      /* something else than imports was parsed */
+    ASTImport **imports;        /* all that were parsed so far */
+    int         import_count;
 
     /* Check mode: collect errors and recover instead of aborting */
     bool        check_mode;

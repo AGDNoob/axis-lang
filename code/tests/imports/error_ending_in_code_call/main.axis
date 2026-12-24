@@ -1,0 +1,8 @@
+// ERROR: write 'geometry' without '.axis' here, the ending only belongs in the import line
+// ERROR AT: main.axis:8
+mode script
+
+import geometry.axis
+
+v: geometry.Vec2 = geometry.Vec2(3, 4)
+writeln(geometry.axis.length2(v))

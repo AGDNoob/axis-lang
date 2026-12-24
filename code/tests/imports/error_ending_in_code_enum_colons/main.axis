@@ -1,0 +1,8 @@
+// ERROR: write 'geometry' without '.axis' here, the ending only belongs in the import line
+// ERROR AT: main.axis:7
+mode script
+
+import geometry.axis
+
+s: geometry.Side = geometry.axis.Side::Left
+writeln(s == geometry.Side.Left)

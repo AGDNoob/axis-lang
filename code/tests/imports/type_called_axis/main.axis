@@ -1,0 +1,14 @@
+// OUTPUT: second
+// OUTPUT: 3
+mode script
+
+// Here, ".axis" is not the ending of a file
+import geometry.axis
+import part.axis
+
+a: geometry.axis = geometry.axis.Y
+when a == geometry.axis::Y:
+    writeln("second")
+
+p: part.axis = part.axis(3)
+writeln(p.axis)

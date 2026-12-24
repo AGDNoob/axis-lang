@@ -152,6 +152,19 @@ static bool at_export(Parser *p)
     return at_name(p, 0, "export") && is_word(peek(p, 1));
 }
 
+/* geometry.axis.length2(): the current token is the first dot.  This is only
+ * called if ".axis" cannot be something that the file exports. */
+static void reject_ending(Parser *p, const char *file)
+{
+    for (int i = 0; i < p->import_count; i++) {
+        const char *local = p->imports[i]->local;
+        if (local && strcmp(local, file) == 0) {
+            advance(p);
+            parse_error(p, ENDING_IN_CODE, file);
+        }
+    }
+}
+
 static void skip_newlines(Parser *p)
 {
     while (match(p, TOK_NEWLINE))
@@ -273,6 +286,8 @@ static ASTTypeNode *parse_type_node(Parser *p)
         n->simple.name = cur(p)->str_val;
         advance(p);
         if (match(p, TOK_DOT)) {        /* file.Type */
+            if (at_name(p, 1, "axis") && peek(p, 2)->type == TOK_DOT)
+                reject_ending(p, n->simple.name);
             advance(p);
             n->simple.file = n->simple.name;
             n->simple.name = expect(p, TOK_IDENT)->str_val;
@@ -528,6 +543,11 @@ static ASTExpr *parse_postfix(Parser *p)
             n->index.index = idx;
             e = n;
         } else { /* TOK_DOT */
+            if (e->kind == EXPR_IDENT && at_name(p, 1, "axis") &&
+                peek(p, 2)->type == TOK_DOT && peek(p, 3)->type == TOK_IDENT &&
+                (peek(p, 4)->type == TOK_LPAREN ||
+                 peek(p, 4)->type == TOK_COLONCOLON))
+                reject_ending(p, e->ident.name);
             advance(p);
             if (!match(p, TOK_IDENT))
                 parse_error(p, "expected member name after '.'");
@@ -1711,6 +1731,8 @@ ASTProgram *parser_parse(Parser *p)
         if (at_import(p)) {
             if (p->seen_code) misplaced_import(p);
             ptrvec_push(&imports, parse_import(p), p->arena);
+            p->imports      = (ASTImport **)imports.items;
+            p->import_count = imports.count;
             continue;
         }
         p->seen_code = true;
