@@ -251,18 +251,27 @@ static void build_cfg(SSAFunc *sf)
         }
     }
 
-    /* Build predecessor edges from successors */
+    /* Build predecessor edges from successors, in ascending order */
     for (int b = 0; b < sf->block_count; b++) {
         SSABlock *blk = &sf->blocks[b];
         for (int s = 0; s < blk->succ_count; s++) {
-            int succ_id = blk->succs[s];
-            SSABlock *succ = &sf->blocks[succ_id];
-            if (!int_array_contains(succ->preds, succ->pred_count, b)) {
-                int_array_push(&succ->preds, &succ->pred_count,
-                               &succ->pred_cap, b, sf->arena);
-            }
+            SSABlock *succ = &sf->blocks[blk->succs[s]];
+            int_array_push(&succ->preds, &succ->pred_count,
+                           &succ->pred_cap, b, sf->arena);
         }
     }
+}
+
+/* Where is block b in the predecessors of blk? */
+static int pred_index(const SSABlock *blk, int b)
+{
+    int lo = 0, hi = blk->pred_count - 1;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (blk->preds[mid] < b) lo = mid + 1;
+        else                     hi = mid;
+    }
+    return lo;
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -513,128 +522,51 @@ static void insert_phis(SSAFunc *sf)
  * based on the predecessor block context.
  * ═════════════════════════════════════════════════════════════ */
 
-/* Renaming stack per original temp (simple dynamic stack) */
+/* A definition the walk has passed, and the version that it hides */
+typedef struct { int temp, hidden; } Renamed;
+
 typedef struct {
-    int *data;
-    int  count;
-    int  cap;
-} IntStack;
+    int     *version;       /* current version of each original temp */
+    int      next;          /* the next free version */
+    Renamed *done;          /* what to undo when the walk leaves a block */
+    int      done_count;
+} Renamer;
 
-static void stack_push(IntStack *s, int val, Arena *arena)
+static int rename_def(Renamer *r, int temp)
 {
-    if (s->count >= s->cap) {
-        int new_cap = s->cap == 0 ? 8 : s->cap * 2;
-        int *new_data = (int *)arena_alloc(arena, (size_t)new_cap * sizeof(int));
-        if (s->data && s->count > 0) memcpy(new_data, s->data,
-                                             (size_t)s->count * sizeof(int));
-        s->data = new_data;
-        s->cap = new_cap;
-    }
-    s->data[s->count++] = val;
+    r->done[r->done_count++] = (Renamed){ temp, r->version[temp] };
+    return r->version[temp] = r->next++;
 }
 
-static int stack_top(const IntStack *s)
+static void rename_use(const Renamer *r, IROper *op)
 {
-    if (s->count == 0) return -1;
-    return s->data[s->count - 1];
+    if (op->kind == OPER_TEMP) op->temp_id = r->version[op->temp_id];
 }
 
-static void rename_block(SSAFunc *sf, int block_id, IntStack *stacks,
-                          int *next_ssa)
+static void rename_block(SSAFunc *sf, int block_id, Renamer *r)
 {
-    IRFunc *fn = sf->ir_func;
     SSABlock *blk = &sf->blocks[block_id];
 
-    /* Track how many pushes we make so we can pop them later */
-    int *push_counts = (int *)arena_alloc(sf->arena,
-                            (size_t)sf->orig_temp_count * sizeof(int));
-    memset(push_counts, 0, (size_t)sf->orig_temp_count * sizeof(int));
+    for (int p = 0; p < blk->phi_count; p++)
+        blk->phis[p].dest = rename_def(r, blk->phis[p].original);
 
-    /* Rename phi destinations */
-    for (int p = 0; p < blk->phi_count; p++) {
-        SSAPhi *phi = &blk->phis[p];
-        int orig = phi->original;
-        int new_ver = (*next_ssa)++;
-        phi->dest = new_ver;
-        stack_push(&stacks[orig], new_ver, sf->arena);
-        push_counts[orig]++;
-    }
-
-    /* Rename instructions */
     for (int i = blk->instr_start; i < blk->instr_end; i++) {
-        IRInstr *ins = &fn->instrs[i];
-
-        /* Rename uses (src1, src2) */
-        if (ins->src1.kind == OPER_TEMP) {
-            int orig = ins->src1.temp_id;
-            if (orig >= 0 && orig < sf->orig_temp_count) {
-                int ver = stack_top(&stacks[orig]);
-                if (ver >= 0) ins->src1.temp_id = ver;
-            }
-        }
-        if (ins->src2.kind == OPER_TEMP) {
-            int orig = ins->src2.temp_id;
-            if (orig >= 0 && orig < sf->orig_temp_count) {
-                int ver = stack_top(&stacks[orig]);
-                if (ver >= 0) ins->src2.temp_id = ver;
-            }
-        }
-
-        /* Rename definition (dest) — or rename as USE for store-like ops */
-        if (ins->dest.kind == OPER_TEMP) {
-            int orig = ins->dest.temp_id;
-            if (orig >= 0 && orig < sf->orig_temp_count) {
-                if (instr_dest_is_use(ins->op)) {
-                    /* dest is an address USE, not a definition —
-                     * look up the current version like src1/src2 */
-                    int ver = stack_top(&stacks[orig]);
-                    if (ver >= 0) ins->dest.temp_id = ver;
-                } else {
-                    int new_ver = (*next_ssa)++;
-                    ins->dest.temp_id = new_ver;
-                    stack_push(&stacks[orig], new_ver, sf->arena);
-                    push_counts[orig]++;
-                }
-            }
-        }
+        IRInstr *ins = &sf->ir_func->instrs[i];
+        rename_use(r, &ins->src1);
+        rename_use(r, &ins->src2);
+        if (instr_dest_is_use(ins->op))
+            rename_use(r, &ins->dest);
+        else if (ins->dest.kind == OPER_TEMP)
+            ins->dest.temp_id = rename_def(r, ins->dest.temp_id);
     }
 
     /* Fill in phi arguments in successor blocks */
     for (int s = 0; s < blk->succ_count; s++) {
-        int succ_id = blk->succs[s];
-        SSABlock *succ = &sf->blocks[succ_id];
-
-        /* Find which predecessor index `block_id` is for the successor */
-        int pred_idx = -1;
-        for (int p = 0; p < succ->pred_count; p++) {
-            if (succ->preds[p] == block_id) {
-                pred_idx = p;
-                break;
-            }
-        }
-        if (pred_idx < 0) continue;
-
-        /* Fill in phi args */
-        for (int p = 0; p < succ->phi_count; p++) {
-            SSAPhi *phi = &succ->phis[p];
-            int orig = phi->original;
-            if (orig >= 0 && orig < sf->orig_temp_count) {
-                int ver = stack_top(&stacks[orig]);
-                if (pred_idx < phi->arg_count) {
-                    phi->args[pred_idx] = ver >= 0 ? ver : -1;
-                }
-            }
-        }
-    }
-
-    /* Recurse into dominator-tree children */
-    for (int c = 0; c < blk->dom_child_count; c++) {
-        rename_block(sf, blk->dom_children[c], stacks, next_ssa);
-    }
-
-    /* Pop the stacks to restore parent's context */
-    for (int t = 0; t < sf->orig_temp_count; t++) {
-        stacks[t].count -= push_counts[t];
+        SSABlock *succ = &sf->blocks[blk->succs[s]];
+        if (succ->phi_count == 0) continue;
+        int from = pred_index(succ, block_id);
+        for (int p = 0; p < succ->phi_count; p++)
+            succ->phis[p].args[from] = r->version[succ->phis[p].original];
     }
 }
 
@@ -643,19 +575,44 @@ static void ssa_rename(SSAFunc *sf)
     int n_temps = sf->orig_temp_count;
     if (n_temps == 0) return;
 
-    IntStack *stacks = (IntStack *)arena_alloc(sf->arena,
-                            (size_t)n_temps * sizeof(IntStack));
-    memset(stacks, 0, (size_t)n_temps * sizeof(IntStack));
+    int defs = 0;
+    for (int b = 0; b < sf->block_count; b++) defs += sf->blocks[b].phi_count;
+    for (int i = 0; i < sf->ir_func->instr_count; i++)
+        if (sf->ir_func->instrs[i].dest.kind == OPER_TEMP) defs++;
 
-    int next_ssa = n_temps; /* SSA versions start after original temps */
+    /* The first version of a temp is the temp itself, without a value */
+    Renamer r = { .next = n_temps };
+    r.version = (int *)xmalloc((size_t)n_temps * sizeof(int));
+    r.done    = (Renamed *)xmalloc((size_t)(defs + 1) * sizeof(Renamed));
+    for (int t = 0; t < n_temps; t++) r.version[t] = t;
 
-    /* Initialize stacks: original temps 0..n-1 map to themselves initially */
-    for (int t = 0; t < n_temps; t++) {
-        stack_push(&stacks[t], t, sf->arena);
+    /* The dominator tree can be as deep as the function is long, too deep
+     * for recursion */
+    typedef struct { int block, child, done; } Visit;
+    Visit *path = (Visit *)xmalloc((size_t)sf->block_count * sizeof(Visit));
+    int depth = 0;
+    path[depth++] = (Visit){ 0, 0, 0 };
+    rename_block(sf, 0, &r);
+    while (depth > 0) {
+        Visit *v = &path[depth - 1];
+        const SSABlock *blk = &sf->blocks[v->block];
+        if (v->child < blk->dom_child_count) {
+            int child = blk->dom_children[v->child++];
+            path[depth++] = (Visit){ child, 0, r.done_count };
+            rename_block(sf, child, &r);
+            continue;
+        }
+        while (r.done_count > v->done) {
+            Renamed d = r.done[--r.done_count];
+            r.version[d.temp] = d.hidden;
+        }
+        depth--;
     }
+    free(path);
+    free(r.version);
+    free(r.done);
 
-    rename_block(sf, 0, stacks, &next_ssa);
-
+    int next_ssa = r.next;
     sf->ssa_temp_count = next_ssa;
 
     /* Build def_block mapping */
