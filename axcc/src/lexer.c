@@ -443,6 +443,13 @@ static Token read_ident(Lexer *lex)
     return tok;
 }
 
+static bool in_import_line(const Lexer *lex)
+{
+    size_t start = lex->pos;
+    while (start > 0 && lex->src[start - 1] != '\n') start--;
+    return strncmp(lex->src + start, "import ", 7) == 0;
+}
+
 /* ── Main scan function ───────────────────────────────────── */
 
 Token lexer_next(Lexer *lex)
@@ -607,7 +614,7 @@ Token lexer_next(Lexer *lex)
             }
         }
 
-        if (c == '\\')
+        if (c == '\\' && in_import_line(lex))
             lex_error(lex, lex->line, lex->col, "unexpected character: '\\' "
                       "(folders are separated by '/': import shapes/circle)");
         else

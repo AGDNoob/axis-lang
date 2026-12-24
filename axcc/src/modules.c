@@ -133,8 +133,8 @@ static Module *load_file(Modules *ms, const char *path, const char *name,
     parser.is_imported = ms->first != NULL;
     m->ast = parser_parse(&parser);
     ms->error_count += parser.error_count;
-    m->is_broken = parser.error_count > 0;
-    if (m->is_broken) ms->failed = true;
+    m->is_broken = lex.error_count + parser.error_count > 0;
+    if (parser.error_count > 0) ms->failed = true;
     if (ms->dump_ast) ast_dump(m->ast, stderr);
 
     if (ms->last) ms->last->next = m;
@@ -255,10 +255,12 @@ static Module *load_import(Modules *ms, const Module *m, const ASTImport *imp)
     else if (found == m) {
         module_error(ms, m, imp->loc, "a file cannot import itself");
         return NULL;
-    } else if (found->ast->stmt_count > 0 && !found->is_broken) {
-        module_error(ms, m, imp->loc, "'%s.axis' cannot be imported, it has "
-                     "code outside of functions (line %d)",
-                     imp->path, found->ast->statements[0]->loc.line);
+    } else if (found->ast->stmt_count > 0) {
+        /* After a syntax error, the rest of a function can look like this */
+        if (found->is_broken) ms->failed = true;
+        else module_error(ms, m, imp->loc, "'%s.axis' cannot be imported, it "
+                          "has code outside of functions (line %d)",
+                          imp->path, found->ast->statements[0]->loc.line);
         return NULL;
     }
     return found;

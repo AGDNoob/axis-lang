@@ -312,6 +312,8 @@ def test_check_has_no_needless_errors(f):
         """)
     r = f.axis("check", "main.axis").expect(1, "", "lib.axis\", line 2")
     assert "main.axis\", line" not in r.err, r.err
+    f.write("lib.axis", "export func sum() -> i32:\n        writeln(1)\n    return 1\n")
+    f.axis("check", "main.axis").expect(1, "", "indentation level 4", "1 error found")
     f.write("lib.axis", "export func sum() -> i32:\n    return 1\n")
     f.write("main.axis", "import lib\nmode script\nwriteln(lib.sum())\nwriteln(2)\n")
     f.axis("check", "main.axis").expect(1, "", "'mode' has to be the first line", "1 error found")
