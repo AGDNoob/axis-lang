@@ -607,8 +607,13 @@ Token lexer_next(Lexer *lex)
             }
         }
 
-        lex_error(lex, lex->line, lex->col, "unexpected character: '%c' (0x%02x)",
-                  c, (unsigned char)c);
+        if (c == '\\')
+            lex_error(lex, lex->line, lex->col, "unexpected character: '\\' "
+                      "(folders are separated by '/': import shapes/circle)");
+        else
+            lex_error(lex, lex->line, lex->col,
+                      "unexpected character: '%c' (0x%02x)",
+                      c, (unsigned char)c);
         adv(lex);  /* skip bad character */
         continue;
     }

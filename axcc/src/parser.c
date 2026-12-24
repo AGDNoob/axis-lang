@@ -131,7 +131,15 @@ static bool at_import(Parser *p)
     Token *next = peek(p, 1);
     if (!at_name(p, 0, "import") || !next) return false;
     if (next->type == TOK_DOT)  return peek(p, 2)->type != TOK_IDENT;
-    if (next->type == TOK_STAR) return at_name(p, 2, "from");
+    if (next->type == TOK_STAR)
+        return at_name(p, 2, "from") || peek(p, 2)->type == TOK_AS;
+    if (next->type == TOK_LPAREN) {     /* import (a, b) from file */
+        int i = 2;
+        while (peek(p, i) && peek(p, i)->type != TOK_RPAREN &&
+               peek(p, i)->type != TOK_NEWLINE)
+            i++;
+        return at_name(p, i + 1, "from");
+    }
     return is_word(next) || next->type == TOK_DOTDOT ||
            next->type == TOK_SLASH || next->type == TOK_STRING_LIT ||
            next->type == TOK_INT_LIT;
@@ -1498,6 +1506,10 @@ static ASTImport *parse_import(Parser *p)
         parse_error(p, "'*' does not exist, list the names: "
                        "import a, b from file");
 
+    if (match(p, TOK_LPAREN))
+        parse_error(p, "write the names without brackets: "
+                       "import a, b from file");
+
     /* Single names, if a comma or another word follows the first one */
     Token *t = peek(p, 1);
     if (t && t->type == TOK_AS) t = peek(p, 3);
@@ -1619,8 +1631,10 @@ ASTProgram *parser_parse(Parser *p)
             continue;
         }
 
-        if (match(p, TOK_MODE))
+        if (match(p, TOK_MODE)) {
+            prog->mode = MODE_SCRIPT;   /* no further errors because of this */
             parse_error(p, "'mode' has to be the first line of the file");
+        }
         if (at_name(p, 0, "from") && is_word(peek(p, 1)))
             parse_error(p, "write it the other way round: "
                            "import name from file");
