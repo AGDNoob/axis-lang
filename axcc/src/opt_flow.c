@@ -750,6 +750,13 @@ void opt_sink(IRProgram *ir)
  * ═════════════════════════════════════════════════════════════ */
 typedef struct { int64_t lo, hi; bool valid; } VRange;
 
+static VRange oper_range(const IROper *op, const VRange *range)
+{
+    if (op->kind == OPER_IMM)  return (VRange){ op->imm, op->imm, true };
+    if (op->kind == OPER_TEMP) return range[op->temp_id];
+    return (VRange){ 0, 0, false };
+}
+
 static void vrp_func(IRFunc *fn)
 {
     if (fn->instr_count == 0 || fn->temp_count == 0) return;
@@ -783,55 +790,45 @@ static void vrp_func(IRFunc *fn)
         {
             int tid = ins->dest.temp_id;
             if (tid < tc) {
-                range[tid].lo = 0;
-                range[tid].hi = 1;
-                range[tid].valid = true;
+                /* Read the operands first: dest may be one of them */
+                VRange r1 = oper_range(&ins->src1, range);
+                VRange r2 = oper_range(&ins->src2, range);
+                range[tid] = (VRange){ 0, 1, true };
 
                 /* Try to resolve: if both operands have known ranges
                  * and the comparison can be decided statically */
-                VRange *r1 = NULL, *r2 = NULL;
-                if (ins->src1.kind == OPER_TEMP && ins->src1.temp_id < tc)
-                    r1 = &range[ins->src1.temp_id];
-                if (ins->src2.kind == OPER_IMM) {
-                    /* Treat immediate as singleton range */
-                    static VRange imm_range;
-                    imm_range.lo = imm_range.hi = ins->src2.imm;
-                    imm_range.valid = true;
-                    r2 = &imm_range;
-                } else if (ins->src2.kind == OPER_TEMP && ins->src2.temp_id < tc) {
-                    r2 = &range[ins->src2.temp_id];
-                }
-
-                if (r1 && r1->valid && r2 && r2->valid) {
+                /* Large unsigned values are kept as negative numbers */
+                bool ordered = !ins->extra || (r1.lo >= 0 && r2.lo >= 0);
+                if (r1.valid && r2.valid && ordered) {
                     int known = -1; /* -1=unknown, 0=false, 1=true */
                     switch (ins->op) {
                     case IR_CMP_LT:
-                        if (r1->hi < r2->lo) known = 1;
-                        else if (r1->lo >= r2->hi) known = 0;
+                        if (r1.hi < r2.lo) known = 1;
+                        else if (r1.lo >= r2.hi) known = 0;
                         break;
                     case IR_CMP_LE:
-                        if (r1->hi <= r2->lo) known = 1;
-                        else if (r1->lo > r2->hi) known = 0;
+                        if (r1.hi <= r2.lo) known = 1;
+                        else if (r1.lo > r2.hi) known = 0;
                         break;
                     case IR_CMP_GT:
-                        if (r1->lo > r2->hi) known = 1;
-                        else if (r1->hi <= r2->lo) known = 0;
+                        if (r1.lo > r2.hi) known = 1;
+                        else if (r1.hi <= r2.lo) known = 0;
                         break;
                     case IR_CMP_GE:
-                        if (r1->lo >= r2->hi) known = 1;
-                        else if (r1->hi < r2->lo) known = 0;
+                        if (r1.lo >= r2.hi) known = 1;
+                        else if (r1.hi < r2.lo) known = 0;
                         break;
                     case IR_CMP_EQ:
-                        if (r1->lo == r1->hi && r2->lo == r2->hi &&
-                            r1->lo == r2->lo) known = 1;
-                        else if (r1->hi < r2->lo || r1->lo > r2->hi)
+                        if (r1.lo == r1.hi && r2.lo == r2.hi &&
+                            r1.lo == r2.lo) known = 1;
+                        else if (r1.hi < r2.lo || r1.lo > r2.hi)
                             known = 0;
                         break;
                     case IR_CMP_NE:
-                        if (r1->hi < r2->lo || r1->lo > r2->hi)
+                        if (r1.hi < r2.lo || r1.lo > r2.hi)
                             known = 1;
-                        else if (r1->lo == r1->hi && r2->lo == r2->hi &&
-                                 r1->lo == r2->lo) known = 0;
+                        else if (r1.lo == r1.hi && r2.lo == r2.hi &&
+                                 r1.lo == r2.lo) known = 0;
                         break;
                     default: break;
                     }
