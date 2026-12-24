@@ -308,6 +308,15 @@ static void strength_reduce_func(IRFunc *fn)
     }
 }
 
+/* Can x * c be done with one shift and one ADD or SUB?
+ * 3, 5, 7 and 9 are left to the code generator, which has shorter code. */
+static bool is_shift_add(int64_t c)
+{
+    if (c <= 2 || c == INT64_MAX || c == 3 || c == 5 || c == 7 || c == 9)
+        return false;
+    return exact_log2(c - 1) > 0 || exact_log2(c + 1) > 0;
+}
+
 /* Decompose MUL by constants of form (2^n ± 1) into SHL + ADD/SUB.
  * Runs after the power-of-2 pass which already converted exact powers. */
 static void strength_reduce_composite(IRFunc *fn)
@@ -321,11 +330,7 @@ static void strength_reduce_composite(IRFunc *fn)
         if (ins->src2.kind == OPER_IMM)      c = ins->src2.imm;
         else if (ins->src1.kind == OPER_IMM) c = ins->src1.imm;
         else continue;
-        /* Skip 3,5,7,9: code generator handles them directly.
-         * 3,5,9 use single LEA; 7 uses mov+shl+sub (2c latency). */
-        if (c > 2 && c != 3 && c != 5 && c != 7 && c != 9 &&
-            (exact_log2(c - 1) > 0 || exact_log2(c + 1) > 0))
-            expand++;
+        if (is_shift_add(c)) expand++;
     }
     if (expand == 0) return;
 
@@ -347,7 +352,7 @@ static void strength_reduce_composite(IRFunc *fn)
                 var_op = ins->src2;
             }
 
-            if (c > 2 && c != 3 && c != 5 && c != 7 && c != 9) {
+            if (is_shift_add(c)) {
                 int sp = exact_log2(c - 1);   /* c == 2^sp + 1 */
                 int sm = exact_log2(c + 1);   /* c == 2^sm - 1 */
 
