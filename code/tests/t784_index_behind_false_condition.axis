@@ -2,6 +2,7 @@
 // OUTPUT: 36
 // OUTPUT: 108
 // OUTPUT: 108
+// OUTPUT: 108
 // OUTPUT: 3
 // The condition is never true, so the index is never used.  The load must not
 // move in front of the loop.
@@ -19,6 +20,16 @@ func sum(a: (i32; 40), n: i32, last: i32) -> i32:
         when i > last:
             far: i32 = -400000000
             s += a[far]
+    return s
+
+// far * 4 has more than 32 bits, the lower ones are those of a valid index
+func wraps(a: (i32; 40), p: i32) -> i32:
+    far: i32 = 1073741825
+    s: i32 = 0
+    for i in range(0, 10):
+        when p == i + 100:
+            s += a[far]
+        s += a[i]
     return s
 
 func main() -> i32:
@@ -48,5 +59,6 @@ func main() -> i32:
     writeln(s)
     writeln(sum(a, n, 100))
     writeln(sum(a, n + 1, 200))
+    writeln(wraps(a, n))
     writeln(a[n & 7])
     return 0
