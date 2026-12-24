@@ -239,6 +239,14 @@ static inline bool ir_reads_dest(IROpcode op)
            op == IR_STORE_IND || op == IR_CMOV;
 }
 
+/* Can the instruction change variables, elements or members? */
+static inline bool ir_writes_memory(IROpcode op)
+{
+    return op == IR_STORE_VAR || op == IR_INDEX_STORE || op == IR_FIELD_STORE ||
+           op == IR_STORE_IND || op == IR_MEMCPY || op == IR_CALL ||
+           op == IR_SYSCALL;
+}
+
 /* Does the instruction give temp t a new value? */
 static inline bool ir_defines(const IRInstr *ins, int t)
 {

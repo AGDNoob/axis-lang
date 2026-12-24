@@ -115,43 +115,38 @@ void opt_rie(IRProgram *ir)
 /* ═════════════════════════════════════════════════════════════
  * Dead Store Elimination
  *
- * Removes STORE_VAR instructions
- *   - to slots that nothing in the function reads
- *   - whose slot is stored again in the same basic block before
- *     anything reads it
+ * Removes stores and copies
+ *   - to parts of the frame that nothing in the function reads
+ *   - that are overwritten in the same basic block, or followed by the end
+ *     of the function, before anything reads them
  * ═════════════════════════════════════════════════════════════ */
 
-static bool ranges_overlap(int a, int a_size, int b, int b_size)
+typedef struct { int start, end; } ByteRange;
+
+static bool range_is_read(const IRFunc *fn, const MemInfo *mem, ByteRange r)
 {
-    return a < b + b_size && b < a + a_size;
+    for (int i = 0; i < fn->instr_count; i++)
+        if (mem_may_read(mem, &fn->instrs[i], r.start, r.end)) return true;
+    return false;
 }
 
-/* Can ins read the slot? */
-static bool may_read_slot(const IRInstr *ins, int escape_base, int offset, int size)
+/* Is what the store at index i writes gone before it is read? */
+static bool store_is_overwritten(const IRFunc *fn, const MemInfo *mem, int i,
+                                 ByteRange r)
 {
-    if (ins->op == IR_LOAD_VAR)
-        return ranges_overlap(ins->src1.stack_off, ins->src1.size, offset, size);
-    return offset + size > opt_read_base(ins, escape_base);
-}
-
-/* Is the store at index i overwritten before it is read? */
-static bool store_is_overwritten(const IRFunc *fn, int i, int escape_base)
-{
-    int offset = fn->instrs[i].dest.stack_off, size = fn->instrs[i].dest.size;
-
     for (int j = i + 1; j < fn->instr_count; j++) {
         const IRInstr *ins = &fn->instrs[j];
+        ByteRange later;
         switch (ins->op) {
-        case IR_LABEL: case IR_JMP: case IR_JZ: case IR_JNZ:
         case IR_RET: case IR_RET_VOID:
+            return true;            /* the frame ends here */
+        case IR_LABEL: case IR_JMP: case IR_JZ: case IR_JNZ:
             return false;
-        case IR_STORE_VAR:
-            if (ins->dest.stack_off <= offset &&
-                ins->dest.stack_off + ins->dest.size >= offset + size)
-                return true;
-            break;
         default:
-            if (may_read_slot(ins, escape_base, offset, size)) return false;
+            if (mem_may_read(mem, ins, r.start, r.end)) return false;
+            if (mem_exact_store(ins, &later.start, &later.end) &&
+                later.start <= r.start && later.end >= r.end)
+                return true;
         }
     }
     return false;
@@ -159,41 +154,34 @@ static bool store_is_overwritten(const IRFunc *fn, int i, int escape_base)
 
 static void dse_func(IRFunc *fn)
 {
-    int escape_base = opt_escape_base(fn);
+    if (fn->instr_count == 0) return;
+    MemInfo *mem = mem_analyze(fn);
 
-    /* Collect what is read: single slots byte by byte, and the lowest base
-     * from which on anything may be read */
-    int read_base = escape_base, lowest = 0;
+    /* Most stores go to few places: remember the last answer per place */
+    enum { CACHE_SIZE = 256 };
+    struct { ByteRange range; bool known, is_read; } cache[CACHE_SIZE] = { 0 };
+
     for (int i = 0; i < fn->instr_count; i++) {
-        const IRInstr *ins = &fn->instrs[i];
-        read_base = AXIS_MIN(read_base, opt_read_base(ins, escape_base));
-        if (ins->op == IR_LOAD_VAR) lowest = AXIS_MIN(lowest, ins->src1.stack_off);
+        IRInstr *ins = &fn->instrs[i];
+        ByteRange r;
+        if (!ir_writes_memory(ins->op) || !mem_store_range(mem, ins, &r.start, &r.end))
+            continue;
+        unsigned slot = ((unsigned)r.start * 31u + (unsigned)r.end) % CACHE_SIZE;
+        if (!cache[slot].known || cache[slot].range.start != r.start ||
+            cache[slot].range.end != r.end) {
+            cache[slot].range   = r;
+            cache[slot].is_read = range_is_read(fn, mem, r);
+            cache[slot].known   = true;
+        }
+        if (!cache[slot].is_read || store_is_overwritten(fn, mem, i, r))
+            ins->op = IR_NOP;
     }
-    bool *is_read = (bool *)xcalloc((size_t)-lowest + 1, sizeof(bool));
-    for (int i = 0; i < fn->instr_count; i++) {
-        const IRInstr *ins = &fn->instrs[i];
-        if (ins->op != IR_LOAD_VAR) continue;
-        for (int b = 0; b < ins->src1.size; b++)
-            if (ins->src1.stack_off + b < 0)
-                is_read[-(ins->src1.stack_off + b)] = true;
-    }
+    mem_free(mem);
 
     int w = 0;
-    for (int i = 0; i < fn->instr_count; i++) {
-        const IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_STORE_VAR) {
-            int  offset = ins->dest.stack_off, size = ins->dest.size;
-            bool needed = offset + size > read_base || offset + size > 0;
-            for (int b = 0; b < size && !needed; b++)
-                needed = offset + b >= lowest && is_read[-(offset + b)];
-            /* Compacting moves instructions up, so everything after i is
-             * still in place */
-            if (!needed || store_is_overwritten(fn, i, escape_base)) continue;
-        }
-        fn->instrs[w++] = fn->instrs[i];
-    }
+    for (int i = 0; i < fn->instr_count; i++)
+        if (fn->instrs[i].op != IR_NOP) fn->instrs[w++] = fn->instrs[i];
     fn->instr_count = w;
-    free(is_read);
 }
 
 void opt_dead_store(IRProgram *ir)

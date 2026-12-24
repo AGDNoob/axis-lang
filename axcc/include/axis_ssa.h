@@ -160,6 +160,9 @@ void ssa_destruct(SSAFunc *sf);
 /* Free SSAFunc internal arrays (not the arena-allocated parts). */
 void ssa_func_free(SSAFunc *sf);
 
+/* mem_analyze (see axis_opt.h) for a function in SSA form */
+struct MemInfo *ssa_mem_analyze(const SSAFunc *sf);
+
 /* ═════════════════════════════════════════════════════════════
  * Tier 2 – Scalar Optimizations (SSA form)
  * ═════════════════════════════════════════════════════════════ */

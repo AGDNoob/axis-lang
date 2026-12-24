@@ -123,9 +123,8 @@ void opt_rie(IRProgram *ir);
  * ═════════════════════════════════════════════════════════════ */
 
 /*
- * opt_dead_store – Remove STORE_VAR instructions to stack slots that
- * are never read by any LOAD_VAR, and eliminate redundant stores
- * within the same basic block.
+ * opt_dead_store – Remove stores and copies to parts of the frame that
+ * nothing reads, or that are overwritten before anything reads them.
  */
 void opt_dead_store(IRProgram *ir);
 
@@ -195,6 +194,53 @@ void opt_fwdprop(IRProgram *ir);
 void opt_sink(IRProgram *ir);
 void opt_vrp(IRProgram *ir);
 
+/* ═════════════════════════════════════════════════════════════
+ * Memory accesses (opt_alias.c)
+ * ═════════════════════════════════════════════════════════════ */
+
+/* The place that a load or store works on: base + index * scale + disp */
+typedef struct {
+    IROper base;        /* stack slot (its start) or pointer in a temp */
+    IROper index;       /* OPER_NONE if there is none, never a constant */
+    int    scale;
+    int    disp;
+    int    size;        /* bytes */
+    bool   is_store;
+} MemAccess;
+
+/* Describe LOAD_VAR, STORE_VAR, FIELD_*, INDEX_* and STORE_IND.  Returns false
+ * for all other instructions. */
+bool mem_access(const IRInstr *ins, MemAccess *a);
+
+/* What is known about the addresses in a function.  Stays right while
+ * instructions are removed, moved, or replaced by accesses to the same place;
+ * new temps must not be used as addresses.  (On SSA form: ssa_mem_analyze.) */
+typedef struct MemInfo MemInfo;
+MemInfo *mem_analyze(const IRFunc *fn);
+void     mem_free(MemInfo *m);
+
+/* Could ins, an instruction of the analyzed function, write or read one of the
+ * bytes [start, end) of the frame?  Offsets are relative to rbp. */
+bool mem_may_write(const MemInfo *m, const IRInstr *ins, int start, int end);
+bool mem_may_read(const MemInfo *m, const IRInstr *ins, int start, int end);
+
+/* The part of the frame outside of which the store or copy ins writes nothing.
+ * Returns false if ins is a call, or could write anywhere. */
+bool mem_store_range(const MemInfo *m, const IRInstr *ins, int *start, int *end);
+/* The same for stores that surely write all bytes of the range */
+bool mem_exact_store(const IRInstr *ins, int *start, int *end);
+
+/* Do two accesses possibly touch the same byte?  same_values: a temp that both
+ * use has the same value in both, so no new value was assigned in between
+ * (false for accesses in different iterations of a loop). */
+bool mem_accesses_overlap(const MemInfo *m, const MemAccess *a, const MemAccess *b,
+                          bool same_values);
+
+/* Must the load or store 'access' keep its place relative to 'other', any
+ * instruction of the function?  True if one writes what the other touches. */
+bool mem_conflict(const MemInfo *m, const IRInstr *access, const IRInstr *other,
+                  bool same_values);
+
 /* Shared helpers (used across opt_*.c files) */
 bool is_pure_op(IROpcode op);
 int *opt_count_uses(const IRFunc *fn);   /* reads per temp; the caller frees it */
@@ -204,11 +250,6 @@ int *opt_count_defs(const IRFunc *fn);   /* writes per temp; the caller frees it
  * Has to run before SSA construction, which gives each value its own temp. */
 void opt_vars_to_temps(IRFunc *fn);
 
-/* Stack slots reached by something other than LOAD_VAR/STORE_VAR: all that
- * end above the returned offset.  escape_base: slots whose address is taken. */
-int  opt_escape_base(const IRFunc *fn);
-int  opt_write_base(const IRInstr *ins, int escape_base);
-int  opt_read_base(const IRInstr *ins, int escape_base);
 bool has_complex_params(const IRFunc *fn);
 int  func_max_label(const IRFunc *fn);
 

@@ -4,56 +4,6 @@
 #include <stdlib.h>
 
 /* ═════════════════════════════════════════════════════════════
- * What an instruction can do to stack slots
- *
- * Scalars are accessed with LOAD_VAR/STORE_VAR, and so are array elements and
- * fields at a known offset.  An indexed access or an address taken with LEA
- * can reach everything from its base upwards: the IR does not say where the
- * array or field ends.
- * ═════════════════════════════════════════════════════════════ */
-
-#define NOTHING INT_MAX     /* no slot starts this high */
-
-int opt_escape_base(const IRFunc *fn)
-{
-    int base = NOTHING;
-    for (int i = 0; i < fn->instr_count; i++) {
-        const IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_LEA && ins->src1.kind == OPER_STACK &&
-            ins->src1.stack_off < base)
-            base = ins->src1.stack_off;
-    }
-    return base;
-}
-
-int opt_write_base(const IRInstr *ins, int escape_base)
-{
-    switch (ins->op) {
-    case IR_CALL:
-        return escape_base;
-    case IR_INDEX_STORE: case IR_FIELD_STORE:
-    case IR_STORE_IND: case IR_MEMCPY:
-        return ins->dest.kind == OPER_STACK ? ins->dest.stack_off : escape_base;
-    default:
-        return NOTHING;
-    }
-}
-
-int opt_read_base(const IRInstr *ins, int escape_base)
-{
-    switch (ins->op) {
-    case IR_LOAD_VAR: case IR_STORE_VAR: case IR_LEA:
-        return NOTHING;
-    case IR_CALL: case IR_MEMCPY:
-        return escape_base;
-    case IR_INDEX_LOAD: case IR_FIELD_LOAD:
-        return ins->src1.kind == OPER_STACK ? ins->src1.stack_off : escape_base;
-    default:
-        return NOTHING;
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Variables to Temps
  *
  * Turns LOAD_VAR and STORE_VAR of a slot into copies from and to a temp, so
@@ -205,11 +155,13 @@ typedef struct {
     bool permanent;     /* valid in the whole function from here on */
 } SlotValue;
 
-static void forget_range(SlotValue *known, int *count, int start, int end)
+/* Forget the slots that ins may change */
+static void forget_written(const MemInfo *mem, const IRInstr *ins,
+                           SlotValue *known, int *count)
 {
     int w = 0;
     for (int c = 0; c < *count; c++)
-        if (known[c].offset + known[c].size <= start || known[c].offset >= end)
+        if (!mem_may_write(mem, ins, known[c].offset, known[c].offset + known[c].size))
             known[w++] = known[c];
     *count = w;
 }
@@ -223,16 +175,10 @@ static void forget_temp(SlotValue *known, int *count, int temp)
 }
 
 /* Is the slot written anywhere in the function? */
-static bool slot_is_written(const IRFunc *fn, int escape_base, int offset, int size)
+static bool slot_is_written(const IRFunc *fn, const MemInfo *mem, int offset, int size)
 {
-    for (int i = 0; i < fn->instr_count; i++) {
-        const IRInstr *ins = &fn->instrs[i];
-        if (offset + size > opt_write_base(ins, escape_base)) return true;
-        if (ins->op == IR_STORE_VAR &&
-            ins->dest.stack_off < offset + size &&
-            offset < ins->dest.stack_off + ins->dest.size)
-            return true;
-    }
+    for (int i = 0; i < fn->instr_count; i++)
+        if (mem_may_write(mem, &fn->instrs[i], offset, offset + size)) return true;
     return false;
 }
 
@@ -240,8 +186,8 @@ static void loadstore_elim_func(IRFunc *fn)
 {
     if (fn->instr_count == 0) return;
 
-    int escape_base = opt_escape_base(fn);
-    int *def_count  = opt_count_defs(fn);
+    MemInfo *mem   = mem_analyze(fn);
+    int *def_count = opt_count_defs(fn);
 
     /* At most one new entry per instruction */
     SlotValue *known = (SlotValue *)xmalloc((size_t)(fn->instr_count + 1) *
@@ -264,12 +210,10 @@ static void loadstore_elim_func(IRFunc *fn)
         if (ins->op == IR_JZ || ins->op == IR_JNZ || ins->op == IR_JMP)
             in_entry = false;
 
-        int written = opt_write_base(ins, escape_base);
-        if (written != NOTHING) forget_range(known, &count, written, NOTHING);
+        if (ir_writes_memory(ins->op)) forget_written(mem, ins, known, &count);
 
         if (ins->op == IR_STORE_VAR) {
             int off = ins->dest.stack_off, size = ins->dest.size;
-            forget_range(known, &count, off, off + size);
             /* A wider temp may hold more than what is stored */
             if (ins->src1.kind == OPER_TEMP && ins->src1.size == size)
                 known[count++] = (SlotValue){ off, size, ins->src1.temp_id, false };
@@ -295,15 +239,15 @@ static void loadstore_elim_func(IRFunc *fn)
             if (known[hit].temp_id != dest) forget_temp(known, &count, dest);
         } else {
             forget_temp(known, &count, dest);
-            forget_range(known, &count, off, off + size);
             bool permanent = in_entry && def_count[dest] == 1 &&
-                             !slot_is_written(fn, escape_base, off, size);
+                             !slot_is_written(fn, mem, off, size);
             known[count++] = (SlotValue){ off, size, dest, permanent };
         }
     }
 
     free(known);
     free(def_count);
+    mem_free(mem);
 }
 
 void opt_loadstore_elim(IRProgram *ir)
