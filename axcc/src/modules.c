@@ -461,17 +461,42 @@ static void check_exports(Modules *ms, const Module *m)
  * Resolving names: every use of a function or type gets the unique name
  * ═════════════════════════════════════════════════════════════ */
 
+typedef struct Variable Variable;
+struct Variable {
+    const char *name;
+    Variable   *next;
+};
+
 typedef struct {
-    Modules *ms;
-    Module  *m;
+    Modules  *ms;
+    Module   *m;
+    Variable *variables;        /* all that were declared so far */
 } Resolver;
 
+/* A name that is not defined in this file, but exported by one of the files
+ * that it imports */
+static bool forgot_file(Resolver *r, const char *name, DefKind kinds, SrcLoc loc)
+{
+    Def def;
+    if (!r->m->bindings || find_def(r->m, name, kinds, &def)) return false;
+    for (Binding *b = r->m->bindings; b; b = b->next)
+        if (b->file && find_def(b->file, name, kinds, &def) && def.is_exported) {
+            module_error(r->ms, r->m, loc, "'%s' is not defined here, write "
+                         "'%s.%s' or import the name", name, b->local, name);
+            return true;
+        }
+    return false;
+}
+
 /* A name without a file in front of it */
-static const char *resolve_name(Resolver *r, const char *name, DefKind kind)
+static const char *resolve_name(Resolver *r, const char *name, DefKind kind,
+                                SrcLoc loc)
 {
     Binding *b = find_binding(r->m, name);
     if (b && b->target) return b->target;
-    /* Defined in this file, or the semantic pass will not find it */
+    /* Defined in this file, or the semantic pass will not find it.  A call
+     * can also create a field. */
+    forgot_file(r, name, kind == DEF_FUNC ? DEF_ANY : kind, loc);
     return unique_name(r->ms, r->m, name, kind);
 }
 
@@ -508,7 +533,7 @@ static void resolve_type(Resolver *r, ASTTypeNode *t)
                                          DEF_TYPE, t->loc);
     else if (!type_is_builtin(t->simple.name) &&
              strcmp(t->simple.name, "void") != 0)
-        t->simple.name = resolve_name(r, t->simple.name, DEF_TYPE);
+        t->simple.name = resolve_name(r, t->simple.name, DEF_TYPE, t->loc);
     t->simple.file = NULL;
 }
 
@@ -518,6 +543,17 @@ static void check_variable(Resolver *r, const char *name, SrcLoc loc)
     if (find_file(r->m, name))
         module_error(r->ms, r->m, loc,
                      "'%s' is already the name of an imported file", name);
+    Variable *v = ARENA_NEW(r->ms->arena, Variable);
+    v->name      = name;
+    v->next      = r->variables;
+    r->variables = v;
+}
+
+static bool is_variable(const Resolver *r, const char *name)
+{
+    for (const Variable *v = r->variables; v; v = v->next)
+        if (strcmp(v->name, name) == 0) return true;
+    return false;
 }
 
 static void check_value(Resolver *r, const char *name, SrcLoc loc)
@@ -551,7 +587,9 @@ static void resolve_field_access(Resolver *r, ASTExpr *e)
                              name, e->field_access.member);
         } else if (b ? b->is_enum
                      : find_def(r->m, name, DEF_TYPE, &def) && def.is_enum) {
-            obj->ident.name = resolve_name(r, name, DEF_TYPE);
+            obj->ident.name = resolve_name(r, name, DEF_TYPE, e->loc);
+        } else if (!is_variable(r, name)) {
+            forgot_file(r, name, DEF_TYPE, e->loc);
         }
         return;
     }
@@ -596,7 +634,7 @@ static void resolve_expr(Resolver *r, ASTExpr *e)
     case EXPR_CALL:
         e->call.name = e->call.file
             ? resolve_in_file(r, e->call.file, e->call.name, DEF_FUNC, e->loc)
-            : resolve_name(r, e->call.name, DEF_FUNC);
+            : resolve_name(r, e->call.name, DEF_FUNC, e->loc);
         e->call.file = NULL;
         resolve_exprs(r, e->call.args, e->call.arg_count);
         break;
@@ -611,7 +649,7 @@ static void resolve_expr(Resolver *r, ASTExpr *e)
         e->enum_access.enum_name = e->enum_access.file
             ? resolve_in_file(r, e->enum_access.file, e->enum_access.enum_name,
                               DEF_TYPE, e->loc)
-            : resolve_name(r, e->enum_access.enum_name, DEF_TYPE);
+            : resolve_name(r, e->enum_access.enum_name, DEF_TYPE, e->loc);
         e->enum_access.file = NULL;
         break;
     case EXPR_ARRAY_LIT:
@@ -727,7 +765,7 @@ static void resolve_members(Resolver *r, ASTFieldMember *members, int count)
 
 static void resolve_module(Modules *ms, Module *m)
 {
-    Resolver    r   = { ms, m };
+    Resolver    r   = { ms, m, NULL };
     ASTProgram *ast = m->ast;
     for (int i = 0; i < ast->field_count; i++)
         resolve_members(&r, ast->field_defs[i].members,
