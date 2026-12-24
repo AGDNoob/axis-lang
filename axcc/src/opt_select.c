@@ -50,23 +50,6 @@ static bool same_value(const IROper *a, const IROper *b)
     return a->kind == OPER_TEMP && is_temp(b, a->temp_id);
 }
 
-static bool is_compare(IROpcode op)
-{
-    return op >= IR_CMP_EQ && op <= IR_CMP_GE;
-}
-
-static IROpcode opposite(IROpcode cmp)
-{
-    switch (cmp) {
-    case IR_CMP_EQ: return IR_CMP_NE;
-    case IR_CMP_NE: return IR_CMP_EQ;
-    case IR_CMP_LT: return IR_CMP_GE;
-    case IR_CMP_GE: return IR_CMP_LT;
-    case IR_CMP_GT: return IR_CMP_LE;
-    default:        return IR_CMP_GT;
-    }
-}
-
 /* One fast instruction that cannot fail */
 static bool is_cheap(const IRInstr *ins)
 {
@@ -247,7 +230,7 @@ static bool select_values(Selects *sel, int i)
     for (int k = 0; k < falls.calc_count; k++) calcs[calc_count++] = falls.calcs[k];
     for (int k = 0; k < jumps.calc_count; k++) calcs[calc_count++] = jumps.calcs[k];
     IRInstr *before = i > 0 ? &fn->instrs[i - 1] : NULL;
-    bool compares = before && is_compare(before->op) && is_temp(&before->dest, cond);
+    bool compares = before && ir_is_cmp(before->op) && is_temp(&before->dest, cond);
     for (int k = 0; k < calc_count; k++)
         if (ir_uses(&calcs[k], cond) ||
             (compares && ir_uses(before, calcs[k].dest.temp_id)))
@@ -275,7 +258,7 @@ static bool select_values(Selects *sel, int i)
     IRInstr cmp = compares ? *before : jump;
     for (int k = 0; k < calc_count; k++) fn->instrs[at++] = calcs[k];
     if (compares) {
-        if (invert) cmp.op = opposite(cmp.op);
+        if (invert) cmp.op = ir_cmp_opposite(cmp.op);
         fn->instrs[at++] = cmp;
     }
     for (int k = 0; k < count; k++) {
@@ -296,7 +279,7 @@ static bool select_values(Selects *sel, int i)
     return true;
 }
 
-static void select_func(IRFunc *fn)
+void opt_if_convert(IRFunc *fn)
 {
     int labels = func_max_label(fn) + 1, branches = 0;
     for (int i = 0; i < fn->instr_count; i++)
@@ -330,9 +313,4 @@ static void select_func(IRFunc *fn)
     free(sel.defs);
     free(sel.refs);
     free(sel.copied_to);
-}
-
-void opt_if_convert(IRProgram *ir)
-{
-    for (int i = 0; i < ir->func_count; i++) select_func(&ir->funcs[i]);
 }

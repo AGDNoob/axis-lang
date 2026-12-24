@@ -11,26 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-    int  header;
-    int  before;            /* the only block that leads into the loop, or -1 */
-    int  parent;            /* the loop around it, or -1 */
-    int  depth;
-    int *blocks;
-    int  block_count;
-    bool has_inner;         /* another loop is inside */
-    bool is_quiet;          /* no calls, input, output or possible errors */
-} Loop;
-
-typedef struct {
-    SSAFunc *sf;
-    Loop    *loops;         /* outer loops come before the ones inside */
-    int      count;
-    int     *loop_of;       /* block → innermost loop, or -1 */
-    int     *order;         /* blocks, each after the one above it in the
-                             * dominator tree */
-} Loops;
-
 /* ── Loops ────────────────────────────────────────────────── */
 
 /* Can the program do something else here than calculate? */
@@ -52,7 +32,7 @@ static bool leads_only_to(const SSAFunc *sf, int block, int next)
 
 /* All blocks that can reach a jump back to the header without leaving through
  * it.  mark[b] == l means that b belongs to loop l. */
-static void collect_loop(const SSAFunc *sf, Loop *loop, int l, int *mark, int *list)
+static void collect_loop(const SSAFunc *sf, SSALoop *loop, int l, int *mark, int *list)
 {
     const SSABlock *header = &sf->blocks[loop->header];
     int n = 0, outside = 0;
@@ -85,16 +65,15 @@ static void collect_loop(const SSAFunc *sf, Loop *loop, int l, int *mark, int *l
     memcpy(loop->blocks, list, (size_t)n * sizeof(int));
 }
 
-static void find_loops(Loops *ls, SSAFunc *sf)
+void ssa_find_loops(SSALoops *ls, SSAFunc *sf)
 {
     size_t blocks = (size_t)sf->block_count;
     int headers = 0, n = 0;
     memset(ls, 0, sizeof(*ls));
     ls->sf = sf;
     for (int b = 0; b < sf->block_count; b++) headers += sf->blocks[b].is_loop_header;
-    if (headers == 0) return;
 
-    ls->loops   = (Loop *)xcalloc((size_t)headers, sizeof(Loop));
+    ls->loops   = (SSALoop *)xcalloc((size_t)headers + 1, sizeof(SSALoop));
     ls->loop_of = (int *)xmalloc(blocks * sizeof(int));
     ls->order   = (int *)xmalloc(blocks * sizeof(int));
     int *mark   = (int *)xmalloc(blocks * sizeof(int));
@@ -112,7 +91,7 @@ static void find_loops(Loops *ls, SSAFunc *sf)
         int b = ls->order[i];
         if (!sf->blocks[b].is_loop_header) continue;
         int   l    = ls->count++;
-        Loop *loop = &ls->loops[l];
+        SSALoop *loop = &ls->loops[l];
         loop->header = b;
         loop->parent = ls->loop_of[b];
         loop->depth  = loop->parent < 0 ? 1 : ls->loops[loop->parent].depth + 1;
@@ -133,7 +112,7 @@ static void find_loops(Loops *ls, SSAFunc *sf)
     free(list);
 }
 
-static void free_loops(Loops *ls)
+void ssa_free_loops(SSALoops *ls)
 {
     for (int l = 0; l < ls->count; l++) free(ls->loops[l].blocks);
     free(ls->loops);
@@ -141,7 +120,7 @@ static void free_loops(Loops *ls)
     free(ls->order);
 }
 
-static bool in_loop(const Loops *ls, int block, int l)
+bool ssa_in_loop(const SSALoops *ls, int block, int l)
 {
     int at = ls->loop_of[block];
     while (at >= 0 && ls->loops[at].depth > ls->loops[l].depth) at = ls->loops[at].parent;
@@ -151,7 +130,7 @@ static bool in_loop(const Loops *ls, int block, int l)
 /* ── Instructions with the same result in every iteration ─── */
 
 typedef struct {
-    Loops    ls;
+    SSALoops ls;
     MemInfo *mem;           /* created when the first load needs it */
     int     *def;           /* temp → its instruction, -1 for a phi */
     int     *target;        /* instruction → block where it goes, or -1 */
@@ -164,7 +143,7 @@ static bool is_outside(const Motion *m, const IROper *op, int l)
 {
     if (op->kind != OPER_TEMP) return true;
     int b = m->ls.sf->def_block[op->temp_id];
-    return b < 0 || !in_loop(&m->ls, b, l);
+    return b < 0 || !ssa_in_loop(&m->ls, b, l);
 }
 
 /* Is it worth a register to have the result before the loop?  A comparison and
@@ -188,7 +167,7 @@ static bool is_worth_moving(const IRInstr *ins)
 static bool can_load_early(const Motion *m, const MemAccess *at, int i, int b, int l)
 {
     const IRFunc *fn   = m->ls.sf->ir_func;
-    const Loop   *loop = &m->ls.loops[l];
+    const SSALoop   *loop = &m->ls.loops[l];
     if (at->index.kind == OPER_NONE) {
         if (at->base.kind == OPER_STACK) return true;
         int d = at->base.kind == OPER_TEMP ? m->def[at->base.temp_id] : -1;
@@ -203,7 +182,7 @@ static bool can_load_early(const Motion *m, const MemAccess *at, int i, int b, i
     for (int k = 0; k < loop->block_count; k++) {
         const SSABlock *blk = &m->ls.sf->blocks[loop->blocks[k]];
         for (int s = 0; s < blk->succ_count; s++)
-            if ((blk->succs[s] == loop->header || !in_loop(&m->ls, blk->succs[s], l)) &&
+            if ((blk->succs[s] == loop->header || !ssa_in_loop(&m->ls, blk->succs[s], l)) &&
                 !ssa_dominates(m->ls.sf, b, loop->blocks[k]))
                 return false;
     }
@@ -214,7 +193,7 @@ static bool can_load_early(const Motion *m, const MemAccess *at, int i, int b, i
 static bool is_written_in(Motion *m, const MemAccess *at, int l)
 {
     const SSAFunc *sf   = m->ls.sf;
-    const Loop    *loop = &m->ls.loops[l];
+    const SSALoop    *loop = &m->ls.loops[l];
     if (!m->mem) m->mem = ssa_mem_analyze(sf);
     for (int k = 0; k < loop->block_count; k++) {
         const SSABlock *blk = &sf->blocks[loop->blocks[k]];
@@ -292,8 +271,11 @@ void ssa_licm(SSAFunc *sf)
 {
     IRFunc *fn = sf->ir_func;
     Motion  m  = { .budget = 20000 + 50 * (int64_t)fn->instr_count };
-    find_loops(&m.ls, sf);
-    if (m.ls.count == 0) return;
+    ssa_find_loops(&m.ls, sf);
+    if (m.ls.count == 0) {
+        ssa_free_loops(&m.ls);
+        return;
+    }
 
     m.def    = (int *)xmalloc((size_t)(sf->ssa_temp_count + 1) * sizeof(int));
     m.target = (int *)xmalloc((size_t)(fn->instr_count + 1) * sizeof(int));
@@ -322,5 +304,5 @@ void ssa_licm(SSAFunc *sf)
     free(m.def);
     free(m.target);
     free(m.moved);
-    free_loops(&m.ls);
+    ssa_free_loops(&m.ls);
 }

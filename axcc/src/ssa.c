@@ -88,12 +88,6 @@ static void phi_array_push(SSAPhi **arr, int *count, int *cap, SSAPhi phi, Arena
  *   - After each terminator (JMP, JZ, JNZ, RET, RET_VOID)
  * ═════════════════════════════════════════════════════════════ */
 
-static bool is_terminator(IROpcode op)
-{
-    return op == IR_JMP || op == IR_JZ || op == IR_JNZ
-        || op == IR_RET || op == IR_RET_VOID;
-}
-
 /* Map label_id → block_id for CFG construction */
 typedef struct {
     int *label_to_block;    /* label_id → block index */
@@ -132,7 +126,7 @@ static void build_basic_blocks(SSAFunc *sf)
         if (fn->instrs[i].op == IR_LABEL) {
             block_start[i] = true;
         }
-        if (is_terminator(fn->instrs[i].op) && i + 1 < fn->instr_count) {
+        if (ir_ends_block(fn->instrs[i].op) && i + 1 < fn->instr_count) {
             block_start[i + 1] = true;
         }
     }
@@ -827,14 +821,29 @@ static int *find_copy_sizes(const SSAFunc *sf, int extra)
     return size;
 }
 
+/* For each temp the instruction that loads a constant into it, or -1 */
+static int *find_constants(const SSAFunc *sf)
+{
+    const IRFunc *fn = sf->ir_func;
+    int *load = (int *)arena_alloc(sf->arena, ((size_t)sf->ssa_temp_count + 1) *
+                                              sizeof(int));
+    for (int t = 0; t < sf->ssa_temp_count; t++) load[t] = -1;
+    for (int i = 0; i < fn->instr_count; i++)
+        if (fn->instrs[i].op == IR_LOAD_IMM && fn->instrs[i].dest.kind == OPER_TEMP)
+            load[fn->instrs[i].dest.temp_id] = i;
+    return load;
+}
+
 /* Emit the copies that the edge from -> to needs */
 static void emit_edge_copies(SSAFunc *sf, int from, int to, CopyOrder *order,
-                             int *size, IRInstr *out, int *wp)
+                             int *size, const int *constant, IRInstr *out, int *wp)
 {
     const SSABlock *blk = &sf->blocks[to];
     PhiCopy *copies = (PhiCopy *)arena_alloc(sf->arena,
                           (size_t)(blk->phi_count + 1) * sizeof(PhiCopy));
-    int count = 0;
+    IRInstr *loads = (IRInstr *)arena_alloc(sf->arena,
+                          (size_t)(blk->phi_count + 1) * sizeof(IRInstr));
+    int count = 0, load_count = 0;
     for (int p = 0; p < blk->phi_count; p++) {
         const SSAPhi *phi = &blk->phis[p];
         if (!is_live_phi(phi)) continue;
@@ -843,11 +852,19 @@ static void emit_edge_copies(SSAFunc *sf, int from, int to, CopyOrder *order,
             /* No copy for a value that was never set on this path */
             if (phi->arg_blocks[a] != from || src < 0 || sf->def_block[src] < 0)
                 continue;
-            copies[count++] = (PhiCopy){ phi->dest, src };
+            if (constant[src] >= 0) {
+                IRInstr load = sf->ir_func->instrs[constant[src]];
+                load.dest.temp_id = phi->dest;
+                load.dest.size    = size[phi->dest];
+                loads[load_count++] = load;
+            } else {
+                copies[count++] = (PhiCopy){ phi->dest, src };
+            }
             break;
         }
     }
     sequentialize_copies(sf, copies, count, order, size, out, wp);
+    for (int k = 0; k < load_count; k++) out[(*wp)++] = loads[k];
 }
 
 /* Upper bound for the instructions the phi copies of a block take */
@@ -881,6 +898,7 @@ void ssa_destruct(SSAFunc *sf)
     /* Every second copy may need one more to break a cycle */
     int  cap  = fn->instr_count + 2 * copies + 2 * jumps + 1;
     int *size = find_copy_sizes(sf, copies);
+    const int *constant = find_constants(sf);
     IRInstr *out = (IRInstr *)arena_alloc(sf->arena, (size_t)cap * sizeof(IRInstr));
     int w = 0, next_label = func_max_label(fn) + 1;
 
@@ -888,7 +906,7 @@ void ssa_destruct(SSAFunc *sf)
         SSABlock *blk = &sf->blocks[b];
         int end = blk->instr_end;
         bool has_term = end > blk->instr_start &&
-                        is_terminator(fn->instrs[end - 1].op);
+                        ir_ends_block(fn->instrs[end - 1].op);
         IRInstr last = has_term ? fn->instrs[end - 1] : (IRInstr){0};
 
         for (int i = blk->instr_start; i < end - (has_term ? 1 : 0); i++)
@@ -901,7 +919,7 @@ void ssa_destruct(SSAFunc *sf)
              * If the copies turn out to need no code, the code generator
              * makes one jump of this again. */
             int jump = w++;
-            emit_edge_copies(sf, b, blk->succs[0], &order, size, out, &w);
+            emit_edge_copies(sf, b, blk->succs[0], &order, size, constant, out, &w);
             if (w > jump + 1) {
                 out[w++] = (IRInstr){ .op = IR_JMP, .dest = last.dest,
                                       .loc = last.loc };
@@ -911,11 +929,11 @@ void ssa_destruct(SSAFunc *sf)
                                       .loc = last.loc };
             }
             out[jump] = last;
-            emit_edge_copies(sf, b, blk->succs[1], &order, size, out, &w);
+            emit_edge_copies(sf, b, blk->succs[1], &order, size, constant, out, &w);
             continue;
         }
         for (int e = 0; e < blk->succ_count; e++)
-            emit_edge_copies(sf, b, blk->succs[e], &order, size, out, &w);
+            emit_edge_copies(sf, b, blk->succs[e], &order, size, constant, out, &w);
         if (has_term) out[w++] = last;
     }
 

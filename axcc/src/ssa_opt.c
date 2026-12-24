@@ -71,12 +71,6 @@ static bool instr_dest_is_use(IROpcode op)
            op == IR_CMOV;
 }
 
-/* Check if an operand uses a given temp */
-static bool oper_uses_temp(const IROper *op, int temp)
-{
-    return op->kind == OPER_TEMP && op->temp_id == temp;
-}
-
 /* ═════════════════════════════════════════════════════════════
  * Tier 2 – Sparse Conditional Constant Propagation (SCCP)
  *
@@ -948,282 +942,6 @@ void ssa_phi_elim(SSAFunc *sf)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 4 – Instruction Scheduling
- *
- * Basic list scheduling within basic blocks to reduce pipeline
- * stalls. Tries to separate dependent instructions by inserting
- * independent instructions between them.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_insn_schedule(SSAFunc *sf)
-{
-    IRFunc *fn = sf->ir_func;
-
-    /* Simple scheduling: for each basic block, try to move
-     * independent instructions between dependent pairs. */
-    for (int b = 0; b < sf->block_count; b++) {
-        SSABlock *blk = &sf->blocks[b];
-        int n = blk->instr_end - blk->instr_start;
-        if (n < 3) continue;
-
-        /* Build dependency info: for each instruction, track
-         * which temp it defines and which temps it uses */
-        for (int i = blk->instr_start; i < blk->instr_end - 1; i++) {
-            IRInstr *ins = &fn->instrs[i];
-            if (ins->op == IR_NOP || ssa_must_keep(ins)) continue;
-            if (ins->dest.kind != OPER_TEMP) continue;
-            int def_temp = ins->dest.temp_id;
-
-            /* Check if next instruction uses def_temp */
-            IRInstr *next = &fn->instrs[i + 1];
-            if (!oper_uses_temp(&next->src1, def_temp) &&
-                !oper_uses_temp(&next->src2, def_temp))
-                continue;
-
-            /* Look for an instruction after i+1 that could be moved between */
-            for (int j = i + 2; j < blk->instr_end; j++) {
-                IRInstr *cand = &fn->instrs[j];
-                if (cand->op == IR_NOP) continue;
-                if (ssa_must_keep(cand)) break;
-                if (cand->op == IR_LABEL) break;
-
-                /* Check cand doesn't use def_temp and doesn't conflict */
-                if (oper_uses_temp(&cand->src1, def_temp) ||
-                    oper_uses_temp(&cand->src2, def_temp))
-                    break;
-
-                /* Check cand's dest doesn't conflict with instructions i..j-1 */
-                if (cand->dest.kind == OPER_TEMP) {
-                    int cd = cand->dest.temp_id;
-                    bool conflict = false;
-                    for (int k = i; k < j; k++) {
-                        if (oper_uses_temp(&fn->instrs[k].src1, cd) ||
-                            oper_uses_temp(&fn->instrs[k].src2, cd) ||
-                            (fn->instrs[k].dest.kind == OPER_TEMP &&
-                             fn->instrs[k].dest.temp_id == cd)) {
-                            conflict = true;
-                            break;
-                        }
-                    }
-                    if (conflict) break;
-                }
-
-                /* Must not read a temp defined by instructions i+1..j-1
-                 * (RAW dependency: moving cand up would read stale value) */
-                {
-                    bool src_conflict = false;
-                    for (int k = i + 1; k < j; k++) {
-                        /* Cannot move cand over a side-effecting instruction
-                         * (e.g. STORE_VAR) — memory ordering matters */
-                        if (ssa_must_keep(&fn->instrs[k])) {
-                            src_conflict = true;
-                            break;
-                        }
-                        if (fn->instrs[k].dest.kind == OPER_TEMP) {
-                            int kd = fn->instrs[k].dest.temp_id;
-                            if (oper_uses_temp(&cand->src1, kd) ||
-                                oper_uses_temp(&cand->src2, kd)) {
-                                src_conflict = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (src_conflict) break;
-                }
-
-                /* Move cand to position i+1 by rotating */
-                IRInstr saved = *cand;
-                for (int k = j; k > i + 1; k--)
-                    fn->instrs[k] = fn->instrs[k - 1];
-                fn->instrs[i + 1] = saved;
-                break;
-            }
-        }
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 6 – Post-RA Peephole
- *
- * Pattern-match x64-level instruction sequences after register
- * allocation. Eliminates redundant MOVs, identity operations,
- * and short sequences.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_post_peephole(IRFunc *fn)
-{
-    if (!fn || fn->instr_count == 0) return;
-
-    for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
-
-        /* Remove self-MOV: MOV t, t → NOP */
-        if (ins->op == IR_MOV && ins->dest.kind == OPER_TEMP &&
-            ins->src1.kind == OPER_TEMP &&
-            ins->dest.temp_id == ins->src1.temp_id) {
-            ins->op = IR_NOP;
-            continue;
-        }
-
-        /* ADD/SUB by 0 → NOP */
-        if ((ins->op == IR_ADD || ins->op == IR_SUB) &&
-            ins->src2.kind == OPER_IMM && ins->src2.imm == 0 &&
-            ins->dest.kind == OPER_TEMP && ins->src1.kind == OPER_TEMP &&
-            ins->dest.temp_id == ins->src1.temp_id) {
-            ins->op = IR_NOP;
-            continue;
-        }
-
-        /* MUL by 1 → NOP (when dest == src1) */
-        if (ins->op == IR_MUL && ins->src2.kind == OPER_IMM &&
-            ins->src2.imm == 1 && ins->dest.kind == OPER_TEMP &&
-            ins->src1.kind == OPER_TEMP &&
-            ins->dest.temp_id == ins->src1.temp_id) {
-            ins->op = IR_NOP;
-            continue;
-        }
-
-        /* SHL/SHR by 0 → NOP */
-        if ((ins->op == IR_SHL || ins->op == IR_SHR) &&
-            ins->src2.kind == OPER_IMM && ins->src2.imm == 0 &&
-            ins->dest.kind == OPER_TEMP && ins->src1.kind == OPER_TEMP &&
-            ins->dest.temp_id == ins->src1.temp_id) {
-            ins->op = IR_NOP;
-            continue;
-        }
-
-        /* MUL by 0 → LOAD_IMM 0 */
-        if (ins->op == IR_MUL && ins->src2.kind == OPER_IMM &&
-            ins->src2.imm == 0) {
-            ins->op = IR_LOAD_IMM;
-            ins->src1.kind = OPER_IMM;
-            ins->src1.imm = 0;
-            ins->src2 = (IROper){0};
-            continue;
-        }
-
-        /* AND with 0 → LOAD_IMM 0 */
-        if (ins->op == IR_BIT_AND && ins->src2.kind == OPER_IMM &&
-            ins->src2.imm == 0) {
-            ins->op = IR_LOAD_IMM;
-            ins->src1.kind = OPER_IMM;
-            ins->src1.imm = 0;
-            ins->src2 = (IROper){0};
-            continue;
-        }
-
-        /* Two consecutive LOAD_IMM to same dest → keep only second */
-        if (i + 1 < fn->instr_count) {
-            IRInstr *next = &fn->instrs[i + 1];
-            if (ins->op == IR_LOAD_IMM && next->op == IR_LOAD_IMM &&
-                ins->dest.kind == OPER_TEMP && next->dest.kind == OPER_TEMP &&
-                ins->dest.temp_id == next->dest.temp_id) {
-                ins->op = IR_NOP;
-            }
-        }
-    }
-
-    /* Compact NOPs */
-    int w = 0;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op != IR_NOP) {
-            if (w != i) fn->instrs[w] = fn->instrs[i];
-            w++;
-        }
-    }
-    fn->instr_count = w;
-}
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 6 – Post-RA Scheduling
- *
- * Final instruction reordering after register allocation to
- * minimize pipeline stalls. Operates on flat IR instructions.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_post_schedule(IRFunc *fn)
-{
-    if (!fn || fn->instr_count < 3) return;
-
-    /* Simple scheduling: avoid back-to-back dependent instructions.
-     * For each pair of consecutive instructions where the second
-     * reads the first's dest, try to insert an independent instruction
-     * between them to fill the pipeline slot. */
-    for (int i = 0; i < fn->instr_count - 1; i++) {
-        IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_NOP || ssa_must_keep(ins)) continue;
-        if (ins->dest.kind != OPER_TEMP) continue;
-
-        int def_temp = ins->dest.temp_id;
-        IRInstr *next = &fn->instrs[i + 1];
-
-        /* Check if next uses def_temp */
-        if (!oper_uses_temp(&next->src1, def_temp) &&
-            !oper_uses_temp(&next->src2, def_temp))
-            continue;
-
-        /* Look for an independent instruction to move in between */
-        for (int j = i + 2; j < fn->instr_count && j < i + 8; j++) {
-            IRInstr *cand = &fn->instrs[j];
-            if (cand->op == IR_NOP) continue;
-            if (ssa_must_keep(cand)) break;
-            if (cand->op == IR_LABEL) break;
-
-            /* Must not use def_temp */
-            if (oper_uses_temp(&cand->src1, def_temp) ||
-                oper_uses_temp(&cand->src2, def_temp))
-                break;
-
-            /* Must not define anything used by instructions i..j-1 */
-            if (cand->dest.kind == OPER_TEMP) {
-                int cd = cand->dest.temp_id;
-                bool conflict = false;
-                for (int k = i; k < j; k++) {
-                    if (oper_uses_temp(&fn->instrs[k].src1, cd) ||
-                        oper_uses_temp(&fn->instrs[k].src2, cd) ||
-                        (fn->instrs[k].dest.kind == OPER_TEMP &&
-                         fn->instrs[k].dest.temp_id == cd)) {
-                        conflict = true;
-                        break;
-                    }
-                }
-                if (conflict) break;
-            }
-
-            /* Must not read a temp that is defined by instructions i+1..j-1
-             * (RAW dependency: if moved up, cand would read stale value) */
-            {
-                bool src_conflict = false;
-                for (int k = i + 1; k < j; k++) {
-                    /* Cannot move cand over a side-effecting instruction
-                     * (e.g. STORE_VAR) — memory ordering matters */
-                    if (ssa_must_keep(&fn->instrs[k])) {
-                        src_conflict = true;
-                        break;
-                    }
-                    if (fn->instrs[k].dest.kind == OPER_TEMP) {
-                        int kd = fn->instrs[k].dest.temp_id;
-                        if (oper_uses_temp(&cand->src1, kd) ||
-                            oper_uses_temp(&cand->src2, kd)) {
-                            src_conflict = true;
-                            break;
-                        }
-                    }
-                }
-                if (src_conflict) break;
-            }
-
-            /* Rotate cand into position i+1 */
-            IRInstr saved = *cand;
-            for (int k = j; k > i + 1; k--)
-                fn->instrs[k] = fn->instrs[k - 1];
-            fn->instrs[i + 1] = saved;
-            break;
-        }
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Top-level Pipeline – ssa_optimize()
  *
  * O0:  opt_clean_jumps only (main.c does not call this)
@@ -1266,67 +984,31 @@ static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
 
     ssa_licm(&sf);
     ssa_expand_mul(&sf);
-    ssa_insn_schedule(&sf);
+    ssa_place(&sf);
 
     ssa_destruct(&sf);
     ssa_func_free(&sf);
+
+    opt_clean_jumps(fn, false);
+    opt_if_convert(fn);
+    opt_remove_unused(fn);
+    if (opt_dead_store(fn)) opt_remove_unused(fn);
+    opt_clean_jumps(fn, false);
+    ir_shrink_frame(fn);
     if (verbose)
         fprintf(stderr, "[ssa]   done: %d instrs after SSA\n", fn->instr_count);
-}
-
-static void clean_jumps(IRProgram *ir)
-{
-    for (int fi = 0; fi < ir->func_count; fi++)
-        opt_clean_jumps(&ir->funcs[fi], false);
 }
 
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
 {
     /* Inlining and tail calls work on flat IR before SSA construction */
-    clean_jumps(ir);
+    for (int fi = 0; fi < ir->func_count; fi++)
+        opt_clean_jumps(&ir->funcs[fi], false);
     if (verbose) fprintf(stderr, "[ssa] inlining (pre-SSA)...\n");
     opt_inline(ir, level);
-    if (verbose) fprintf(stderr, "[ssa] tail-call optimization...\n");
-    opt_tail_call(ir);
-
-    for (int fi = 0; fi < ir->func_count; fi++)
-        ssa_optimize_func(&ir->funcs[fi], level, arena, verbose);
-
-    /* ── Post-SSA flat-IR passes ──────────────────────── */
-    if (verbose) fprintf(stderr, "[ssa] post-SSA flat-IR passes...\n");
-
-    /* Run existing flat-IR optimizations after SSA destruction */
-    opt_reassociate(ir);
-    opt_constfold(ir);
-    opt_fwdprop(ir);
-    opt_strength_reduce(ir);
-    opt_peephole(ir);
-    opt_loadstore_elim(ir);
-    opt_copyprop(ir);
-
-    clean_jumps(ir);
-    opt_if_convert(ir);
-    opt_loadstore_elim(ir);
-    opt_copyprop(ir);
-
-    opt_rie(ir);
-    opt_dead_store(ir);
-    opt_sink(ir);
-
-    /* Second round: catch cascading optimization opportunities */
-    opt_constfold(ir);
-    opt_copyprop(ir);
-    opt_peephole(ir);
-
-    if (verbose) fprintf(stderr, "[ssa] final passes...\n");
     for (int fi = 0; fi < ir->func_count; fi++) {
-        ssa_post_peephole(&ir->funcs[fi]);
-        ssa_post_schedule(&ir->funcs[fi]);
+        opt_tail_call(&ir->funcs[fi]);
+        ssa_optimize_func(&ir->funcs[fi], level, arena, verbose);
     }
-
-    /* Final cleanup */
-    clean_jumps(ir);
-    for (int fi = 0; fi < ir->func_count; fi++) ir_shrink_frame(&ir->funcs[fi]);
-
     if (verbose) fprintf(stderr, "[ssa] optimization complete\n");
 }

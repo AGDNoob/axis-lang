@@ -73,12 +73,6 @@ typedef struct {
     int   *block_of;                /* instruction -> block */
 } Flow;
 
-static bool ends_block(IROpcode op)
-{
-    return op == IR_JMP || op == IR_JZ || op == IR_JNZ || op == IR_RET ||
-           op == IR_RET_VOID;
-}
-
 static void build_flow(Flow *flow, const IRFunc *fn, Arena *arena)
 {
     int n = fn->instr_count;
@@ -87,7 +81,7 @@ static void build_flow(Flow *flow, const IRFunc *fn, Arena *arena)
     int count = 0, max_label = -1;
     for (int i = 0; i < n; i++) {
         const IRInstr *ins = &fn->instrs[i];
-        if (i == 0 || ins->op == IR_LABEL || ends_block(ins[-1].op)) count++;
+        if (i == 0 || ins->op == IR_LABEL || ir_ends_block(ins[-1].op)) count++;
         if (ins->op == IR_LABEL)
             max_label = AXIS_MAX(max_label, ins->dest.label_id);
     }
@@ -98,7 +92,7 @@ static void build_flow(Flow *flow, const IRFunc *fn, Arena *arena)
     int b = -1;
     for (int i = 0; i < n; i++) {
         const IRInstr *ins = &fn->instrs[i];
-        if (i == 0 || ins->op == IR_LABEL || ends_block(ins[-1].op))
+        if (i == 0 || ins->op == IR_LABEL || ir_ends_block(ins[-1].op))
             flow->blocks[++b].first = i;
         flow->blocks[b].last = i + 1;
         flow->block_of[i] = b;

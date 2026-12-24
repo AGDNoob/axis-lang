@@ -1,0 +1,146 @@
+// INPUT: 1
+// OUTPUT: 37
+// OUTPUT: 11
+// OUTPUT: big
+// OUTPUT: 3113
+// OUTPUT: 28
+// OUTPUT: 25
+// OUTPUT: 186
+// OUTPUT: 0
+// OUTPUT: -100
+// OUTPUT: 505
+// OUTPUT: 6961
+// OUTPUT: 270265
+// OUTPUT: 10203
+// OUTPUT: 30403
+// OUTPUT: 40304
+// OUTPUT: 370
+// OUTPUT: 0
+// OUTPUT: -42
+mode compile
+
+// Calculations move to the place where their result is needed
+func change(update a: i32, by: i32) -> bool:
+    a += by
+    when a > 100:
+        writeln("big")
+        return True
+    return a % 2 == 0
+
+// The product is only needed after the call, and only if that returns true
+func after_call(a: i32, b: i32) -> i32:
+    product: i32 = a * b + 3
+    x: i32 = a
+    when change(x, b):
+        return product + x
+    return x
+
+// One way needs it, or both, or a loop
+func one_way(a: i32, b: i32) -> i32:
+    square: i32 = a * a
+    sum: i32 = square + b
+    when a > b:
+        when b > 2:
+            return sum
+        return square
+    i: i32 = 0
+    total: i32 = 0
+    while i < b:
+        total += sum
+        i += 1
+    return total
+
+// Only the value of the last iteration is needed
+func after_loop(n: i32) -> i32:
+    i: i32 = 0
+    last: i32 = -1
+    other: i32 = 0
+    while i < n:
+        last = i * i + 5
+        other = last - i
+        i += 1
+    return last * 100 + other
+
+// The old value of the loop variable is still needed after the new one
+func old_and_new(n: i32) -> i32:
+    values: (i32; 12)
+    i: i32 = 0
+    while i < 12:
+        values[i] = i * n
+        i += 1
+    i = 0
+    sum: i32 = 0
+    before: i32 = 7
+    while i < 11:
+        next: i32 = i + 1
+        sum = sum * 3 + values[next] - values[i]
+        when next % 4 == 0:
+            sum += before
+        before = i
+        i = next
+    return sum + before
+
+// Every variable takes the value of another one
+func turn(n: i32) -> i32:
+    a: i32 = 1
+    b: i32 = 2
+    c: i32 = 3
+    i: i32 = 0
+    while i < n:
+        t: i32 = a + 1
+        a = b
+        b = c
+        c = t
+        i += 1
+    return a * 10000 + b * 100 + c
+
+func three(a: i32, b: i32, c: i32) -> i32:
+    return a * 100 + b * 10 + c
+
+// Nothing may get between the arguments and their call
+func arguments(n: i32) -> i32:
+    double: i32 = n + n
+    i: i32 = 0
+    sum: i32 = 0
+    while i < 3:
+        sum += three(i, n, i + 1)
+        when i == 1:
+            sum += double
+        i += 1
+    return sum
+
+func constants(n: i32) -> i32:
+    a: i32 = 5
+    b: i32 = 7
+    i: i32 = 0
+    sum: i32 = 0
+    while i < n:
+        sum = sum * 2 + a - b
+        a = b
+        b = 5
+        when i == 2:
+            a = 0
+            b = a
+        i += 1
+    return sum
+
+func main() -> i32:
+    one: i32 = input()
+    writeln(after_call(4 * one, 6))
+    writeln(after_call(5 * one, 6))
+    writeln(after_call(50 * one, 60))
+    writeln(one_way(5 * one, 3))
+    writeln(one_way(5 * one, 2))
+    writeln(one_way(5 * one, 6))
+    writeln(one_way(-5 * one, 0))
+    writeln(after_loop(0 * one))
+    writeln(after_loop(one))
+    writeln(after_loop(9 * one))
+    writeln(old_and_new(3 * one))
+    writeln(turn(one - 1))
+    writeln(turn(4 * one))
+    writeln(turn(5 * one))
+    writeln(arguments(2 * one))
+    writeln(constants(0 * one))
+    writeln(constants(6 * one))
+    return 0

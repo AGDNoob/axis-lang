@@ -232,27 +232,41 @@ void ssa_phi_elim(SSAFunc *sf);
  * Tier 3 – Loop Optimizations (SSA form)
  * ═════════════════════════════════════════════════════════════ */
 
-/* SSA Loop-Invariant Code Motion */
+typedef struct {
+    int  header;
+    int  before;            /* the only block that leads into the loop, or -1 */
+    int  parent;            /* the loop around it, or -1 */
+    int  depth;             /* 1 for a loop that is in no other one */
+    int *blocks;
+    int  block_count;
+    bool has_inner;         /* another loop is inside */
+    bool is_quiet;          /* no calls, input, output or possible errors */
+} SSALoop;
+
+typedef struct {
+    SSAFunc *sf;
+    SSALoop *loops;         /* outer loops come before the ones inside */
+    int      count;
+    int     *loop_of;       /* block → innermost loop, or -1 */
+    int     *order;         /* blocks, each after the one above it in the
+                             * dominator tree */
+} SSALoops;
+
+void ssa_find_loops(SSALoops *ls, SSAFunc *sf);
+void ssa_free_loops(SSALoops *ls);
+/* Is the block in loop l, or in one inside of it? */
+bool ssa_in_loop(const SSALoops *ls, int block, int l);
+
+/* Calculate what is the same in every iteration before the loop (ssa_loop.c) */
 void ssa_licm(SSAFunc *sf);
 
 /* ═════════════════════════════════════════════════════════════
  * Tier 4 – Lowering
  * ═════════════════════════════════════════════════════════════ */
 
-/* Instruction Scheduling: reduce pipeline stalls */
-void ssa_insn_schedule(SSAFunc *sf);
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 6 – Final passes on the flat IR
- * ═════════════════════════════════════════════════════════════ */
-
-/* Post-RA Peephole: x64 instruction-level patterns */
-void ssa_post_peephole(IRFunc *fn);
-
-/* Branch Relaxation: shorten branches where possible */
-
-/* Post-RA Scheduling: reduce stalls after register assignment */
-void ssa_post_schedule(IRFunc *fn);
+/* Calculate results where they are needed, and the next value of a loop
+ * variable after the last use of the old one (ssa_place.c) */
+void ssa_place(SSAFunc *sf);
 
 /* ═════════════════════════════════════════════════════════════
  * Top-level Pipeline

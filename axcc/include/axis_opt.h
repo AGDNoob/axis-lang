@@ -18,135 +18,31 @@
 void opt_clean_jumps(IRFunc *fn, bool keep_loops);
 
 /* ═════════════════════════════════════════════════════════════
- * Constant Folding & Propagation
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_constfold – Fold compile-time constant arithmetic and propagate
- * known values through temporaries.
- *
- * Repeatedly scans each function:
- *  - Binary ops (ADD, SUB, MUL, …) on two immediates → IR_LOAD_IMM
- *  - Unary ops (NEG, LOG_NOT) on an immediate       → IR_LOAD_IMM
- *  - Comparisons on two immediates                   → IR_LOAD_IMM 0/1
- *  - Conditional jumps (JZ/JNZ) on immediates        → NOP or IR_JMP
- *  - Temps assigned a single constant are propagated to their uses
- */
-void opt_constfold(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * Strength Reduction
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_strength_reduce – Replace expensive operations with cheaper ones.
- *
- *   • MUL by power-of-2  → SHL
- *   • unsigned DIV by power-of-2 → SHR (logical)
- *   • unsigned MOD by power-of-2 → AND with (n-1)
- */
-void opt_strength_reduce(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * Load-Store Elimination
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_loadstore_elim – Eliminate redundant LOAD_VAR instructions.
- *
- * Tracks which stack slots are cached in temps after STORE_VAR.
- * When a LOAD_VAR loads a slot that is already cached, it is
- * replaced with IR_MOV from the cached temp.
- */
-void opt_loadstore_elim(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * Peephole Optimizations
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_peephole – IR-level algebraic simplifications.
- *
- * Eliminates identity operations (x+0, x*1, x-x, self-MOV, etc.)
- * and replaces them with cheaper MOV or LOAD_IMM instructions.
- */
-void opt_peephole(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * Copy Propagation
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_copyprop – Eliminate redundant temp-to-temp copies.
- *
- * For each temp with a single definition that is a MOV from another
- * single-definition temp, replace all uses with the source temp.
- */
-void opt_copyprop(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * Redundant Instruction Elimination
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_rie – Remove instructions whose dest temp is overwritten
- * before it is ever read.
- *
- * For each IR instruction that writes to a temp, scan forward to find
- * either a use (read) of that temp, a label/branch (basic-block boundary),
- * or another write to the same temp.  If another write is found first,
- * the original instruction is dead and can be eliminated.
- */
-void opt_rie(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * Dead Store Elimination
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_dead_store – Remove stores and copies to parts of the frame that
- * nothing reads, or that are overwritten before anything reads them.
- */
-void opt_dead_store(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * Tail Call Optimization
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_tail_call – Convert self-recursive tail calls into jumps.
- *
- * Detects pattern: IR_ARG... IR_CALL self IR_RET (returning call
- * result) and replaces with parameter stores + JMP to entry label.
- */
-void opt_tail_call(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
  * Values without jumps (opt_select.c)
  * ═════════════════════════════════════════════════════════════ */
 
-/*
- * opt_if_convert – If the two ways after a condition only set one or two
- * temps, calculate both values and choose with IR_CMOV.
- */
-void opt_if_convert(IRProgram *ir);
+/* If the two ways after a condition only set one or two temps, calculate both
+ * values and choose with IR_CMOV. */
+void opt_if_convert(IRFunc *fn);
 
 /* ═════════════════════════════════════════════════════════════
- * Reassociation
+ * What nothing needs (opt_elim.c)
  * ═════════════════════════════════════════════════════════════ */
 
-/*
- * opt_reassociate – Reassociate chains of associative/commutative ops.
- *
- * Combines: op t1, t0, imm1; op t2, t1, imm2 (t1 single-use)
- * Into:     op t2, t0, (imm1 ⊕ imm2)
- * For ADD, MUL, AND, OR, XOR.
- */
-void opt_reassociate(IRProgram *ir);
+/* Remove calculations whose result nothing reads */
+void opt_remove_unused(IRFunc *fn);
 
-/* ── New GCC -O1 equivalent passes ────────────────────────── */
-void opt_fwdprop(IRProgram *ir);
-void opt_sink(IRProgram *ir);
+/* Remove stores and copies to parts of the frame that nothing reads, or that
+ * are overwritten before anything reads them.  Returns whether there were some. */
+bool opt_dead_store(IRFunc *fn);
+
+/* ═════════════════════════════════════════════════════════════
+ * Tail calls (opt_tailcall.c)
+ * ═════════════════════════════════════════════════════════════ */
+
+/* A call of the function itself whose result is returned at once becomes a jump
+ * to the start.  Runs before SSA construction: the parameters get new values. */
+void opt_tail_call(IRFunc *fn);
 
 /* ═════════════════════════════════════════════════════════════
  * Memory accesses (opt_alias.c)
@@ -200,7 +96,6 @@ bool mem_conflict(const MemInfo *m, const IRInstr *access, const IRInstr *other,
                   bool same_values);
 
 /* Shared helpers (used across opt_*.c files) */
-bool is_pure_op(IROpcode op);
 int *opt_count_uses(const IRFunc *fn);   /* reads per temp; the caller frees it */
 int *opt_count_defs(const IRFunc *fn);   /* writes per temp; the caller frees it */
 

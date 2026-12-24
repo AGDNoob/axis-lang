@@ -277,11 +277,6 @@ static void relax_jumps(Gen *g)
  * Selection
  * ═════════════════════════════════════════════════════════════ */
 
-static bool is_compare(IROpcode op)
-{
-    return op >= IR_CMP_EQ && op <= IR_CMP_GE;
-}
-
 /* Split a factor into 1, 2, 4 or 8, which an address can contain, and the
  * rest.  A rest of 1, 3, 5 or 9 needs no multiplication. */
 static int split_scale(int factor, int *rest)
@@ -460,8 +455,8 @@ static void select_load(Gen *g, const Select *s, int i)
     default:
         return;
     }
-    if (size < 4 && !is_compare(ins->op)) size = 4;
-    bool copies = !is_compare(ins->op) && ins->src2.kind != OPER_IMM;
+    if (size < 4 && !ir_is_cmp(ins->op)) size = 4;
+    bool copies = !ir_is_cmp(ins->op) && ins->src2.kind != OPER_IMM;
     int  k = -1, operand = DROP_SRC2;
     if (!copies || ends_at(g, s, &ins->src1, i))
         k = load_for(g, s, &ins->src2, size);
@@ -622,8 +617,8 @@ static void select_parts(Gen *g)
                 }
             } else if (g->info[i].at == i) {
                 if (ins->op == IR_ADD) select_scaled_add(g, &s, i);
-                if (!is_compare(ins->op)) select_load(g, &s, i);
-                if (is_compare(ins->op) || ins->op == IR_LOG_NOT ||
+                if (!ir_is_cmp(ins->op)) select_load(g, &s, i);
+                if (ir_is_cmp(ins->op) || ins->op == IR_LOG_NOT ||
                            ins->op == IR_STR_EQ) {
                     if ((ins->op == IR_CMP_EQ || ins->op == IR_CMP_NE) &&
                         ins->src2.kind == OPER_IMM && ins->src2.imm == 0)
@@ -1915,7 +1910,7 @@ static int emit_early_return(Gen *g, int start)
     const IRInstr *cmp = &fn->instrs[compare];
     int i = compare;
     if (g->table_count > 0 && g->table_at[i] != NO_TABLE) return start;
-    if (is_compare(cmp->op)) {
+    if (ir_is_cmp(cmp->op)) {
         i = next_code(g, compare + 1);
         if (i >= fn->instr_count || !(g->info[compare].drop & DROP_DEST) ||
             !(g->info[i].drop & DROP_SRC1) || g->info[compare].part >= 0 ||

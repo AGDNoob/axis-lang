@@ -284,6 +284,13 @@ static inline bool ir_can_trap(const IRInstr *ins)
              ins->src2.imm != -1);
 }
 
+/* Does the next instruction start a new basic block? */
+static inline bool ir_ends_block(IROpcode op)
+{
+    return op == IR_JMP || op == IR_JZ || op == IR_JNZ || op == IR_RET ||
+           op == IR_RET_VOID;
+}
+
 static inline bool ir_is_cmp(IROpcode op)
 {
     return op >= IR_CMP_EQ && op <= IR_CMP_GE;
