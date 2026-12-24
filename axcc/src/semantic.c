@@ -253,7 +253,6 @@ static Symbol *define_symbol(Semantic *s, const char *name,
     sym->array_type  = array_type;
     sym->next             = NULL;
     sym->used             = false;
-    sym->is_input         = false;
     sym->input_flag_offset = NULL;
     sym->def_loc          = loc;
 
@@ -278,7 +277,6 @@ static Symbol *define_array_symbol(Semantic *s, const char *name,
     sym->array_type  = arr_type;
     sym->next             = NULL;
     sym->used             = false;
-    sym->is_input         = false;
     sym->input_flag_offset = NULL;
     sym->def_loc          = loc;
 
@@ -842,7 +840,7 @@ static const char *analyze_expr(Semantic *s, ASTExpr *e)
     case EXPR_INPUT_FAILED: {
         const char *var_name = e->input_failed.var_name;
         Symbol *sym = lookup_var(s, var_name, e->loc);
-        if (!sym->is_input)
+        if (!sym->input_flag_offset || *sym->input_flag_offset == 0)
             sem_error(s, e->loc,
                       "%s_input_failed() used but '%s' was not assigned from input()",
                       var_name, var_name);
@@ -864,7 +862,6 @@ static const char *analyze_expr(Semantic *s, ASTExpr *e)
 /* Give a variable that receives input() a slot for its failed flag. */
 static int mark_input(Semantic *s, Symbol *sym)
 {
-    sym->is_input = true;
     if (*sym->input_flag_offset == 0)
         *sym->input_flag_offset = alloc_slot(s, 8);
     return *sym->input_flag_offset;
@@ -901,6 +898,50 @@ static void analyze_array_vardecl(Semantic *s, ASTStmt *vd)
     vd->var_decl.total_size   = total;
 }
 
+/* name: type = alias other
+ * Both names use the same stack slot, so a change through one of them is
+ * visible through the other. */
+static void analyze_alias(Semantic *s, ASTStmt *vd)
+{
+    const char  *name  = vd->var_decl.name;
+    ASTTypeNode *type  = vd->var_decl.type_node;
+    ASTExpr     *value = vd->var_decl.value;
+
+    if (value->kind != EXPR_IDENT)
+        sem_error(s, vd->loc,
+                  "'alias' needs the name of a variable: %s = alias other",
+                  name);
+
+    const char *vt = analyze_expr(s, value);
+    const char *dt = type_name_of_node(type);
+    if (strcmp(vt, dt) != 0)
+        sem_error(s, vd->loc,
+                  "Type mismatch in alias '%s': expected %s, got %s",
+                  name, dt, vt);
+    if (type->kind == TYPE_NODE_ARRAY) {
+        if (type->array.size == 0)
+            type->array.size = value->type_node->array.size;
+        check_array_source(s, type, value->type_node, name, vd->loc);
+    }
+
+    Symbol *src = lookup_var(s, value->ident.name, vd->loc);
+    if (vd->var_decl.is_const && src->is_mutable)
+        sem_error(s, vd->loc,
+                  "Cannot declare const alias of mutable variable '%s'",
+                  src->name);
+
+    Symbol *sym = ARENA_NEW(s->arena, Symbol);
+    sym->name              = name;
+    sym->type_name         = dt;
+    sym->is_mutable        = src->is_mutable;
+    sym->stack_offset      = src->stack_offset;
+    sym->array_type        = type->kind == TYPE_NODE_ARRAY ? type : NULL;
+    sym->input_flag_offset = src->input_flag_offset;
+    sym->def_loc           = vd->loc;
+    scope_define(s, sym, vd->loc);
+    vd->var_decl.stack_offset = sym->stack_offset;
+}
+
 static void analyze_vardecl(Semantic *s, ASTStmt *vd)
 {
     const char *decl_type = type_name_of_node(vd->var_decl.type_node);
@@ -915,6 +956,11 @@ static void analyze_vardecl(Semantic *s, ASTStmt *vd)
         sem_error(s, vd->loc,
                   "const variable '%s' must have an initialiser",
                   vd->var_decl.name);
+
+    if (vd->var_decl.is_alias) {
+        analyze_alias(s, vd);
+        return;
+    }
 
     /* Array variable */
     if (vd->var_decl.type_node &&
@@ -942,29 +988,6 @@ static void analyze_vardecl(Semantic *s, ASTStmt *vd)
         s->in_vardecl_init = true;
         analyze_init(s, value, vd->var_decl.type_node, what, vd->loc);
         s->in_vardecl_init = false;
-
-        /* Automatic alias: a const initialised from a plain variable shares
-         * its stack slot.  Only valid when both are const; otherwise a
-         * reassignment of the source would change the const. */
-        if (value->kind == EXPR_IDENT && !is_mutable) {
-            Symbol *src = lookup_var(s, value->ident.name, vd->loc);
-            if (src->is_mutable)
-                sem_error(s, vd->loc,
-                          "Cannot declare const alias of mutable variable '%s'",
-                          src->name);
-
-            Symbol *sym = ARENA_NEW(s->arena, Symbol);
-            sym->name         = vd->var_decl.name;
-            sym->type_name    = decl_type;
-            sym->is_mutable   = false; /* alias is always const here */
-            sym->stack_offset = src->stack_offset;
-            sym->array_type   = src->array_type;
-            sym->def_loc      = vd->loc;
-            scope_define(s, sym, vd->loc);
-            vd->var_decl.stack_offset = sym->stack_offset;
-            vd->var_decl.is_alias     = true;
-            return;
-        }
     }
 
     Symbol *sym = define_symbol(s, vd->var_decl.name, decl_type,
@@ -1386,6 +1409,14 @@ static void analyze_update_cast(Semantic *s, ASTStmt *st)
     if (!sym->is_mutable)
         sem_error(s, st->loc,
                   "cannot cast const variable '%s'", name);
+
+    /* The variable may move to a larger slot, an alias would stay behind */
+    for (Scope *sc = s->current_scope; sc; sc = sc->parent)
+        for (Symbol *o = sc->symbols; o; o = o->next)
+            if (o != sym && o->stack_offset == sym->stack_offset)
+                sem_error(s, st->loc,
+                          "cannot cast '%s': it shares its storage with '%s'",
+                          name, o->name);
 
     const char *old_type = sym->type_name;
     const char *new_type = type_name_of_node(st->update_cast.target_type);

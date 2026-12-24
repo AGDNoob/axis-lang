@@ -90,6 +90,15 @@ static Token *peek(Parser *p, int offset)
     return (idx >= 0 && idx < p->token_count) ? &p->tokens[idx] : NULL;
 }
 
+/* "alias" is only a keyword in front of another name, so variables that
+ * are called alias keep working. */
+static bool at_alias(Parser *p)
+{
+    Token *next = peek(p, 1);
+    return match(p, TOK_IDENT) && strcmp(cur(p)->str_val, "alias") == 0
+        && next && next->type == TOK_IDENT;
+}
+
 static void skip_newlines(Parser *p)
 {
     while (match(p, TOK_NEWLINE))
@@ -342,6 +351,9 @@ static ASTExpr *parse_primary(Parser *p)
 
     /* Identifier, function call, enum access, or _input_failed() */
     if (match(p, TOK_IDENT)) {
+        if (at_alias(p))
+            parse_error(p, "'alias' can only be used to declare a variable: "
+                           "name: type = alias other");
         SrcLoc l = loc(p);
         const char *name = cur(p)->str_val;
         advance(p);
@@ -608,8 +620,13 @@ static ASTStmt *parse_var_decl(Parser *p, bool is_const)
     expect(p, TOK_COLON);
     ASTTypeNode *type = parse_type_node(p);
     ASTExpr *value = NULL;
+    bool is_alias = false;
     if (match(p, TOK_ASSIGN)) {
         advance(p);
+        if (at_alias(p)) {
+            is_alias = true;
+            advance(p);
+        }
         value = parse_expression(p);
     }
     skip_newlines(p);
@@ -624,6 +641,7 @@ static ASTStmt *parse_var_decl(Parser *p, bool is_const)
     s->var_decl.total_size   = 0;
     s->var_decl.input_flag_offset = 0;
     s->var_decl.is_const     = is_const;
+    s->var_decl.is_alias     = is_alias;
     return s;
 }
 

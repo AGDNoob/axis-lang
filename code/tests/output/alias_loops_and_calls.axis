@@ -1,0 +1,46 @@
+// OUTPUT: 10
+// OUTPUT: 10
+// OUTPUT: 11
+// OUTPUT: 13
+// OUTPUT: 6
+// OUTPUT: 0
+mode compile
+
+func bump(update n: i32):
+    m: i32 = alias n
+    m += 1
+
+func countdown(copy n: i32) -> i32:
+    left: i32 = alias n
+    steps: i32 = 0
+    while n > 0:
+        left -= 2
+        steps += 1
+    return steps
+
+func main() -> i32:
+    sum: i32 = 0
+    total: i32 = alias sum
+    for i in range(0, 5):
+        k: i32 = alias i
+        total += k
+    writeln(sum)
+    writeln(total)
+
+    bump(total)
+    writeln(sum)
+    bump(sum)
+    bump(total)
+    writeln(total)
+
+    writeln(countdown(11))
+
+    // every round starts with a new variable
+    last: i32 = 1
+    for i in range(0, 3):
+        fresh: i32 = 0
+        other: i32 = alias fresh
+        last = fresh
+        other = 5
+    writeln(last)
+    return 0

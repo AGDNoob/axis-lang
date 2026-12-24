@@ -1,0 +1,8 @@
+// ERROR: 'alias' can only be used to declare a variable
+mode compile
+
+func main() -> i32:
+    x: i32 = 1
+    y: i32 = 2
+    y = alias x
+    return 0

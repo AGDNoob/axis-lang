@@ -170,7 +170,7 @@ struct ASTStmt {
             int          total_size;    /* filled by semantic pass   */
             int          input_flag_offset; /* stack offset for input flag (0 if not input) */
             bool         is_const;      /* true if declared with const */
-            bool         is_alias;      /* const alias: shares the source's slot */
+            bool         is_alias;      /* alias: shares the source's slot */
         } var_decl;
 
         /* STMT_ASSIGN */

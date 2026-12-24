@@ -1,0 +1,8 @@
+// ERROR: cannot cast 'x': it shares its storage with 'y'
+mode compile
+
+func main() -> i32:
+    x: i32 = 1
+    y: i32 = alias x
+    update x as i64
+    return 0

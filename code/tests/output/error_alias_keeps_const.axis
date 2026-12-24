@@ -1,0 +1,8 @@
+// ERROR: Cannot assign to immutable variable: b
+mode compile
+
+func main() -> i32:
+    const a: i32 = 10
+    b: i32 = alias a
+    b = 5
+    return 0
