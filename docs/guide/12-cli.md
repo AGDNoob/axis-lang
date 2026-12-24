@@ -74,9 +74,9 @@ axis program.axis -o out # compile → builds it
 | ---- | ----------- |
 | `-O0` | Minimal passes only. Debug-friendly, no SSA. |
 | `-O1` | SSA + scalar optimizations + inlining + flat-IR passes. |
-| `-O2` | **Default.** Full pipeline: GVN, loop opts, unrolling, scheduling. |
-| `-O3` | Like `-O2` with more aggressive inlining thresholds. |
-| `-Os` | Like `-O2` but disables loop unrolling — optimizes for code size. |
+| `-O2` | **Default.** Currently the same as `-O1`. |
+| `-O3` | Like `-O2` with more inlining. |
+| `-Os` | Currently the same as `-O2`. |
 
 ![Optimization level hierarchy](img/cli-opt-levels.svg)
 

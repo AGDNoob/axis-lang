@@ -923,7 +923,7 @@ void ssa_phi_elim(SSAFunc *sf)
  * Tier 2 – SSA-Aware Function Inlining
  *
  * Wrapper around the existing flat-IR inliner with adjustable
- * pass count. O1: 3 passes, O2: 5 passes, O3: 7 passes.
+ * pass count (see ssa_optimize).
  * AXCC targets only AXIS, so we can afford to be more aggressive
  * than general-purpose compilers like GCC or LLVM.
  * ═════════════════════════════════════════════════════════════ */
@@ -931,7 +931,7 @@ void ssa_phi_elim(SSAFunc *sf)
 void ssa_inline(IRProgram *ir, int passes)
 {
     /* Use existing inline infrastructure from opt.c.
-     * O1: 3 passes, O2: 5 passes, O3: 7 passes. */
+     * O3: 7 passes, all other levels: 5. */
     for (int pass = 0; pass < passes; pass++) {
         opt_inline(ir);
     }
