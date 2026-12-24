@@ -58,6 +58,12 @@ static bool ssa_has_side_effect(IROpcode op)
     }
 }
 
+/* Must the instruction stay, and stay where it is? */
+static bool ssa_must_keep(const IRInstr *ins)
+{
+    return ssa_has_side_effect(ins->op) || ir_can_trap(ins);
+}
+
 /* Check if an instruction's dest operand is actually a USE, not a DEF.
  * Store-like ops use dest as the target address, not as a definition. */
 static bool instr_dest_is_use(IROpcode op)
@@ -479,25 +485,28 @@ void ssa_adce(SSAFunc *sf)
     /* Mark array for instructions */
     bool *live_instr = (bool *)xcalloc((size_t)fn->instr_count, sizeof(bool));
 
-    /* Mark array for phis */
+    /* Mark array for phis, numbered block by block */
     int total_phis = 0;
     for (int b = 0; b < sf->block_count; b++) total_phis += sf->blocks[b].phi_count;
     bool *live_phi = (bool *)xcalloc((size_t)(total_phis + 1), sizeof(bool));
+    const SSAPhi **phis = (const SSAPhi **)xcalloc((size_t)(total_phis + 1),
+                                                   sizeof(SSAPhi *));
 
     /* Temp → defining instruction index (-1 = phi or none) */
     int *def_instr = (int *)xmalloc((size_t)tc * sizeof(int));
-    /* Temp → defining phi: encode as (block_id << 16) | phi_idx, or -1 */
+    /* Temp → defining phi (index into live_phi), or -1 */
     int *def_phi = (int *)xmalloc((size_t)tc * sizeof(int));
     for (int i = 0; i < tc; i++) { def_instr[i] = -1; def_phi[i] = -1; }
 
     /* Build def maps */
-    for (int b = 0; b < sf->block_count; b++) {
+    for (int b = 0, n = 0; b < sf->block_count; b++) {
         SSABlock *blk = &sf->blocks[b];
-        for (int p = 0; p < blk->phi_count; p++) {
+        for (int p = 0; p < blk->phi_count; p++, n++) {
             SSAPhi *phi = &blk->phis[p];
+            phis[n] = phi;
             if (phi->eliminated) continue;
             if (phi->dest >= 0 && phi->dest < tc)
-                def_phi[phi->dest] = (b << 16) | p;
+                def_phi[phi->dest] = n;
         }
         for (int i = blk->instr_start; i < blk->instr_end; i++) {
             IRInstr *ins = &fn->instrs[i];
@@ -518,7 +527,7 @@ void ssa_adce(SSAFunc *sf)
         SSABlock *blk = &sf->blocks[b];
         for (int i = blk->instr_start; i < blk->instr_end; i++) {
             IRInstr *ins = &fn->instrs[i];
-            if (ssa_has_side_effect(ins->op)) {
+            if (ssa_must_keep(ins)) {
                 live_instr[i] = true;
                 /* Add source temps to worklist */
                 if (ins->src1.kind == OPER_TEMP) {
@@ -535,8 +544,8 @@ void ssa_adce(SSAFunc *sf)
                         in_wl[t] = true;
                     }
                 }
-                /* For conditional branches, the condition temp is in src1 */
-                if (ins->dest.kind == OPER_TEMP) {
+                /* Stores read the address in dest */
+                if (ins->dest.kind == OPER_TEMP && instr_dest_is_use(ins->op)) {
                     int t = ins->dest.temp_id;
                     if (t >= 0 && t < tc && !in_wl[t]) {
                         wl[wl_count++] = t;
@@ -577,15 +586,10 @@ void ssa_adce(SSAFunc *sf)
 
         /* Check if defined by phi */
         if (def_phi[t] >= 0) {
-            int b = def_phi[t] >> 16;
-            int p = def_phi[t] & 0xFFFF;
-            int phi_linear = 0;
-            for (int bb = 0; bb < b; bb++) phi_linear += sf->blocks[bb].phi_count;
-            phi_linear += p;
-
-            if (!live_phi[phi_linear]) {
-                live_phi[phi_linear] = true;
-                SSAPhi *phi = &sf->blocks[b].phis[p];
+            int n = def_phi[t];
+            if (!live_phi[n]) {
+                live_phi[n] = true;
+                const SSAPhi *phi = phis[n];
                 for (int a = 0; a < phi->arg_count; a++) {
                     int s = phi->args[a];
                     if (s >= 0 && s < tc && !in_wl[s]) {
@@ -598,24 +602,23 @@ void ssa_adce(SSAFunc *sf)
     }
 
     /* Remove dead instructions (NOP out) */
-    for (int b = 0; b < sf->block_count; b++) {
+    for (int b = 0, n = 0; b < sf->block_count; b++) {
         SSABlock *blk = &sf->blocks[b];
         for (int i = blk->instr_start; i < blk->instr_end; i++) {
-            if (!live_instr[i] && !ssa_has_side_effect(fn->instrs[i].op))
+            if (!live_instr[i] && !ssa_must_keep(&fn->instrs[i]))
                 fn->instrs[i].op = IR_NOP;
         }
 
         /* Remove dead phis */
-        int phi_base = 0;
-        for (int bb = 0; bb < b; bb++) phi_base += sf->blocks[bb].phi_count;
-        for (int p = 0; p < blk->phi_count; p++) {
-            if (!live_phi[phi_base + p])
+        for (int p = 0; p < blk->phi_count; p++, n++) {
+            if (!live_phi[n])
                 blk->phis[p].eliminated = true;
         }
     }
 
     free(live_instr);
     free(live_phi);
+    free(phis);
     free(def_instr);
     free(def_phi);
     free(wl);
@@ -1024,7 +1027,7 @@ void ssa_licm(SSAFunc *sf)
                 for (int i = blk->instr_start; i < blk->instr_end; i++) {
                     IRInstr *ins = &fn->instrs[i];
                     if (ins->op == IR_NOP) continue;
-                    if (!is_ssa_pure(ins->op)) continue;
+                    if (!is_ssa_pure(ins->op) || ir_can_trap(ins)) continue;
                     if (ins->dest.kind != OPER_TEMP) continue;
                     int dest = ins->dest.temp_id;
                     if (dest < 0 || dest >= tc) continue;
@@ -1477,7 +1480,7 @@ void ssa_insn_schedule(SSAFunc *sf)
          * which temp it defines and which temps it uses */
         for (int i = blk->instr_start; i < blk->instr_end - 1; i++) {
             IRInstr *ins = &fn->instrs[i];
-            if (ins->op == IR_NOP || ssa_has_side_effect(ins->op)) continue;
+            if (ins->op == IR_NOP || ssa_must_keep(ins)) continue;
             if (ins->dest.kind != OPER_TEMP) continue;
             int def_temp = ins->dest.temp_id;
 
@@ -1491,7 +1494,7 @@ void ssa_insn_schedule(SSAFunc *sf)
             for (int j = i + 2; j < blk->instr_end; j++) {
                 IRInstr *cand = &fn->instrs[j];
                 if (cand->op == IR_NOP) continue;
-                if (ssa_has_side_effect(cand->op)) break;
+                if (ssa_must_keep(cand)) break;
                 if (cand->op == IR_LABEL) break;
 
                 /* Check cand doesn't use def_temp and doesn't conflict */
@@ -1522,7 +1525,7 @@ void ssa_insn_schedule(SSAFunc *sf)
                     for (int k = i + 1; k < j; k++) {
                         /* Cannot move cand over a side-effecting instruction
                          * (e.g. STORE_VAR) — memory ordering matters */
-                        if (ssa_has_side_effect(fn->instrs[k].op)) {
+                        if (ssa_must_keep(&fn->instrs[k])) {
                             src_conflict = true;
                             break;
                         }
@@ -1881,7 +1884,7 @@ void ssa_post_schedule(IRFunc *fn)
      * between them to fill the pipeline slot. */
     for (int i = 0; i < fn->instr_count - 1; i++) {
         IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_NOP || ssa_has_side_effect(ins->op)) continue;
+        if (ins->op == IR_NOP || ssa_must_keep(ins)) continue;
         if (ins->dest.kind != OPER_TEMP) continue;
 
         int def_temp = ins->dest.temp_id;
@@ -1896,7 +1899,7 @@ void ssa_post_schedule(IRFunc *fn)
         for (int j = i + 2; j < fn->instr_count && j < i + 8; j++) {
             IRInstr *cand = &fn->instrs[j];
             if (cand->op == IR_NOP) continue;
-            if (ssa_has_side_effect(cand->op)) break;
+            if (ssa_must_keep(cand)) break;
             if (cand->op == IR_LABEL) break;
 
             /* Must not use def_temp */
@@ -1927,7 +1930,7 @@ void ssa_post_schedule(IRFunc *fn)
                 for (int k = i + 1; k < j; k++) {
                     /* Cannot move cand over a side-effecting instruction
                      * (e.g. STORE_VAR) — memory ordering matters */
-                    if (ssa_has_side_effect(fn->instrs[k].op)) {
+                    if (ssa_must_keep(&fn->instrs[k])) {
                         src_conflict = true;
                         break;
                     }
