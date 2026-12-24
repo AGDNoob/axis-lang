@@ -1596,9 +1596,30 @@ static bool parse_import_ending(Parser *p, const ASTImport *imp, int first,
     return false; /* unreachable */
 }
 
+/* The lexer leaves out characters that it does not know.  Is there one in the
+ * rest of the line? */
+static bool has_unknown_character(Parser *p)
+{
+    for (const Token *t = cur(p); t->type != TOK_NEWLINE &&
+                                  t->type != TOK_EOF; t++) {
+        if (t->type == TOK_STRING_LIT || t[1].type == TOK_STRING_LIT)
+            return false;       /* does not point into the text of the file */
+        const char *c = t->start + t->length;
+        c += strspn(c, " \t\r\n");
+        if (c < t[1].start && *c != '/' && *c != '#') return true;
+    }
+    return false;
+}
+
 static ASTImport *parse_import(Parser *p)
 {
     ASTImport *imp = ARENA_NEW(p->arena, ASTImport);
+    if (has_unknown_character(p)) {
+        while (!at_end(p) && !match(p, TOK_NEWLINE)) advance(p);
+        imp->path      = "";
+        imp->is_broken = true;
+        return imp;
+    }
     int first = p->pos;
     advance(p); /* import */
 

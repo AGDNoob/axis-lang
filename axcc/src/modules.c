@@ -235,6 +235,10 @@ static const char *find_import(Modules *ms, const Module *m,
 
 static Module *load_import(Modules *ms, const Module *m, const ASTImport *imp)
 {
+    if (imp->is_broken) {       /* the lexer has already said why */
+        ms->failed = true;
+        return NULL;
+    }
     const char *name = find_import(ms, m, imp);
     if (!name) return NULL;
 

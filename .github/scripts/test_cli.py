@@ -351,6 +351,10 @@ def test_check_import_lines(f):
         for end in "", "\n", "\nwriteln(geometry.number())\nwriteln(number())\n":
             f.write("main.axis", "mode script\n" + line + end)
             f.axis("check", "main.axis").expect(1, "", 'main.axis", line 2\n', message, "1 error found")
+    # characters that are not known at all
+    for line in "import geometry?.axis", "import number? from geometry.axis", "import geometry.axis as g?":
+        f.write("main.axis", f"mode script\n{line}\nwriteln(geometry.number())\nwriteln(number())\n")
+        f.axis("check", "main.axis").expect(1, "", "unexpected character: '?'", "1 error found")
     f.write("main.axis", "mode script\nimport shapes\\circle.axis\nwriteln(circle.number())\n")
     f.axis("check", "main.axis").expect(1, "", "folders are separated by '/': import shapes/circle.axis", "1 error found")
 

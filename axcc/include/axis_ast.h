@@ -390,6 +390,8 @@ typedef struct {
     ASTImportName *names;       /* arena-allocated array         */
     int            name_count;
     SrcLoc         loc;         /* of the path                   */
+    bool           is_broken;   /* has characters that the lexer does not
+                                 * know, only in check mode      */
 } ASTImport;
 
 /* ═════════════════════════════════════════════════════════════
