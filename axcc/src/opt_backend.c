@@ -196,10 +196,7 @@ void opt_regalloc(RegAlloc *ra, const IRFunc *fn, Arena *arena)
 
     /* Determine which temps cross a CALL */
     for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_CALL || fn->instrs[i].op == IR_WRITE ||
-            fn->instrs[i].op == IR_READ || fn->instrs[i].op == IR_MEMCPY ||
-            fn->instrs[i].op == IR_SYSCALL ||
-            fn->instrs[i].op == IR_STR_CONCAT || fn->instrs[i].op == IR_STR_EQ) {
+        if (ir_is_call(fn->instrs[i].op)) {
             /* Any temp whose interval spans this call crosses it */
             for (int t = 0; t < tc; t++) {
                 if (starts[t] >= 0 && starts[t] < i && ends[t] > i)

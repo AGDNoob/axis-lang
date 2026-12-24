@@ -2679,28 +2679,28 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
                     }
                 }
             }
-            /* Conflict check 2: the allocator may assign the same
-             * physical register to non-overlapping temps.  If any
-             * instruction before the param's LOAD_VAR defines a temp
-             * in the same physical register, keeping the param in that
-             * register is unsafe because the intervening def clobbers
-             * the param value.  Fall back to a stack spill. */
+            /* Conflict check 2: the param now lives in its register from the
+             * start of the function instead of from its LOAD_VAR on, which is
+             * all the allocator knows.  Fall back to a stack spill if
+             * something before the LOAD_VAR uses that register: another temp,
+             * a call, or the copying of field params below. */
             for (int p = 0; p < n; p++) {
                 if (!param_skip[p]) continue;
-                int dreg = param_dest[p];
-                int lir  = param_skip_ir[p];
-                int load_temp = fn->instrs[lir].dest.temp_id;
-                for (int j = 0; j < lir; j++) {
+                int  dreg = param_dest[p];
+                bool scratch = dreg == R10 || dreg == R11;
+                bool clash = false;
+                for (int i = 0; i < fn->param_count; i++)
+                    if (fn->param_info[i].is_field && scratch) clash = true;
+                for (int j = 0; j < param_skip_ir[p] && !clash; j++) {
                     const IRInstr *ins = &fn->instrs[j];
+                    if (scratch && ir_is_call(ins->op)) clash = true;
                     if (ins->dest.kind == OPER_TEMP &&
-                        ins->dest.temp_id != load_temp) {
-                        int tr = temp_phys(ctx, ins->dest.temp_id);
-                        if (tr == dreg) {
-                            param_skip[p] = false;
-                            param_skip_ir[p] = -1;
-                            break;
-                        }
-                    }
+                        temp_phys(ctx, ins->dest.temp_id) == dreg)
+                        clash = true;
+                }
+                if (clash) {
+                    param_skip[p] = false;
+                    param_skip_ir[p] = -1;
                 }
             }
         }
