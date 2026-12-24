@@ -401,7 +401,7 @@ The entire AXCC toolchain — compiler, assembler, linker, PE/ELF generator — 
   instruction elimination, and others). Benchmarks in this document were
   compiled at `-O2`, which is the default.
 - v1.3.1 removed several passes that changed what programs do. The four
-  compile-mode benchmarks run at the same speed as before.
+  compile-mode benchmarks run at about the same speed as before (within 1 to 3 ms).
 - Script-mode timings include the overhead of loading the cached binary from
   disk and executing it as a child process. First-run compilation time is
   excluded; the cache was pre-warmed before measurement.
