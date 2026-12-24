@@ -25,6 +25,18 @@ export function registerHover(context: vscode.ExtensionContext): void {
                 return new vscode.Hover(md, range);
             }
 
+            // "alias" is only a keyword in "= alias other", a variable may also
+            // be called alias.
+            if (word === 'alias') {
+                const line = document.lineAt(range.start.line).text;
+                const before = line.slice(0, range.start.character);
+                const after = line.slice(range.end.character);
+                if (!/=\s*$/.test(before) ||
+                    !/^\s+(?!(?:and|or|as)\b)[A-Za-z_]/.test(after)) {
+                    return undefined;
+                }
+            }
+
             const kw = KEYWORD_DOCS[word];
             if (kw) {
                 const md = new vscode.MarkdownString();
