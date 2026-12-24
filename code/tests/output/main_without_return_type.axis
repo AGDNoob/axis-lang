@@ -1,0 +1,12 @@
+// EXPECT: 0
+mode compile
+
+func work(n: i32) -> i32:
+    return n * 3
+
+func main():
+    x: i32 = work(5)
+    when x == 15:
+        writeln(x)
+        return
+    writeln("no")

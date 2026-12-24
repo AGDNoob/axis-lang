@@ -1137,14 +1137,22 @@ static void emit_update_writeback(IRGen *g, SrcLoc loc)
     }
 }
 
+/* main() without a return type ends the program with exit code 0. */
+static void emit_return(IRGen *g, IROper v, SrcLoc loc)
+{
+    if (v.kind == OPER_NONE && !g->direct && strcmp(g->cur->name, "main") == 0)
+        v = oper_imm(0, 8);
+    emit(g, v.kind == OPER_NONE ? IR_RET_VOID : IR_RET,
+         oper_none(), v, oper_none(), 0, loc);
+}
+
 static void gen_return(IRGen *g, ASTStmt *st)
 {
     /* The value may depend on update parameters, or even change them */
     IROper v = oper_none();
     if (st->return_stmt.value) v = gen_expr(g, st->return_stmt.value);
     emit_update_writeback(g, st->loc);
-    emit(g, st->return_stmt.value ? IR_RET : IR_RET_VOID,
-         oper_none(), v, oper_none(), 0, st->loc);
+    emit_return(g, v, st->loc);
 }
 
 static void gen_if(IRGen *g, ASTStmt *st)
@@ -1548,8 +1556,7 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
         bool is_void = !fn->return_type ||
                        strcmp(type_node_name(fn->return_type), "void") == 0;
         emit_update_writeback(g, fn->loc);
-        emit(g, is_void ? IR_RET_VOID : IR_RET, oper_none(),
-             is_void ? oper_none() : oper_imm(0, 8), oper_none(), 0, fn->loc);
+        emit_return(g, is_void ? oper_none() : oper_imm(0, 8), fn->loc);
     }
 
     irgen_scope_pop(g);
