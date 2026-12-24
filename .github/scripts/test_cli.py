@@ -1,0 +1,581 @@
+#!/usr/bin/env python3
+"""Tests of the AXIS command line for Linux and Windows.
+
+usage: test_cli.py [--axis PATH] [filter]
+
+Checks what run_tests.py cannot: the cache of scripts, "axis check" for single
+files and for text from standard input, working folders and unusual files.
+Every function test_... gets a new empty folder.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import traceback
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+EXE = ".exe" if os.name == "nt" else ""
+
+
+class Result:
+    """What a finished program has printed, with "/" and "\\n" on every system"""
+    def __init__(self, r):
+        self.code = r.returncode
+        self.out = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+        self.err = r.stderr.decode("utf-8", "replace").replace("\r\n", "\n").replace("\\", "/")
+
+    def expect(self, code, out=None, *messages):
+        """Check the exit code, the whole output and parts of the messages"""
+        problem = None
+        if self.code != code:
+            problem = f"exit code {self.code}, expected {code}"
+        elif out is not None and self.out != out:
+            problem = f"output {self.out!r}, expected {out!r}"
+        else:
+            missing = [m for m in messages if m not in self.err]
+            if missing:
+                problem = f"{missing[0]!r} was not printed"
+        if problem:
+            raise AssertionError(f"{problem}\n{self.err.strip()[:600]}")
+        return self
+
+
+class Folder:
+    def __init__(self, axis, path):
+        self.compiler, self.path = axis, path
+
+    def file(self, name):
+        return os.path.join(self.path, *name.split("/"))
+
+    def write(self, name, text):
+        path = self.file(name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(textwrap.dedent(text).lstrip("\n").encode())
+
+    def axis(self, *args, cwd=".", stdin=""):
+        return Result(subprocess.run([self.compiler, *args], cwd=self.file(cwd),
+                                     input=textwrap.dedent(stdin).lstrip("\n").encode(),
+                                     capture_output=True, timeout=60))
+
+    def build_and_run(self, source, cwd=".", level="-O2"):
+        """Build a program with "axis build" and start it"""
+        self.axis("build", source, "-o", self.file("program" + EXE), level, cwd=cwd).expect(0)
+        return Result(subprocess.run([self.file("program" + EXE)], capture_output=True, timeout=60))
+
+
+def number_file(n):
+    return f"export func number() -> i32:\n    return {n}\n"
+
+
+# ── Cache of scripts ─────────────────────────────────────────
+# All changes happen within the same second, so timestamps cannot be used.
+
+def write_script(f):
+    f.write("main.axis", """
+        mode script
+        import first
+        writeln(first.number())
+        """)
+    f.write("first.axis", """
+        import number as inner from parts/second
+        export func number() -> i32:
+            return 100 + inner()
+        """)
+    f.write("parts/second.axis", number_file(1))
+
+
+def test_cache_is_used(f):
+    write_script(f)
+    f.axis("run", "main.axis").expect(0, "101\n")
+    f.axis("run", "main.axis", "-v").expect(0, "101\n", "cache hit")
+    # only the file that is started has a cache
+    assert not os.path.exists(f.file("parts/__axcache__")), "cache next to an imported file"
+
+
+def test_cache_notices_every_change(f):
+    write_script(f)
+    f.axis("run", "main.axis").expect(0, "101\n")
+    f.write("parts/second.axis", number_file(2))
+    f.axis("run", "main.axis").expect(0, "102\n")
+    f.write("first.axis", number_file(3))
+    f.axis("run", "main.axis").expect(0, "3\n")
+    # this file is not imported any more
+    f.write("parts/second.axis", number_file(4))
+    f.axis("run", "main.axis").expect(0, "3\n")
+    f.write("main.axis", "mode script\nimport parts/second\nwriteln(second.number())\n")
+    f.axis("run", "main.axis").expect(0, "4\n")
+    f.write("parts/second.axis", number_file(5))
+    f.axis("main.axis").expect(0, "5\n")
+
+
+def test_cache_notices_older_file(f):
+    write_script(f)
+    f.write("parts/second.axis", number_file(2))
+    f.axis("run", "main.axis").expect(0, "102\n")
+    # like a file that comes back from a backup or an old commit
+    f.write("parts/second.axis", number_file(1))
+    os.utime(f.file("parts/second.axis"), (1_000_000_000, 1_000_000_000))
+    f.axis("run", "main.axis").expect(0, "101\n")
+    # a new timestamp alone changes nothing
+    os.utime(f.file("parts/second.axis"))
+    f.axis("run", "main.axis", "-v").expect(0, "101\n", "cache hit")
+
+
+def test_cache_notices_swapped_files(f):
+    f.write("main.axis", """
+        mode script
+        import a
+        import b
+        write(a.number())
+        writeln(b.number())
+        """)
+    f.write("a.axis", number_file(1))
+    f.write("b.axis", number_file(2))
+    f.axis("run", "main.axis").expect(0, "12\n")
+    f.write("a.axis", number_file(2))
+    f.write("b.axis", number_file(1))
+    f.axis("run", "main.axis").expect(0, "21\n")
+
+
+def test_cache_and_deleted_import(f):
+    write_script(f)
+    f.axis("run", "main.axis").expect(0, "101\n")
+    os.remove(f.file("parts/second.axis"))
+    f.axis("run", "main.axis").expect(1, "", "cannot find 'parts/second.axis'", "first.axis\", line 1")
+    f.write("parts/second.axis", number_file(1))
+    f.axis("run", "main.axis").expect(0, "101\n")
+
+
+def test_cache_and_broken_import(f):
+    write_script(f)
+    f.axis("run", "main.axis").expect(0, "101\n")
+    f.write("parts/second.axis", number_file('"one"'))
+    for _ in range(2):
+        f.axis("run", "main.axis").expect(1, "", "Return type mismatch", "parts/second.axis\", line 2")
+    f.write("parts/second.axis", number_file(7))
+    f.axis("run", "main.axis").expect(0, "107\n")
+
+
+def test_cache_of_two_scripts(f):
+    write_script(f)
+    f.write("other.axis", "mode script\nimport first\nwriteln(first.number() * 2)\n")
+    f.axis("run", "main.axis").expect(0, "101\n")
+    f.axis("run", "other.axis").expect(0, "202\n")
+    f.write("parts/second.axis", number_file(2))
+    f.axis("run", "main.axis").expect(0, "102\n")
+    f.axis("run", "other.axis").expect(0, "204\n")
+
+
+def test_cache_from_other_folder(f):
+    write_script(Folder(f.compiler, f.file("scripts")))
+    f.axis("run", "scripts/main.axis").expect(0, "101\n")
+    f.write("scripts/parts/second.axis", number_file(2))
+    f.axis("run", "main.axis", cwd="scripts").expect(0, "102\n")
+    f.axis("run", "../main.axis", cwd="scripts/parts").expect(0, "102\n")
+    f.write("scripts/parts/second.axis", number_file(3))
+    f.axis("run", f.file("scripts/main.axis")).expect(0, "103\n")
+
+
+def test_cache_in_copied_folder(f):
+    write_script(Folder(f.compiler, f.file("old")))
+    f.axis("run", "old/main.axis").expect(0, "101\n")
+    shutil.copytree(f.file("old"), f.file("new"))
+    f.write("new/parts/second.axis", number_file(2))
+    f.axis("run", "new/main.axis").expect(0, "102\n")
+    f.axis("run", "old/main.axis").expect(0, "101\n")
+    # a change in the old folder has nothing to do with the new one
+    shutil.rmtree(f.file("old"))
+    f.axis("run", "new/main.axis").expect(0, "102\n")
+
+
+def test_cache_with_missing_files(f):
+    """Whatever is missing or damaged in the cache, the script still runs"""
+    write_script(f)
+    f.axis("run", "main.axis").expect(0, "101\n")
+    cache = f.file("__axcache__")
+    names = sorted(os.listdir(cache))
+    for name in names:
+        os.remove(os.path.join(cache, name))
+        f.axis("run", "main.axis").expect(0, "101\n")
+        assert sorted(os.listdir(cache)) == names, "the cache was not repaired"
+    # everything but the program itself, half written or not from AXIS at all
+    for name in names:
+        if name != max(names, key=lambda n: os.path.getsize(os.path.join(cache, n))):
+            path = os.path.join(cache, name)
+            with open(path, "rb") as file:
+                whole = file.read()
+            for text in b"", b"\n", whole[:len(whole) // 2], b"x" * 10_000:
+                with open(path, "wb") as file:
+                    file.write(text)
+                f.write("parts/second.axis", number_file(2))
+                f.axis("run", "main.axis").expect(0, "102\n")
+                f.write("parts/second.axis", number_file(1))
+                f.axis("run", "main.axis").expect(0, "101\n")
+    shutil.rmtree(cache)
+    f.axis("run", "main.axis").expect(0, "101\n")
+
+
+# ── axis check ───────────────────────────────────────────────
+
+LIBRARY = """
+    // no "mode" line and no main()
+    import ../common/numbers
+
+    export Vec2: field:
+        x: i32 = 0
+        y: i32 = 0
+
+    export func length2(v: Vec2) -> i32:
+        return numbers.square(v.x) + numbers.square(v.y)
+    """
+SQUARE = """
+    export func square(n: i32) -> i32:
+        return n * n
+    """
+NO_MAIN = "compile mode requires a 'func main()' definition"
+
+
+def test_check_library(f):
+    f.write("shapes/vector.axis", LIBRARY)
+    f.write("common/numbers.axis", SQUARE)
+    f.axis("check", "shapes/vector.axis").expect(0)
+    f.axis("check", "vector.axis", "--all", cwd="shapes").expect(0)
+    # it cannot be started
+    f.axis("build", "shapes/vector.axis", "-o", "program").expect(1, "", NO_MAIN)
+    f.axis("run", "shapes/vector.axis").expect(1, "")
+    # its own mistakes and those of its imports are found
+    f.write("common/numbers.axis", SQUARE.replace("n * n", "n * m"))
+    f.axis("check", "shapes/vector.axis").expect(1, "", "Undefined variable: m", "numbers.axis\", line 2")
+    f.write("shapes/vector.axis", LIBRARY.replace("(v.y)", "(v.z)"))
+    f.write("common/numbers.axis", SQUARE)
+    f.axis("check", "shapes/vector.axis").expect(1, "", "Field 'Vec2' has no member 'z'", "vector.axis\", line 9")
+    f.write("shapes/vector.axis", LIBRARY.replace("export Vec2", "Vec2"))
+    f.axis("check", "shapes/vector.axis").expect(1, "", "'length2' is exported, but uses the private type 'Vec2'")
+
+
+def test_check_library_with_mode_script(f):
+    f.write("text.axis", 'mode script\n\nexport func title() -> str:\n    return "title"\n')
+    f.axis("check", "text.axis").expect(0)
+
+
+def test_check_file_without_main_and_export(f):
+    f.write("helper.axis", "func one() -> i32:\n    return 1\n")
+    f.axis("check", "helper.axis").expect(1, "", NO_MAIN)
+
+
+def test_check_finds_errors_of_all_files(f):
+    f.write("main.axis", """
+        mode compile
+        import first
+        func main() -> i32:
+            return "zero"
+        """)
+    f.write("first.axis", """
+        import parts/second
+        export func one() -> i32:
+            return "one"
+        export func two() -> i32:
+            return "two"
+        """)
+    f.write("parts/second.axis", number_file('"three"'))
+    f.axis("check", "main.axis").expect(1, "", "main.axis\", line 4", "first.axis\", line 3",
+                                        "first.axis\", line 5", "parts/second.axis\", line 2",
+                                        "4 errors found in main.axis")
+
+
+def test_check_has_no_needless_warnings(f):
+    f.write("main.axis", """
+        mode compile
+        import Vec2 from types
+        import types as t
+        import numbers
+        import sum as add from numbers
+        func show(v: Vec2):
+            writeln(v.x)
+        func main() -> i32:
+            when t.Axis.X == t.Axis.Y:
+                return numbers.sum(1, 2)
+            return add(1, 2)
+        """)
+    f.write("types.axis", """
+        export Vec2: field:
+            x: i32
+        export Axis: enum:
+            X
+            Y
+        """)
+    f.write("numbers.axis", """
+        export func sum(a: i32, b: i32) -> i32:
+            return a + b
+        """)
+    r = f.axis("check", "main.axis", "--all").expect(0)
+    assert "arning" not in r.err, r.err
+
+
+def test_check_stdin(f):
+    f.write("app/main.axis", "this is not the text that is checked\n")
+    f.write("app/shapes/circle.axis", """
+        export func area(radius: i32) -> i32:
+            return 3 * radius * radius
+        """)
+    good = "mode script\nimport shapes/circle\nwriteln(circle.area(2))\n"
+    # the imports are found next to the path, no matter where the command runs
+    f.axis("check", "--stdin", "app/main.axis", stdin=good).expect(0)
+    f.axis("check", "main.axis", "--all", "--stdin", cwd="app", stdin=good).expect(0)
+    f.axis("check", "--stdin", f.file("app/main.axis"), stdin=good).expect(0)
+    f.axis("check", "--stdin", "app/main.axis", stdin=good.replace("\n", "\r\n")).expect(0)
+    # a new file does not have to exist yet
+    f.axis("check", "--stdin", "app/new.axis", stdin=good).expect(0)
+    assert not os.path.exists(f.file("app/new.axis")), "app/new.axis was written"
+    # the messages use the path
+    f.axis("check", "--stdin", "app/main.axis", stdin=good.replace("(2)", "(True)")).expect(
+        1, "", "app/main.axis\", line 3", "Arg 1 to 'shapes/circle.area': expected i32, got bool")
+    f.axis("check", "--stdin", "app/main.axis", stdin=good.replace("circle", "square")).expect(
+        1, "", "app/main.axis\", line 2", "cannot find 'shapes/square.axis'")
+    # without --stdin it is the text of the file
+    f.axis("check", "app/main.axis", stdin=good).expect(1)
+    # and only "axis check" can do it
+    for command in "build", "run":
+        f.axis(command, "app/main.axis", "--stdin", stdin=good).expect(1, "", "--stdin only works with 'axis check'")
+
+
+def test_check_stdin_library(f):
+    f.write("common/numbers.axis", SQUARE)
+    f.write("shapes/vector.axis", "")
+    f.axis("check", "--stdin", "shapes/vector.axis", stdin=LIBRARY).expect(0)
+
+
+def test_check_stdin_in_a_circle(f):
+    """An imported file that imports the checked file has to see the new text"""
+    f.write("main.axis", """
+        mode compile
+        import helper
+        func main() -> i32:
+            return helper.run()
+        """)
+    f.write("helper.axis", """
+        import main
+        export func run() -> i32:
+            return main.added()
+        """)
+    f.axis("check", "main.axis").expect(1, "", "there is no 'added' in 'main.axis'")
+    f.axis("check", "--stdin", "main.axis", stdin="""
+        mode compile
+        import helper
+        func main() -> i32:
+            return helper.run()
+        export func added() -> i32:
+            return 0
+        """).expect(0)
+
+
+# ── Working folder and file names ────────────────────────────
+
+def test_other_working_folder(f):
+    f.write("project/app/main.axis", """
+        mode compile
+        import ../common/text
+        import parts/number
+        func main() -> i32:
+            writeln(text.quote("a"))
+            return number.number()
+        """)
+    f.write("project/app/parts/number.axis", """
+        import ../../common/text
+        export func number() -> i32:
+            writeln(text.quote("b"))
+            return 3
+        """)
+    f.write("project/common/text.axis", """
+        export func quote(s: str) -> str:
+            return "<" + s + ">"
+        """)
+    for cwd, source in [(".", "project/app/main.axis"), ("project/app", "main.axis"),
+                        ("project/app", "./main.axis"), ("project/common", "../app/main.axis"),
+                        ("project/app/parts", "../../app/main.axis"),
+                        (".", f.file("project/app/main.axis"))]:
+        f.build_and_run(source, cwd).expect(3, "<a>\n<b>\n")
+        if os.name == "nt":
+            f.build_and_run(source.replace("/", "\\"), cwd).expect(3, "<a>\n<b>\n")
+
+    f.write("project/common/text.axis", "export func quote(s: str) -> str:\n    return 5\n")
+    for cwd, source in [(".", "project/app/main.axis"), ("project/app", "main.axis")]:
+        f.axis("check", source, cwd=cwd).expect(1, "", "common/text.axis\", line 2")
+
+
+def test_unusual_folder_names(f):
+    # only names in import lines are limited, not the way to the project
+    for folder in "my project", "v1.2", "caf\u00e9-\u00fc", "match":
+        write_script(Folder(f.compiler, f.file(folder)))
+        f.axis("run", folder + "/main.axis").expect(0, "101\n")
+        f.axis("run", "main.axis", cwd=folder).expect(0, "101\n")
+        os.rename(f.file(folder + "/main.axis"), f.file(folder + "/my program-2.0.axis"))
+        f.axis("run", folder + "/my program-2.0.axis").expect(0, "101\n")
+        f.axis("run", folder + "/my program-2.0.axis", "-v").expect(0, "101\n", "cache hit")
+
+
+def test_main_file_without_extension(f):
+    # the main file "first" and the imported first.axis are two files with own names
+    write_script(f)
+    f.write("first", """
+        mode script
+        import number as other from first
+        func number() -> i32:
+            return 5
+        writeln(number() + other())
+        """)
+    f.axis("run", "first").expect(0, "106\n")
+    f.axis("run", "first", "-v").expect(0, "106\n", "cache hit")
+
+
+def test_upper_and_lower_case(f):
+    f.write("main.axis", """
+        mode compile
+        import helper
+        export Size: field:
+            n: i32 = 4
+        func main() -> i32:
+            s: Size
+            return helper.number(s)
+        """)
+    f.write("helper.axis", """
+        import Size from main
+        export func number(s: Size) -> i32:
+            return s.n
+        """)
+    if os.name == "nt":
+        # The name on the command line does not matter, and it is still the same file
+        f.build_and_run("MAIN.axis").expect(4)
+    else:
+        # Two different files
+        f.write("Helper.axis", number_file(5))
+        f.write("main.axis", "mode compile\nimport Helper\nimport helper\nexport Size: field:\n    n: i32 = 4\n"
+                "func main() -> i32:\n    s: Size\n    return Helper.number() * 10 + helper.number(s)\n")
+        f.build_and_run("main.axis").expect(54)
+
+
+# ── Unusual files ────────────────────────────────────────────
+
+def test_line_endings(f):
+    f.write("main.axis", "mode script\r\n\r\nimport first\r\nimport number as n from second\r\n\r\n"
+            "writeln(first.number() + n())\r\n")
+    f.write("first.axis", number_file(1).replace("\n", "\r\n"))
+    f.write("second.axis", number_file(2).rstrip("\n"))
+    f.axis("run", "main.axis").expect(0, "3\n")
+    # the import is the last line of the file
+    f.write("first.axis", "import second")
+    f.write("main.axis", "mode script\nimport first")
+    f.axis("run", "main.axis").expect(0, "")
+    f.write("first.axis", "")
+    f.axis("run", "main.axis").expect(0, "")
+
+
+def test_folder_with_name_of_a_file(f):
+    f.write("main.axis", "mode script\nimport geometry\n")
+    os.mkdir(f.file("geometry.axis"))
+    f.axis("run", "main.axis").expect(1, "", "main.axis\", line 2")
+
+
+def test_many_files(f):
+    """A long chain that ends at its start, and a file with many imports"""
+    count = 200
+    for i in range(count):
+        f.write(f"chain/link{i}.axis", f"""
+            import link{(i + 1) % count} as next
+            export Link{i}: field:
+                n: i32 = {i}
+            export func sum(steps: i32) -> i32:
+                l: Link{i}
+                when steps == 0:
+                    return 0
+                return l.n + next.sum(steps - 1)
+            """)
+    f.write("main.axis", "mode compile\n"
+            + "".join(f"import chain/link{i}\nimport Link{i} from chain/link{i}\n" for i in range(count))
+            + "func main() -> i32:\n    n: i32 = 0\n"
+            + "".join(f"    a{i}: Link{i} = link{i}.Link{i}()\n    n += a{i}.n\n" for i in range(count))
+            + "    writeln(n)\n"
+            + f"    writeln(link0.sum({count}))\n    return 0\n")
+    total = sum(range(count))
+    # -O0, because the optimizer needs very long for such a circle of functions
+    f.build_and_run("main.axis", level="-O0").expect(0, f"{total}\n{total}\n")
+
+
+def test_long_names(f):
+    file, name = "f" * 90, "n" * 300
+    f.write(f"{file}.axis", f"export {name}: field:\n    {name}: i32 = 6\n"
+            f"export func get_{name}(v: {name}) -> i32:\n    return v.{name}\n")
+    f.write("main.axis", f"mode compile\nimport {file}\nfunc main() -> i32:\n"
+            f"    v: {file}.{name}\n    return {file}.get_{name}(v)\n")
+    f.build_and_run("main.axis").expect(6)
+    f.write("main.axis", f"mode compile\nimport {file}\nfunc main() -> i32:\n    return {file}.get_{name}(5)\n")
+    f.axis("check", "main.axis").expect(1, "", "main.axis\", line 4", "Error: Arg 1 to")
+
+
+# ── Other options ────────────────────────────────────────────
+
+def test_dump_options(f):
+    f.write("main.axis", """
+        mode compile
+        import length2, Vec2 from vector
+        func main() -> i32:
+            v: Vec2
+            return length2(v)
+        """)
+    f.write("vector.axis", """
+        export Vec2: field:
+            left: i32 = 3
+        export func length2(v: Vec2) -> i32:
+            return v.left * v.left
+        """)
+    for option in "--dump-tokens", "--dump-ir", "--dump-x64", "--verbose":
+        f.axis("build", "main.axis", "-o", "program", option).expect(0, "")
+    # the main file and the imported file
+    f.axis("build", "main.axis", "-o", "program", "--dump-ast").expect(
+        0, "", "main.axis", "vector.axis", "fn main() -> i32", "fn length2(v: Vec2) -> i32", "left: i32 = 3")
+
+
+def test_without_command(f):
+    write_script(f)
+    f.axis("main.axis").expect(0, "101\n")
+    f.write("main.axis", "mode compile\nimport first\nfunc main() -> i32:\n    return first.number()\n")
+    f.axis("main.axis", "-o", "program" + EXE).expect(0, "")
+    Result(subprocess.run([f.file("program" + EXE)], capture_output=True, timeout=60)).expect(101)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Test the AXIS command line")
+    ap.add_argument("filter", nargs="?", default="", help="only tests with this in their name")
+    ap.add_argument("--axis", default=os.path.join(ROOT, "axcc", "axis" + EXE), help="compiler to test")
+    args = ap.parse_args()
+
+    axis = os.path.abspath(args.axis)
+    if not os.path.isfile(axis):
+        sys.exit(f"compiler not found: {axis}")
+
+    tests = [(name[5:], test) for name, test in globals().items()
+             if name.startswith("test_") and args.filter in name]
+    if not tests:
+        sys.exit("no tests found")
+
+    sys.stdout.reconfigure(errors="replace")    # messages can contain any file name
+    failed = 0
+    for name, test in tests:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as path:
+            try:
+                test(Folder(axis, path))
+            except (AssertionError, subprocess.TimeoutExpired) as e:
+                failed += 1
+                line = traceback.extract_tb(e.__traceback__)[1].lineno
+                print(f"  FAIL {name} (line {line}): {e}")
+
+    print(f"{len(tests) - failed} of {len(tests)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -39,6 +39,9 @@ jobs:
       - name: Run full test suite (O0..Os)
         run: python3 .github/scripts/run_tests.py
 
+      - name: Test the command line
+        run: python3 .github/scripts/test_cli.py
+
       - name: Test the Linux installer
         if: matrix.cc == 'gcc'
         run: |
@@ -65,6 +68,9 @@ jobs:
       - name: Run full test suite (O0..Os)
         run: python3 .github/scripts/run_tests.py
 
+      - name: Test the command line
+        run: python3 .github/scripts/test_cli.py
+
   # ============================================================
   # Windows: full build with MinGW + all tests as real .exe files
   # ============================================================
@@ -90,6 +96,10 @@ jobs:
       - name: Run full test suite (O0..Os)
         shell: cmd
         run: python .github\scripts\run_tests.py
+
+      - name: Test the command line
+        shell: cmd
+        run: python .github\scripts\test_cli.py
 
       - name: Smoke test (cross-compile a sample to ELF)
         shell: cmd
