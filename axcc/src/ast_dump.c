@@ -202,7 +202,7 @@ static void dump_stmt(FILE *out, const ASTStmt *s, int depth)
             dump_type(out, s->var_decl.type_node);
         }
         if (s->var_decl.value) {
-            fprintf(out, " = ");
+            fprintf(out, s->var_decl.is_alias ? " = alias " : " = ");
             dump_expr(out, s->var_decl.value, depth);
         }
         fprintf(out, "\n");

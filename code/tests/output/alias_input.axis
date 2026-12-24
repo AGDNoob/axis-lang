@@ -1,0 +1,17 @@
+// INPUT: 12
+// INPUT: abc
+// OUTPUT: 12
+// OUTPUT: false
+// OUTPUT: true
+// OUTPUT: true
+mode compile
+
+func main() -> i32:
+    x: i32 = input()
+    y: i32 = alias x
+    writeln(y)
+    writeln(y_input_failed())
+    y = input()
+    writeln(x_input_failed())
+    writeln(y_input_failed())
+    return 0

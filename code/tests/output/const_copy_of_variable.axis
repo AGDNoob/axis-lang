@@ -1,0 +1,15 @@
+// OUTPUT: 10
+// OUTPUT: 3
+mode compile
+
+func main() -> i32:
+    x: i32 = 10
+    const c: i32 = x
+    x = 20
+    writeln(c)
+
+    const m: i32 = 2
+    n: i32 = m
+    n += 1
+    writeln(n)
+    return 0

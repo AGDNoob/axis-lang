@@ -1,0 +1,7 @@
+// ERROR: Cannot declare const alias of mutable variable 'x'
+mode compile
+
+func main() -> i32:
+    x: i32 = 10
+    const c: i32 = alias x
+    return 0

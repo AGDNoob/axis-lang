@@ -1,0 +1,7 @@
+// ERROR: 'alias' needs the name of a variable
+mode compile
+
+func main() -> i32:
+    a: (i32; 2) = [1, 2]
+    y: i32 = alias a[0]
+    return 0

@@ -1,13 +1,55 @@
-// OUTPUT: 10
 // OUTPUT: 20
+// OUTPUT: 30
+// OUTPUT: 30
+// OUTPUT: 7
+// OUTPUT: 99
+// OUTPUT: 3
+// OUTPUT: 50
+// OUTPUT: axis
+// OUTPUT: 42
 mode compile
+
+Point: field:
+    x: i32
+    y: i32
 
 func main() -> i32:
     x: i32 = 10
-    y: i32 = x
+    y: i32 = alias x
     x = 20
     writeln(y)
-    z: i32 = copy x
-    x = 30
-    writeln(z)
+    y = 30
+    writeln(x)
+
+    // the alias ends here, x stays
+    when x == 30:
+        z: i32 = alias y
+        z += 0
+        writeln(z)
+
+    // a copy of an alias is a separate variable
+    c: i32 = y
+    c = 7
+    x = 8
+    writeln(c)
+
+    a: (i32; 3) = [1, 2, 3]
+    b: (i32; 3) = alias a
+    b[0] = 99
+    writeln(a[0])
+    writeln(b[2])
+
+    p: Point
+    q: Point = alias p
+    q.y = 50
+    writeln(p.y)
+
+    s: str = "old"
+    t: str = alias s
+    s = "axis"
+    writeln(t)
+
+    const m: i32 = 42
+    const n: i32 = alias m
+    writeln(n)
     return 0

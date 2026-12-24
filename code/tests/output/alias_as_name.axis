@@ -1,0 +1,15 @@
+// OUTPUT: 5
+// OUTPUT: 6
+// OUTPUT: 6
+mode compile
+
+func main() -> i32:
+    alias: i32 = 5
+    x: i32 = alias
+    writeln(x)
+    y: i32 = alias alias
+    y = 6
+    writeln(alias)
+    alias = alias + 0
+    writeln(alias)
+    return 0

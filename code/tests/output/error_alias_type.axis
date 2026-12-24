@@ -1,0 +1,7 @@
+// ERROR: Type mismatch in alias 'y': expected i64, got i32
+mode compile
+
+func main() -> i32:
+    x: i32 = 10
+    y: i64 = alias x
+    return 0

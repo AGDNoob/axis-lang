@@ -31,8 +31,7 @@ struct Symbol {
     bool          is_update;      /* parameter "update" modifier */
     ASTTypeNode  *array_type;     /* non-NULL for array variables  */
     bool          used;           /* set when variable is referenced */
-    bool          is_input;       /* true if declared with input() */
-    int          *input_flag_offset; /* AST slot holding the input flag's stack offset */
+    int          *input_flag_offset; /* AST slot holding the input flag's stack offset, 0 = no input() yet */
     SrcLoc        def_loc;        /* location of definition */
     Symbol       *next;           /* linked list within scope      */
 };
