@@ -18,7 +18,7 @@
  * transformation so that the back-edge loops to the correct point.
  * ═════════════════════════════════════════════════════════════ */
 
-void opt_tail_call(IRFunc *fn)
+void opt_tail_call(IRFunc *fn, Arena *arena)
 {
     if (fn->param_count == 0 && fn->visible_param_count == 0)
         return;  /* nothing to tail-call-optimize without params */
@@ -59,10 +59,9 @@ void opt_tail_call(IRFunc *fn)
         if (entry_label < 0) {
             entry_label = func_max_label(fn) + 1;
 
-            /* Make room for label instruction.  The old array belongs to the
-             * arena, so it can neither be resized nor freed. */
+            /* Make room for label instruction */
             int new_count = fn->instr_count + 1;
-            IRInstr *instrs = (IRInstr *)xmalloc((size_t)new_count * sizeof(IRInstr));
+            IRInstr *instrs = (IRInstr *)arena_alloc(arena, (size_t)new_count * sizeof(IRInstr));
             memcpy(&instrs[1], fn->instrs,
                    (size_t)fn->instr_count * sizeof(IRInstr));
             fn->instrs = instrs;

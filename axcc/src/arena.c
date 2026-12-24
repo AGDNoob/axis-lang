@@ -31,6 +31,19 @@ void arena_free(Arena *a)
     a->head = a->current = NULL;
 }
 
+void arena_reset(Arena *a)
+{
+    ArenaBlock *first = a->head, *b = first->next;
+    while (b) {
+        ArenaBlock *next = b->next;
+        free(b);
+        b = next;
+    }
+    first->next = NULL;
+    first->used = 0;
+    a->current  = first;
+}
+
 void *arena_alloc(Arena *a, size_t size)
 {
     /* align to 8 bytes */

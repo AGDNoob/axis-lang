@@ -213,6 +213,10 @@ typedef struct {
  * ═════════════════════════════════════════════════════════════ */
 
 void      ir_program_init(IRProgram *p, Arena *arena);
+
+/* Give fn new instructions: a copy of code, in the arena */
+void      ir_set_code(IRFunc *fn, const IRInstr *code, int count, Arena *arena);
+
 void      ir_generate(IRProgram *p, ASTProgram *ast);
 
 /* Same lowering for script mode, which skips the optimizer: constants and

@@ -25,6 +25,9 @@ typedef struct {
 
 void   arena_init(Arena *a);
 void   arena_free(Arena *a);
+
+/* Forget everything in the arena, but keep memory for the next use */
+void   arena_reset(Arena *a);
 void  *arena_alloc(Arena *a, size_t size);
 char  *arena_strdup(Arena *a, const char *s);
 char  *arena_strndup(Arena *a, const char *s, size_t n);

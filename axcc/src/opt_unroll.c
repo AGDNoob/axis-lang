@@ -434,7 +434,7 @@ static Loop *find_loops(Unroll *u, int *count)
     return loops;
 }
 
-bool opt_unroll_loops(IRFunc *fn, OptLevel level, bool again)
+bool opt_unroll_loops(IRFunc *fn, OptLevel level, bool again, Arena *arena)
 {
     int    labels = func_max_label(fn) + 1, count = 0;
     int   *defs   = opt_count_defs(fn), *uses = opt_count_uses(fn);
@@ -460,9 +460,8 @@ bool opt_unroll_loops(IRFunc *fn, OptLevel level, bool again)
     }
     if (count > 0) {
         add_range(&u, at, fn->instr_count);
-        fn->instrs      = u.out;
-        fn->instr_count = u.count;
-        fn->instr_cap   = u.cap;
+        ir_set_code(fn, u.out, u.count, arena);
+        free(u.out);
     }
     free(loops);
     free(defs);

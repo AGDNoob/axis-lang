@@ -42,7 +42,7 @@ bool opt_dead_store(IRFunc *fn);
 
 /* A call of the function itself whose result is returned at once becomes a jump
  * to the start.  Runs before SSA construction: the parameters get new values. */
-void opt_tail_call(IRFunc *fn);
+void opt_tail_call(IRFunc *fn, Arena *arena);
 
 /* ═════════════════════════════════════════════════════════════
  * Memory accesses (opt_alias.c)
@@ -102,7 +102,7 @@ int *opt_count_defs(const IRFunc *fn);   /* writes per temp; the caller frees it
 /* Keep variables, members and elements in temps instead of the stack if all
  * accesses to them have a known place (opt_slots.c).  Has to run before SSA
  * construction, which gives each value its own temp. */
-void opt_frame_to_temps(IRFunc *fn);
+void opt_frame_to_temps(IRFunc *fn, Arena *arena);
 
 int  func_max_label(const IRFunc *fn);
 

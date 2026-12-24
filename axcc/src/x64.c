@@ -2362,7 +2362,7 @@ static void emit_body(Gen *g, const bool *loop_head)
     g->end_label = first_end_label;
 }
 
-static void gen_function(X64Ctx *ctx, const IRFunc *fn)
+static void gen_function(X64Ctx *ctx, const IRFunc *fn, Arena *arena)
 {
     if (ctx->func_count >= ctx->func_cap) {
         ctx->func_cap = ctx->func_cap ? ctx->func_cap * 2 : 16;
@@ -2372,12 +2372,10 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
     if (aligns_code(ctx))
         asm_nop(&ctx->code, -ctx->code.len & 15);
 
-    Arena arena;
-    arena_init(&arena);
-    Gen g = { .ctx = ctx, .cb = &ctx->code, .fn = fn, .arena = &arena };
+    Gen g = { .ctx = ctx, .cb = &ctx->code, .fn = fn, .arena = arena };
     int start = ctx->code.len;
     g.first_reloc = ctx->reloc_count;
-    g.info = arena_alloc(&arena, (size_t)fn->instr_count * sizeof(InstrInfo));
+    g.info = arena_alloc(arena, (size_t)fn->instr_count * sizeof(InstrInfo));
     for (int i = 0; i < fn->instr_count; i++) {
         g.info[i].at   = fn->instrs[i].op == IR_NOP ? -1 : i;
         g.info[i].part = -1;
@@ -2393,7 +2391,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
     if (ctx->opt_level > 0) find_tables(&g);
     find_clobbers(&g);
 
-    regalloc_prepare(&g.ra, fn, g.info, g.entry, g.entry_count, &arena);
+    regalloc_prepare(&g.ra, fn, g.info, g.entry, g.entry_count, arena);
     for (int round = 0;; round++) {
         /* Still not enough after a few rounds: be more generous */
         for (int i = 0; round == 6 && i < fn->instr_count; i++)
@@ -2410,7 +2408,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
     fill_tables(&g);
     regalloc_free(&g.ra);
     free(g.fixups);
-    arena_free(&arena);
+    arena_reset(arena);
 
     X64Func *xf = &ctx->funcs[ctx->func_count++];
     xf->name        = fn->name;
@@ -2499,10 +2497,13 @@ void x64_codegen(X64Ctx *ctx, const IRProgram *ir, Arena *arena)
         ctx->strings[i].rdata_offset = rdata_add_string(ctx, ir->strings[i]);
     }
 
+    Arena scratch;          /* used by one function after the other */
+    arena_init(&scratch);
     for (int i = 0; i < ir->func_count; i++)
-        gen_function(ctx, &ir->funcs[i]);
+        gen_function(ctx, &ir->funcs[i], &scratch);
     if (ir->top_level.name != NULL)
-        gen_function(ctx, &ir->top_level);
+        gen_function(ctx, &ir->top_level, &scratch);
+    arena_free(&scratch);
     resolve_calls(ctx);
 }
 

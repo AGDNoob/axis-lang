@@ -1663,6 +1663,13 @@ void ir_program_init(IRProgram *p, Arena *arena)
     p->arena = arena;
 }
 
+void ir_set_code(IRFunc *fn, const IRInstr *code, int count, Arena *arena)
+{
+    fn->instrs      = (IRInstr *)arena_alloc(arena, (size_t)count * sizeof(IRInstr));
+    fn->instr_count = fn->instr_cap = count;
+    if (count > 0) memcpy(fn->instrs, code, (size_t)count * sizeof(IRInstr));
+}
+
 static void generate(IRProgram *p, ASTProgram *ast, bool direct)
 {
     IRGen g;

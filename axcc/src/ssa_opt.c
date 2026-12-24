@@ -991,8 +991,8 @@ static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
                 fn->name ? fn->name : "<top level>", fn->instr_count);
 
     opt_clean_jumps(fn, true);
-    opt_invert_loops(fn, level);
-    opt_frame_to_temps(fn);
+    opt_invert_loops(fn, level, arena);
+    opt_frame_to_temps(fn, arena);
 
     SSAFunc sf;
     ssa_construct(&sf, fn, arena);
@@ -1004,7 +1004,7 @@ static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
     for (int round = 0; round < 2 && ssa_can_unroll(&sf, level, round > 0); round++) {
         ssa_destruct(&sf);
         ssa_func_free(&sf);
-        opt_unroll_loops(fn, level, round > 0);
+        opt_unroll_loops(fn, level, round > 0, arena);
         opt_clean_jumps(fn, false);
         ssa_construct(&sf, fn, arena);
         simplify(&sf);
@@ -1029,6 +1029,16 @@ static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
         fprintf(stderr, "[ssa]   done: %d instrs after SSA\n", fn->instr_count);
 }
 
+/* Only the instructions of a function are needed later.  The rest is in scratch,
+ * which the functions use in turns: getting new memory takes time. */
+static void optimize_in(Arena *scratch, IRFunc *fn, OptLevel level, Arena *arena,
+                        bool verbose)
+{
+    ssa_optimize_func(fn, level, scratch, verbose);
+    ir_set_code(fn, fn->instrs, fn->instr_count, arena);
+    arena_reset(scratch);
+}
+
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
 {
     /* Inlining and tail calls work on flat IR before SSA construction */
@@ -1036,9 +1046,13 @@ void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
         opt_clean_jumps(&ir->funcs[fi], false);
     if (verbose) fprintf(stderr, "[ssa] inlining (pre-SSA)...\n");
     opt_inline(ir, level);
+
+    Arena scratch;
+    arena_init(&scratch);
     for (int fi = 0; fi < ir->func_count; fi++) {
-        opt_tail_call(&ir->funcs[fi]);
-        ssa_optimize_func(&ir->funcs[fi], level, arena, verbose);
+        opt_tail_call(&ir->funcs[fi], &scratch);
+        optimize_in(&scratch, &ir->funcs[fi], level, arena, verbose);
     }
+    arena_free(&scratch);
     if (verbose) fprintf(stderr, "[ssa] optimization complete\n");
 }

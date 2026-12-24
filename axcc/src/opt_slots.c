@@ -625,7 +625,7 @@ static void add_assignment(Frame *f, const Slot *s, IROper value, SrcLoc loc)
 
 /* Returns how many instructions at the start load the first values, or -1 if
  * there was nothing to do */
-static int use_temps(Frame *f)
+static int use_temps(Frame *f, Arena *arena)
 {
     IRFunc *fn = f->fn;
     int loads = 0;
@@ -658,13 +658,12 @@ static int use_temps(Frame *f)
             add(f, *ins);
         }
     }
-    fn->instrs      = f->out;
-    fn->instr_count = f->out_count;
-    fn->instr_cap   = f->out_cap;
+    ir_set_code(fn, f->out, f->out_count, arena);
+    free(f->out);
     return loads;
 }
 
-static int frame_to_temps(IRFunc *fn)
+static int frame_to_temps(IRFunc *fn, Arena *arena)
 {
     size_t bytes = (size_t)fn->stack_size;
     Frame  f = { .fn = fn };
@@ -677,7 +676,7 @@ static int frame_to_temps(IRFunc *fn)
     if (find_slots(&f)) {
         choose_slots(&f);
         find_read_bytes(&f);
-        loads = use_temps(&f);
+        loads = use_temps(&f, arena);
     }
     free(f.slots);
     free(f.slot_at);
@@ -686,15 +685,15 @@ static int frame_to_temps(IRFunc *fn)
     return loads;
 }
 
-void opt_frame_to_temps(IRFunc *fn)
+void opt_frame_to_temps(IRFunc *fn, Arena *arena)
 {
     if (fn->instr_count <= 0 || fn->stack_size <= 0) return;
 
     /* The address that belongs to an "update" parameter is a variable itself.
      * When it is a temp, more accesses have a known place. */
     resolve_addresses(fn, 0);
-    int loads = frame_to_temps(fn);
+    int loads = frame_to_temps(fn, arena);
     if (loads < 0) return;
     resolve_addresses(fn, loads);
-    frame_to_temps(fn);
+    frame_to_temps(fn, arena);
 }

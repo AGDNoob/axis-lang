@@ -150,7 +150,7 @@ static void add_code(Loops *l, int start, int end)
     }
 }
 
-void opt_invert_loops(IRFunc *fn, OptLevel level)
+void opt_invert_loops(IRFunc *fn, OptLevel level, Arena *arena)
 {
     int   labels = func_max_label(fn) + 1;
     Loops l = { .fn = fn, .label_count = labels, .next_label = labels,
@@ -174,9 +174,8 @@ void opt_invert_loops(IRFunc *fn, OptLevel level)
 
     if (found) {
         add_code(&l, 0, fn->instr_count);
-        fn->instrs = l.out;
-        fn->instr_count = l.count;
-        fn->instr_cap   = l.cap;
+        ir_set_code(fn, l.out, l.count, arena);
+        free(l.out);
     }
     free(l.label_at);
     free(l.loop_end);

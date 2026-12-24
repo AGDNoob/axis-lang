@@ -295,14 +295,14 @@ void opt_inline(IRProgram *ir, OptLevel level);
 
 /* Loops test their condition at the end, and once before the first iteration
  * (opt_loop.c).  Works before SSA construction only. */
-void opt_invert_loops(IRFunc *fn, OptLevel level);
+void opt_invert_loops(IRFunc *fn, OptLevel level, Arena *arena);
 
 /* Several iterations of small loops at once (opt_unroll.c).  Works on flat IR
  * that was on SSA form before.  ssa_can_unroll tells whether it is worth to
  * leave SSA form for that.  A loop that contained only small ones can be a small
  * one afterwards, so ask again. */
 bool ssa_can_unroll(SSAFunc *sf, OptLevel level, bool again);
-bool opt_unroll_loops(IRFunc *fn, OptLevel level, bool again);
+bool opt_unroll_loops(IRFunc *fn, OptLevel level, bool again, Arena *arena);
 
 /* Run the complete SSA optimization pipeline on an IRProgram.
  * OptLevel decides how much is inlined. */
