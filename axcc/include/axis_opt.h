@@ -238,6 +238,13 @@ void opt_vrp(IRProgram *ir);
 /* Shared helpers (used across opt_*.c files) */
 bool is_pure_op(IROpcode op);
 int *opt_count_uses(const IRFunc *fn);   /* reads per temp; the caller frees it */
+int *opt_count_defs(const IRFunc *fn);   /* writes per temp; the caller frees it */
+
+/* Stack slots reached by something other than LOAD_VAR/STORE_VAR: all that
+ * end above the returned offset.  escape_base: slots whose address is taken. */
+int  opt_escape_base(const IRFunc *fn);
+int  opt_write_base(const IRInstr *ins, int escape_base);
+int  opt_read_base(const IRInstr *ins, int escape_base);
 bool has_complex_params(const IRFunc *fn);
 int  func_max_label(const IRFunc *fn);
 

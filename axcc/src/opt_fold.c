@@ -25,6 +25,18 @@ int *opt_count_uses(const IRFunc *fn)
     return uses;
 }
 
+int *opt_count_defs(const IRFunc *fn)
+{
+    int *defs = (int *)xcalloc((size_t)fn->temp_count + 1, sizeof(int));
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op != IR_NOP && ins->dest.kind == OPER_TEMP &&
+            ir_defines(ins, ins->dest.temp_id))
+            defs[ins->dest.temp_id]++;
+    }
+    return defs;
+}
+
 static void dce_func(IRFunc *fn)
 {
     if (fn->instr_count == 0) return;

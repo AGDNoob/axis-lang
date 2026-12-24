@@ -1,173 +1,175 @@
 #include "axis_opt.h"
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 
 /* ═════════════════════════════════════════════════════════════
- * Load-Store Elimination
+ * What an instruction can do to stack slots
  *
- * Tracks which stack slots (variables) are currently "cached" in a
- * temp and eliminates redundant IR_LOAD_VAR instructions.
- *
- * When IR_STORE_VAR writes temp T to slot S, we record cache[S] = T.
- * When IR_LOAD_VAR loads slot S into dest D, and cache[S] is valid,
- * we replace the LOAD_VAR with IR_MOV dest = cached_temp.
- *
- * Cache is invalidated on:
- *   - IR_LABEL (branch target — incoming state unknown)
- *   - IR_CALL  (callee may modify memory)
- *   - IR_STORE_VAR to the same slot (update cache)
- *   - IR_STORE_IND, IR_INDEX_STORE, IR_FIELD_STORE, IR_MEMCPY
- *     (may alias any slot — flush entire cache)
+ * Scalars are accessed with LOAD_VAR/STORE_VAR, and so are array elements and
+ * fields at a known offset.  An indexed access or an address taken with LEA
+ * can reach everything from its base upwards: the IR does not say where the
+ * array or field ends.
  * ═════════════════════════════════════════════════════════════ */
 
-#define LSE_MAX_SLOTS 256
+#define NOTHING INT_MAX     /* no slot starts this high */
+
+int opt_escape_base(const IRFunc *fn)
+{
+    int base = NOTHING;
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_LEA && ins->src1.kind == OPER_STACK &&
+            ins->src1.stack_off < base)
+            base = ins->src1.stack_off;
+    }
+    return base;
+}
+
+int opt_write_base(const IRInstr *ins, int escape_base)
+{
+    switch (ins->op) {
+    case IR_CALL:
+        return escape_base;
+    case IR_INDEX_STORE: case IR_FIELD_STORE:
+    case IR_STORE_IND: case IR_MEMCPY:
+        return ins->dest.kind == OPER_STACK ? ins->dest.stack_off : escape_base;
+    default:
+        return NOTHING;
+    }
+}
+
+int opt_read_base(const IRInstr *ins, int escape_base)
+{
+    switch (ins->op) {
+    case IR_LOAD_VAR: case IR_STORE_VAR: case IR_LEA:
+        return NOTHING;
+    case IR_CALL: case IR_MEMCPY:
+        return escape_base;
+    case IR_INDEX_LOAD: case IR_FIELD_LOAD:
+        return ins->src1.kind == OPER_STACK ? ins->src1.stack_off : escape_base;
+    default:
+        return NOTHING;
+    }
+}
+
+/* ═════════════════════════════════════════════════════════════
+ * Load-Store Elimination
+ *
+ * Remembers which temp holds the value of a stack slot, and turns a
+ * LOAD_VAR of that slot into a MOV from the temp.
+ *
+ * What is known about a slot is forgotten
+ *   - when the slot, or anything overlapping it, may be written
+ *   - when the temp gets a new value
+ *   - at a label, because other paths lead there.  Only slots that are
+ *     never written keep their temp, if it was loaded before the first
+ *     label and is not changed later.
+ * ═════════════════════════════════════════════════════════════ */
 
 typedef struct {
-    int   offset;     /* stack_off of the cached slot */
-    int   temp_id;    /* the temp that holds the value */
-    bool  valid;
-} LSEEntry;
+    int  offset;
+    int  size;
+    int  temp_id;
+    bool permanent;     /* valid in the whole function from here on */
+} SlotValue;
 
-/* Check whether offset 'off' is in a set of offsets. */
-static bool lse_in_set(int off, const int *set, int cnt)
+static void forget_range(SlotValue *known, int *count, int start, int end)
 {
-    for (int i = 0; i < cnt; i++)
-        if (set[i] == off) return true;
+    int w = 0;
+    for (int c = 0; c < *count; c++)
+        if (known[c].offset + known[c].size <= start || known[c].offset >= end)
+            known[w++] = known[c];
+    *count = w;
+}
+
+static void forget_temp(SlotValue *known, int *count, int temp)
+{
+    int w = 0;
+    for (int c = 0; c < *count; c++)
+        if (known[c].temp_id != temp) known[w++] = known[c];
+    *count = w;
+}
+
+/* Is the slot written anywhere in the function? */
+static bool slot_is_written(const IRFunc *fn, int escape_base, int offset, int size)
+{
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (offset + size > opt_write_base(ins, escape_base)) return true;
+        if (ins->op == IR_STORE_VAR &&
+            ins->dest.stack_off < offset + size &&
+            offset < ins->dest.stack_off + ins->dest.size)
+            return true;
+    }
     return false;
 }
 
 static void loadstore_elim_func(IRFunc *fn)
 {
-    LSEEntry cache[LSE_MAX_SLOTS];
-    int cache_count = 0;
+    if (fn->instr_count == 0) return;
 
-    /* ───────────────────────────────────────────────────────────
-     * Pre-scan: classify stack offsets.
-     *   written[]:  offsets that are targets of IR_STORE_VAR
-     *   escaped[]:  offsets whose address is taken  (IR_LEA)
-     *
-     * • NOT written AND NOT escaped → "immutable": value never
-     *   changes (e.g. parameters that are never reassigned).
-     *   Cache survives IR_LABEL (control-flow merge).
-     * • NOT escaped → "call-safe": callee cannot access the slot.
-     *   Cache survives IR_CALL and indirect stores.
-     * ──────────────────────────────────────────────────────────── */
-    int written[LSE_MAX_SLOTS], wr_cnt = 0;
-    int escaped[LSE_MAX_SLOTS], es_cnt = 0;
+    int escape_base = opt_escape_base(fn);
+    int *def_count  = opt_count_defs(fn);
 
-    for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_STORE_VAR) {
-            int off = ins->dest.stack_off;
-            if (!lse_in_set(off, written, wr_cnt) && wr_cnt < LSE_MAX_SLOTS)
-                written[wr_cnt++] = off;
-        }
-        if (ins->op == IR_LEA && ins->src1.kind == OPER_STACK) {
-            int off = ins->src1.stack_off;
-            if (!lse_in_set(off, escaped, es_cnt) && es_cnt < LSE_MAX_SLOTS)
-                escaped[es_cnt++] = off;
-        }
-    }
+    /* At most one new entry per instruction */
+    SlotValue *known = (SlotValue *)xmalloc((size_t)(fn->instr_count + 1) *
+                                            sizeof(SlotValue));
+    int  count = 0;
+    bool in_entry = true;           /* before the first label? */
 
     for (int i = 0; i < fn->instr_count; i++) {
         IRInstr *ins = &fn->instrs[i];
 
-        /* IR_LABEL: control-flow merge.
-         * Immutable (not written, not escaped) slots keep their
-         * cached value — it can never change on any path.
-         * Everything else is flushed. */
         if (ins->op == IR_LABEL) {
-            for (int c = 0; c < cache_count; c++) {
-                if (!cache[c].valid) continue;
-                int off = cache[c].offset;
-                if (lse_in_set(off, written, wr_cnt) ||
-                    lse_in_set(off, escaped, es_cnt))
-                    cache[c].valid = false;
-            }
+            in_entry = false;
+            int w = 0;
+            for (int c = 0; c < count; c++)
+                if (known[c].permanent) known[w++] = known[c];
+            count = w;
             continue;
         }
 
-        /* IR_CALL / indirect stores: callee or pointer write may
-         * modify escaped slots, but cannot touch non-escaped ones. */
-        if (ins->op == IR_CALL ||
-            ins->op == IR_STORE_IND || ins->op == IR_INDEX_STORE ||
-            ins->op == IR_FIELD_STORE || ins->op == IR_MEMCPY) {
-            for (int c = 0; c < cache_count; c++) {
-                if (!cache[c].valid) continue;
-                if (lse_in_set(cache[c].offset, escaped, es_cnt))
-                    cache[c].valid = false;
-            }
-            continue;
-        }
+        int written = opt_write_base(ins, escape_base);
+        if (written != NOTHING) forget_range(known, &count, written, NOTHING);
 
-        /* Flush on unconditional jumps — code after JMP is unreachable
-         * until a new label starts a new basic block.
-         * Conditional branches (JZ/JNZ) do NOT flush: on the fall-through
-         * path nothing changed in memory, so the cache remains valid.
-         * The jump target label will flush the cache on its own. */
-        if (ins->op == IR_JMP) {
-            cache_count = 0;
-            continue;
-        }
-
-        /* STORE_VAR: [slot] = src1  → update cache */
-        if (ins->op == IR_STORE_VAR && ins->src1.kind == OPER_TEMP) {
-            int off = ins->dest.stack_off;
-            /* Update existing entry or add new one */
-            bool found = false;
-            for (int c = 0; c < cache_count; c++) {
-                if (cache[c].valid && cache[c].offset == off) {
-                    cache[c].temp_id = ins->src1.temp_id;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found && cache_count < LSE_MAX_SLOTS) {
-                cache[cache_count].offset  = off;
-                cache[cache_count].temp_id = ins->src1.temp_id;
-                cache[cache_count].valid   = true;
-                cache_count++;
-            }
-            continue;
-        }
-
-        /* STORE_VAR with non-temp src: invalidate cached slot */
         if (ins->op == IR_STORE_VAR) {
-            int off = ins->dest.stack_off;
-            for (int c = 0; c < cache_count; c++) {
-                if (cache[c].valid && cache[c].offset == off) {
-                    cache[c].valid = false;
-                    break;
-                }
-            }
+            int off = ins->dest.stack_off, size = ins->dest.size;
+            forget_range(known, &count, off, off + size);
+            /* A wider temp may hold more than what is stored */
+            if (ins->src1.kind == OPER_TEMP && ins->src1.size == size)
+                known[count++] = (SlotValue){ off, size, ins->src1.temp_id, false };
             continue;
         }
 
-        /* LOAD_VAR: dest = [slot]  → check cache for hit */
-        if (ins->op == IR_LOAD_VAR && ins->dest.kind == OPER_TEMP) {
-            int off = ins->src1.stack_off;
-            for (int c = 0; c < cache_count; c++) {
-                if (cache[c].valid && cache[c].offset == off) {
-                    /* Cache hit — replace with MOV dest = cached_temp */
-                    ins->op = IR_MOV;
-                    ins->src1.kind    = OPER_TEMP;
-                    ins->src1.temp_id = cache[c].temp_id;
-                    ins->src1.size    = 8;
-                    /* Also cache the new dest temp for this slot */
-                    cache[c].temp_id = ins->dest.temp_id;
-                    goto next_instr;
-                }
-            }
-            /* Cache miss — add (dest temp is now the cached copy) */
-            if (cache_count < LSE_MAX_SLOTS) {
-                cache[cache_count].offset  = off;
-                cache[cache_count].temp_id = ins->dest.temp_id;
-                cache[cache_count].valid   = true;
-                cache_count++;
-            }
+        if (ins->op != IR_LOAD_VAR || ins->dest.kind != OPER_TEMP) {
+            if (ins->dest.kind == OPER_TEMP && ir_defines(ins, ins->dest.temp_id))
+                forget_temp(known, &count, ins->dest.temp_id);
+            continue;
         }
-next_instr:;
+
+        int  off = ins->src1.stack_off, size = ins->src1.size;
+        int  dest = ins->dest.temp_id, hit = -1;
+        for (int c = 0; c < count; c++)
+            if (known[c].offset == off && known[c].size == size) hit = c;
+
+        if (hit >= 0) {
+            ins->op    = IR_MOV;
+            ins->src1  = (IROper){ .kind = OPER_TEMP, .size = ins->dest.size,
+                                   .temp_id = known[hit].temp_id };
+            ins->extra = 0;
+            if (known[hit].temp_id != dest) forget_temp(known, &count, dest);
+        } else {
+            forget_temp(known, &count, dest);
+            forget_range(known, &count, off, off + size);
+            bool permanent = in_entry && def_count[dest] == 1 &&
+                             !slot_is_written(fn, escape_base, off, size);
+            known[count++] = (SlotValue){ off, size, dest, permanent };
+        }
     }
+
+    free(known);
+    free(def_count);
 }
 
 void opt_loadstore_elim(IRProgram *ir)
