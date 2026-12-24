@@ -1,7 +1,7 @@
 /*
  * ssa_opt.c – SSA-based Optimization Passes for the AXIS compiler.
  *
- *   Tier 2 – Scalar:   SCCP, Copy Prop, GVN, Phi Elim, ADCE, Inlining
+ *   Tier 2 – Scalar:   SCCP, Copy Prop, GVN, Phi Elim, ADCE
  *   Tier 3 – Loop:     LICM
  *   Tier 4 – Lowering: Instruction Scheduling
  *   Tier 6 – Final:    Peephole, Branch Relax, Scheduling
@@ -908,24 +908,6 @@ void ssa_phi_elim(SSAFunc *sf)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 2 – SSA-Aware Function Inlining
- *
- * Wrapper around the existing flat-IR inliner with adjustable
- * pass count (see ssa_optimize).
- * AXCC targets only AXIS, so we can afford to be more aggressive
- * than general-purpose compilers like GCC or LLVM.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_inline(IRProgram *ir, int passes)
-{
-    /* Use existing inline infrastructure from opt.c.
-     * O3: 7 passes, all other levels: 5. */
-    for (int pass = 0; pass < passes; pass++) {
-        opt_inline(ir);
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Tier 3 – SSA Loop-Invariant Code Motion (LICM)
  *
  * For each loop, find instructions that:
@@ -1466,8 +1448,7 @@ void ssa_post_schedule(IRFunc *fn)
  * Top-level Pipeline – ssa_optimize()
  *
  * O0:  opt_dce only (main.c does not call this)
- * O1, O2, Os:  everything below, 5 inlining passes
- * O3:  the same with 7 inlining passes
+ * O1, O2, O3, Os:  everything below; they differ in how much is inlined
  * ═════════════════════════════════════════════════════════════ */
 
 static void ssa_optimize_func(IRFunc *fn, Arena *arena, bool verbose)
@@ -1507,7 +1488,7 @@ void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
 
     /* Inlining operates on flat IR before SSA construction */
     if (verbose) fprintf(stderr, "[ssa] inlining (pre-SSA)...\n");
-    ssa_inline(ir, level == OPT_O3 ? 7 : 5);
+    opt_inline(ir, level);
     opt_dce(ir);
 
     /* Convert self-recursive calls to loops */

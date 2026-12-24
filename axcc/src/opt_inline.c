@@ -1,129 +1,73 @@
 #include "axis_opt.h"
+#include "axis_ssa.h"
 #include <string.h>
 #include <stdlib.h>
 
 /* ═════════════════════════════════════════════════════════════
  * Function Inlining
  *
- * Inline small leaf functions at their call sites to eliminate
- * call overhead and expose further optimization opportunities.
+ * Puts the body of a function in the place of its calls, and
+ * drops the functions that nobody calls any more.
  *
- * Criteria:
- *   • Callee has fewer than INLINE_THRESHOLD instructions
- *   • Callee is a leaf (no CALL, WRITE, READ, or SYSCALL)
- *   • Callee is not recursive
- *   • No update or field parameters
+ * It works from the bottom of the call graph upwards: when a
+ * function is looked at, the functions that it calls are finished.
+ * So every call of the source is decided on once, and every
+ * function is written once, into an array of the right size.  The
+ * time is linear in the size of the result, which InlineLimits
+ * keeps within bounds.
  * ═════════════════════════════════════════════════════════════ */
 
-#define INLINE_THRESHOLD 80
-#define INLINE_ONCE_THRESHOLD 512
+/* Costs are in instructions of the CPU, very roughly (see cost_of) */
+typedef struct {
+    int small;          /* inline a function up to this cost everywhere */
+    int once;           /* the same if there is only one call of it */
+    int growth;         /* percent that the program may grow */
+    int caller;         /* IR instructions a function may reach by inlining */
+} InlineLimits;
 
-/* ── Simple hash map: function name → IRFunc* + call count ── */
+static const InlineLimits inline_limits[] = {
+    /*             small  once  growth  caller */
+    [OPT_O0] = {       0,    0,      0,      0 },
+    [OPT_O1] = {      16,  150,     50,   2000 },
+    [OPT_O2] = {      40,  300,    100,   3000 },
+    [OPT_O3] = {      80,  600,    300,   5000 },
+    [OPT_Os] = {       0,  300,      0,   3000 },
+};
+
+/* A call takes about this much itself, so nothing gets bigger or slower */
+#define COST_TINY 6
+
+/* Bytes of variables that inlining may add to the frame of a function.  In a
+ * recursive function they count for every level. */
+#define MAX_FRAME           4096
+#define MAX_FRAME_RECURSIVE 128
 
 typedef struct {
-    const char *name;   /* NULL = empty slot */
-    IRFunc     *func;
-    int         calls;  /* total call count across program */
-} FuncMapSlot;
+    IRFunc *fn;
+    int     first_call;     /* its calls in Inliner.callees */
+    int     call_count;
+    int     callers;        /* how many calls of it there are */
+    int     cost;
+    int     labels;         /* its labels are 0 .. labels - 1 */
+    int     returns;
+    bool    in_cycle;       /* can it call itself, maybe through others? */
+    int     frame_user;     /* the last function that got its frame, ... */
+    int     frame_shift;    /* ... and where it is in there */
+} Node;
 
 typedef struct {
-    FuncMapSlot *slots;
-    int          cap;   /* always power of 2 */
-} FuncMap;
+    IRProgram          *ir;
+    const InlineLimits *limits;
+    Node               *nodes;      /* in the order of ir->funcs */
+    int                 count;
+    int                *by_name;    /* hash table of nodes, -1: empty */
+    int                 name_cap;   /* a power of 2 */
+    int                *callees;    /* the called nodes, call by call */
+    int                *order;      /* nodes, callees before callers */
+    int                 budget;     /* cost that may still be added */
+} Inliner;
 
-static uint32_t fnv1a(const char *s)
-{
-    uint32_t h = 2166136261u;
-    for (; *s; s++)
-        h = (h ^ (uint8_t)*s) * 16777619u;
-    return h;
-}
-
-static void funcmap_init(FuncMap *m, int n)
-{
-    /* Round up to next power of 2, at least 16 */
-    int cap = 16;
-    while (cap < n * 2) cap *= 2;
-    m->cap   = cap;
-    m->slots = (FuncMapSlot *)xcalloc((size_t)cap, sizeof(FuncMapSlot));
-}
-
-static void funcmap_free(FuncMap *m)
-{
-    free(m->slots);
-    m->slots = NULL;
-    m->cap   = 0;
-}
-
-static void funcmap_insert(FuncMap *m, const char *name, IRFunc *fn)
-{
-    uint32_t idx = fnv1a(name) & (uint32_t)(m->cap - 1);
-    while (m->slots[idx].name) {
-        if (strcmp(m->slots[idx].name, name) == 0) return; /* dup */
-        idx = (idx + 1) & (uint32_t)(m->cap - 1);
-    }
-    m->slots[idx].name  = name;
-    m->slots[idx].func  = fn;
-    m->slots[idx].calls = 0;
-}
-
-static FuncMapSlot *funcmap_get(const FuncMap *m, const char *name)
-{
-    uint32_t idx = fnv1a(name) & (uint32_t)(m->cap - 1);
-    while (m->slots[idx].name) {
-        if (strcmp(m->slots[idx].name, name) == 0)
-            return &m->slots[idx];
-        idx = (idx + 1) & (uint32_t)(m->cap - 1);
-    }
-    return NULL;
-}
-
-/* Count calls across all functions + top-level and store in map */
-static void funcmap_count_calls(FuncMap *m, const IRProgram *ir)
-{
-    /* Reset counts */
-    for (int i = 0; i < m->cap; i++)
-        m->slots[i].calls = 0;
-
-    for (int fi = 0; fi < ir->func_count; fi++) {
-        const IRFunc *fn = &ir->funcs[fi];
-        for (int j = 0; j < fn->instr_count; j++) {
-            if (fn->instrs[j].op == IR_CALL &&
-                fn->instrs[j].src1.kind == OPER_FUNC) {
-                FuncMapSlot *s = funcmap_get(m, fn->instrs[j].src1.func_name);
-                if (s) s->calls++;
-            }
-        }
-    }
-    for (int j = 0; j < ir->top_level.instr_count; j++) {
-        if (ir->top_level.instrs[j].op == IR_CALL &&
-            ir->top_level.instrs[j].src1.kind == OPER_FUNC) {
-            FuncMapSlot *s = funcmap_get(m, ir->top_level.instrs[j].src1.func_name);
-            if (s) s->calls++;
-        }
-    }
-}
-
-static bool is_leaf_func(const IRFunc *fn)
-{
-    for (int i = 0; i < fn->instr_count; i++) {
-        IROpcode op = fn->instrs[i].op;
-        if (op == IR_CALL || op == IR_WRITE || op == IR_READ || op == IR_SYSCALL)
-            return false;
-    }
-    return true;
-}
-
-static bool calls_itself(const IRFunc *fn)
-{
-    for (int i = 0; i < fn->instr_count; i++) {
-        const IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_CALL && ins->src1.kind == OPER_FUNC &&
-            fn->name && strcmp(ins->src1.func_name, fn->name) == 0)
-            return true;
-    }
-    return false;
-}
+/* ── Shared helpers ───────────────────────────────────────── */
 
 bool has_complex_params(const IRFunc *fn)
 {
@@ -147,251 +91,411 @@ int func_max_label(const IRFunc *fn)
     return mx;
 }
 
-/* Remap an operand for the inlined callee body */
-static IROper inline_remap_oper(IROper op, int temp_base, int label_base,
-                                 int stack_shift)
+/* ── Call graph ───────────────────────────────────────────── */
+
+static uint32_t hash_name(const char *s)
 {
-    IROper r = op;
+    uint32_t h = 2166136261u;       /* FNV-1a */
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
+
+/* The place of a name in the hash table, or where it belongs */
+static int *find_name(const Inliner *in, const char *name)
+{
+    uint32_t mask = (uint32_t)in->name_cap - 1;
+    uint32_t i = hash_name(name) & mask;
+    while (in->by_name[i] >= 0) {
+        const char *other = in->nodes[in->by_name[i]].fn->name;
+        if (other == name || strcmp(other, name) == 0) break;
+        i = (i + 1) & mask;
+    }
+    return &in->by_name[i];
+}
+
+/* The labels of the whole program are numbered in a row.  Numbers of its own
+ * keep the tables small that passes make for the labels of a function. */
+static void renumber_labels(Node *node, int *number)
+{
+    IRFunc *fn = node->fn;
+    for (int i = 0; i < fn->instr_count; i++)
+        if (fn->instrs[i].op == IR_LABEL)
+            number[fn->instrs[i].dest.label_id] = node->labels++;
+    for (int i = 0; i < fn->instr_count; i++)
+        if (fn->instrs[i].dest.kind == OPER_LABEL)
+            fn->instrs[i].dest.label_id = number[fn->instrs[i].dest.label_id];
+}
+
+static int cost_of(const IRInstr *ins)
+{
+    switch (ins->op) {
+    case IR_NOP: case IR_LABEL: case IR_LOAD_IMM: case IR_LOAD_VAR:
+    case IR_JMP: case IR_ARG: case IR_RET: case IR_RET_VOID:
+        return 0;               /* mostly operands, or gone after inlining */
+    default:
+        return ir_is_call(ins->op) ? 4 : 1;
+    }
+}
+
+static void measure(Node *node)
+{
+    node->cost = node->returns = 0;
+    for (int i = 0; i < node->fn->instr_count; i++) {
+        const IRInstr *ins = &node->fn->instrs[i];
+        node->cost += cost_of(ins);
+        if (ins->op == IR_RET || ins->op == IR_RET_VOID) node->returns++;
+    }
+}
+
+static void build_call_graph(Inliner *in)
+{
+    IRProgram *ir = in->ir;
+    in->count = ir->func_count;
+    in->nodes = (Node *)xcalloc((size_t)in->count + 1, sizeof(Node));
+
+    in->name_cap = 16;
+    while (in->name_cap < in->count * 2) in->name_cap *= 2;
+    in->by_name = (int *)xmalloc((size_t)in->name_cap * sizeof(int));
+    for (int i = 0; i < in->name_cap; i++) in->by_name[i] = -1;
+
+    int calls = 0, max_label = 0;
+    for (int f = 0; f < in->count; f++) {
+        IRFunc *fn = &ir->funcs[f];
+        in->nodes[f].fn = fn;
+        in->nodes[f].frame_user = -1;
+        *find_name(in, fn->name) = f;
+        max_label = AXIS_MAX(max_label, func_max_label(fn));
+        for (int i = 0; i < fn->instr_count; i++)
+            if (fn->instrs[i].op == IR_CALL) calls++;
+    }
+
+    int *number = (int *)xmalloc(((size_t)max_label + 1) * sizeof(int));
+    in->callees = (int *)xmalloc(((size_t)calls + 1) * sizeof(int));
+    calls = 0;
+    for (int f = 0; f < in->count; f++) {
+        Node *node = &in->nodes[f];
+        node->first_call = calls;
+        for (int i = 0; i < node->fn->instr_count; i++)
+            if (node->fn->instrs[i].op == IR_CALL)
+                in->callees[calls++] = *find_name(in, node->fn->instrs[i].src1.func_name);
+        node->call_count = calls - node->first_call;
+        renumber_labels(node, number);
+        measure(node);
+    }
+    free(number);
+}
+
+/* Fill in->order (Tarjan's algorithm for strongly connected components, with
+ * a stack of its own: a chain of calls can be long).  Only what main needs
+ * gets into it.  Counts the calls and finds out who is recursive as well. */
+static void sort_call_graph(Inliner *in, int main_node)
+{
+    enum { NEW = 0, DONE = INT32_MAX };
+    typedef struct { int node, call; } Visit;
+
+    size_t n = (size_t)in->count;
+    int   *seen  = (int *)xcalloc(n, sizeof(int));  /* when it was found */
+    int   *low   = (int *)xmalloc(n * sizeof(int)); /* the earliest one it reaches */
+    int   *open  = (int *)xmalloc(n * sizeof(int)); /* in an unfinished component */
+    Visit *path  = (Visit *)xmalloc(n * sizeof(Visit));
+    int    opened = 0, depth = 0, found = 0, sorted = 0;
+
+    in->order = (int *)xmalloc(n * sizeof(int));
+    path[depth++] = (Visit){ main_node, 0 };
+    seen[main_node] = low[main_node] = ++found;
+    open[opened++] = main_node;
+
+    while (depth > 0) {
+        Visit *v    = &path[depth - 1];
+        Node  *node = &in->nodes[v->node];
+        if (v->call < node->call_count) {
+            int callee = in->callees[node->first_call + v->call++];
+            if (callee < 0) continue;
+            in->nodes[callee].callers++;
+            if (callee == v->node) node->in_cycle = true;
+            if (seen[callee] == NEW) {
+                seen[callee] = low[callee] = ++found;
+                open[opened++] = callee;
+                path[depth++] = (Visit){ callee, 0 };
+            } else if (seen[callee] != DONE) {
+                low[v->node] = AXIS_MIN(low[v->node], seen[callee]);
+            }
+            continue;
+        }
+
+        int f = v->node;
+        depth--;
+        if (depth > 0) {
+            int caller = path[depth - 1].node;
+            low[caller] = AXIS_MIN(low[caller], low[f]);
+        }
+        if (low[f] != seen[f]) continue;        /* somebody below it calls back */
+        bool alone = open[opened - 1] == f;
+        int  member;
+        do {
+            member = open[--opened];
+            if (!alone) in->nodes[member].in_cycle = true;
+            seen[member] = DONE;
+            in->order[sorted++] = member;
+        } while (member != f);
+    }
+
+    in->count = sorted;
+    free(seen);
+    free(low);
+    free(open);
+    free(path);
+}
+
+/* ── Writing the new body ─────────────────────────────────── */
+
+typedef struct {
+    IRInstr *instrs;
+    int      count;
+    int      temps, labels;     /* how many of them it has */
+} Body;
+
+static void add(Body *body, IRInstr ins)
+{
+    body->instrs[body->count++] = ins;
+}
+
+/* What has to be added to the numbers in an inlined body */
+typedef struct { int temp, label, stack; } Shift;
+
+static IROper shifted(IROper op, const Shift *by)
+{
     switch (op.kind) {
-    case OPER_TEMP:   r.temp_id   += temp_base;  break;
-    case OPER_LABEL:  r.label_id  += label_base; break;
-    case OPER_STACK:  r.stack_off -= stack_shift; break;
+    case OPER_TEMP:  op.temp_id   += by->temp;  break;
+    case OPER_LABEL: op.label_id  += by->label; break;
+    case OPER_STACK: op.stack_off += by->stack; break;
     default: break;
     }
-    return r;
+    return op;
 }
 
-/* Ensure instruction buffer has room for at least one more entry */
-static void ensure_instr_cap(IRInstr **buf, int count, int *cap)
+/* The start of the callee: its parameters get their values, and arrays and
+ * fields, which are passed by address, are copied. */
+static void add_params(Body *body, const IRFunc *callee, const IROper *args,
+                       const Shift *by, SrcLoc loc)
 {
-    if (count >= *cap) {
-        *cap = (*cap) * 2;
-        *buf = (IRInstr *)xrealloc(*buf, (size_t)(*cap) * sizeof(IRInstr));
+    for (int p = 0; p < callee->param_count; p++) {
+        const IRParamInfo *info = &callee->param_info[p];
+        IROper slot = { .kind = OPER_STACK, .size = info->size,
+                        .stack_off = info->offset + by->stack };
+        if (!info->is_field) {
+            add(body, (IRInstr){ .op = IR_STORE_VAR, .dest = slot,
+                                 .src1 = args[p], .loc = loc });
+            continue;
+        }
+        IROper to = { .kind = OPER_TEMP, .size = 8, .temp_id = body->temps++ };
+        add(body, (IRInstr){ .op = IR_LEA, .dest = to, .src1 = slot, .loc = loc });
+        add(body, (IRInstr){ .op = IR_MEMCPY, .dest = to, .src1 = args[p],
+                             .src2 = { .kind = OPER_IMM, .size = 4,
+                                       .imm = info->field_size }, .loc = loc });
     }
 }
 
-/* Try to inline calls within a single function.  Returns true if any
- * inlining occurred. */
-static bool inline_in_func(IRFunc *fn, const FuncMap *fmap)
+/* Add the callee in the place of a call.  Its IR_ARGs are the last
+ * instructions of body. */
+static void add_callee(Body *body, const Node *callee, const IRInstr *call)
 {
-    bool any_inlined = false;
+    const IRFunc *fn = callee->fn;
+    int n = fn->param_count;
+    IROper *args = (IROper *)xmalloc(((size_t)n + 1) * sizeof(IROper));
+    body->count -= n;
+    for (int a = 0; a < n; a++) {
+        const IRInstr *arg = &body->instrs[body->count + a];
+        args[arg->dest.imm] = arg->src1;
+    }
+
+    Shift by = { body->temps, body->labels, -callee->frame_shift };
+    body->temps  += fn->temp_count;
+    body->labels += callee->labels;
+    IROper end = { .kind = OPER_LABEL, .label_id = body->labels++ };
+    bool   end_used = false;
+
+    add_params(body, fn, args, &by, call->loc);
+    free(args);
 
     for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *call_ins = &fn->instrs[i];
-        if (call_ins->op != IR_CALL) continue;
-        if (call_ins->src1.kind != OPER_FUNC) continue;
-
-        const char *callee_name = call_ins->src1.func_name;
-
-        /* Don't inline self-recursive calls */
-        if (fn->name && strcmp(callee_name, fn->name) == 0) continue;
-
-        IRFunc *callee = NULL;
-        {
-            FuncMapSlot *slot = funcmap_get(fmap, callee_name);
-            if (slot) callee = slot->func;
+        IRInstr ins = fn->instrs[i];
+        ins.dest = shifted(ins.dest, &by);
+        ins.src1 = shifted(ins.src1, &by);
+        ins.src2 = shifted(ins.src2, &by);
+        if (ins.op != IR_RET && ins.op != IR_RET_VOID) {
+            add(body, ins);
+            continue;
         }
-        if (!callee) continue;
-        if (callee->instr_count == 0) continue;
-        if (has_complex_params(callee)) continue;
-        /* Its body would bring the same call back, again and again */
-        if (calls_itself(callee)) continue;
-
-        /* Inline-once: single-call functions get a much larger threshold
-         * and may contain side-effects (CALL, WRITE, etc.) */
-        bool single_call = false;
-        {
-            FuncMapSlot *slot = funcmap_get(fmap, callee_name);
-            single_call = slot && slot->calls == 1;
+        if (ins.op == IR_RET && call->dest.kind == OPER_TEMP)
+            add(body, (IRInstr){ .op = ins.src1.kind == OPER_IMM ? IR_LOAD_IMM : IR_MOV,
+                                 .dest = call->dest, .src1 = ins.src1, .loc = ins.loc });
+        if (i < fn->instr_count - 1) {
+            add(body, (IRInstr){ .op = IR_JMP, .dest = end, .loc = ins.loc });
+            end_used = true;
         }
-        if (single_call) {
-            if (callee->instr_count >= INLINE_ONCE_THRESHOLD) continue;
-        } else {
-            if (callee->instr_count >= INLINE_THRESHOLD) continue;
-            if (!is_leaf_func(callee)) continue;
-        }
-
-        /* Collect IR_ARG instructions preceding this CALL */
-        int nargs = (call_ins->src2.kind == OPER_IMM)
-                    ? (int)call_ins->src2.imm : 0;
-        IROper *arg_vals = NULL;
-        int    *arg_positions = NULL;
-        if (nargs > 0) {
-            arg_vals     = (IROper *)xcalloc((size_t)nargs, sizeof(IROper));
-            arg_positions = (int *)xmalloc((size_t)nargs * sizeof(int));
-            for (int k = 0; k < nargs; k++) arg_positions[k] = -1;
-
-            int found = 0;
-            for (int j = i - 1; j >= 0 && found < nargs; j--) {
-                if (fn->instrs[j].op == IR_ARG) {
-                    int idx = (int)fn->instrs[j].dest.imm;
-                    if (idx >= 0 && idx < nargs) {
-                        arg_vals[idx]     = fn->instrs[j].src1;
-                        arg_positions[idx] = j;
-                        found++;
-                    }
-                }
-                /* Stop at labels or other calls */
-                if (fn->instrs[j].op == IR_LABEL || fn->instrs[j].op == IR_CALL)
-                    break;
-            }
-        }
-
-        /* Compute remapping bases */
-        int temp_base   = fn->temp_count;
-        int label_base  = func_max_label(fn) + 1;
-        int stack_shift = fn->stack_size;
-        int exit_label  = label_base + func_max_label(callee) + 1;
-
-        /* Build the inlined instruction sequence */
-        int inline_cap = callee->instr_count + nargs + 4;
-        IRInstr *inline_buf = (IRInstr *)xmalloc(
-            (size_t)inline_cap * sizeof(IRInstr));
-        int inline_count = 0;
-
-        /* a) Store arguments into callee parameter stack slots */
-        for (int p = 0; p < nargs && p < callee->param_count; p++) {
-            ensure_instr_cap(&inline_buf, inline_count, &inline_cap);
-            IRInstr *ins = &inline_buf[inline_count++];
-            memset(ins, 0, sizeof(*ins));
-            ins->op        = IR_STORE_VAR;
-            ins->dest.kind = OPER_STACK;
-            ins->dest.stack_off = callee->param_info[p].offset - stack_shift;
-            ins->dest.size = callee->param_info[p].size;
-            ins->src1      = arg_vals[p];
-        }
-
-        /* b) Copy callee instructions with operand remapping */
-        IROper call_dest = call_ins->dest;
-        for (int j = 0; j < callee->instr_count; j++) {
-            IRInstr src = callee->instrs[j];
-
-            if (src.op == IR_RET) {
-                /* Return with value → MOV + JMP to exit */
-                if (call_dest.kind == OPER_TEMP) {
-                    ensure_instr_cap(&inline_buf, inline_count, &inline_cap);
-                    IRInstr *mov = &inline_buf[inline_count++];
-                    memset(mov, 0, sizeof(*mov));
-                    mov->op   = IR_MOV;
-                    mov->dest = call_dest;
-                    mov->src1 = inline_remap_oper(src.src1, temp_base,
-                                                  label_base, stack_shift);
-                    mov->loc  = src.loc;
-                }
-                ensure_instr_cap(&inline_buf, inline_count, &inline_cap);
-                IRInstr *jmp = &inline_buf[inline_count++];
-                memset(jmp, 0, sizeof(*jmp));
-                jmp->op             = IR_JMP;
-                jmp->dest.kind      = OPER_LABEL;
-                jmp->dest.label_id  = exit_label;
-                continue;
-            }
-
-            if (src.op == IR_RET_VOID) {
-                ensure_instr_cap(&inline_buf, inline_count, &inline_cap);
-                IRInstr *jmp = &inline_buf[inline_count++];
-                memset(jmp, 0, sizeof(*jmp));
-                jmp->op             = IR_JMP;
-                jmp->dest.kind      = OPER_LABEL;
-                jmp->dest.label_id  = exit_label;
-                continue;
-            }
-
-            /* Regular instruction: remap all operands */
-            ensure_instr_cap(&inline_buf, inline_count, &inline_cap);
-            IRInstr *dst = &inline_buf[inline_count++];
-            *dst = src;
-            dst->dest = inline_remap_oper(src.dest, temp_base,
-                                          label_base, stack_shift);
-            dst->src1 = inline_remap_oper(src.src1, temp_base,
-                                          label_base, stack_shift);
-            dst->src2 = inline_remap_oper(src.src2, temp_base,
-                                          label_base, stack_shift);
-        }
-
-        /* c) Append exit label */
-        ensure_instr_cap(&inline_buf, inline_count, &inline_cap);
-        IRInstr *exitlbl = &inline_buf[inline_count++];
-        memset(exitlbl, 0, sizeof(*exitlbl));
-        exitlbl->op             = IR_LABEL;
-        exitlbl->dest.kind      = OPER_LABEL;
-        exitlbl->dest.label_id  = exit_label;
-
-        /* Build the new instruction array for the function:
-         * remove the ARG instructions and CALL, insert inlined body */
-        int new_cap = fn->instr_count + inline_count + 16;
-        IRInstr *new_instrs = (IRInstr *)xmalloc(
-            (size_t)new_cap * sizeof(IRInstr));
-        int new_count = 0;
-
-        for (int j = 0; j < fn->instr_count; j++) {
-            /* Skip ARG instructions that belong to this call */
-            if (arg_positions) {
-                bool skip = false;
-                for (int p = 0; p < nargs; p++) {
-                    if (arg_positions[p] == j) { skip = true; break; }
-                }
-                if (skip) continue;
-            }
-
-            if (j == i) {
-                /* Replace CALL with inlined body */
-                memcpy(&new_instrs[new_count], inline_buf,
-                       (size_t)inline_count * sizeof(IRInstr));
-                new_count += inline_count;
-                continue;
-            }
-
-            new_instrs[new_count++] = fn->instrs[j];
-        }
-
-        free(inline_buf);
-        free(arg_vals);
-        free(arg_positions);
-
-        fn->instrs      = new_instrs;
-        fn->instr_count  = new_count;
-        fn->instr_cap    = new_cap;
-        fn->temp_count  += callee->temp_count;
-
-        /* Extend caller frame to accommodate callee locals */
-        int callee_stack = (callee->stack_size + 15) & ~15;
-        fn->stack_size  += callee_stack;
-
-        any_inlined = true;
-        i = -1; /* restart scan (indices changed) */
     }
-
-    return any_inlined;
+    if (end_used)
+        add(body, (IRInstr){ .op = IR_LABEL, .dest = end, .loc = call->loc });
 }
 
-void opt_inline(IRProgram *ir)
+/* An upper limit for what add_callee adds */
+static int added_instrs(const Node *callee)
 {
-    /* Build function name → IRFunc* hash map */
-    FuncMap fmap;
-    funcmap_init(&fmap, ir->func_count);
-    for (int i = 0; i < ir->func_count; i++) {
-        if (ir->funcs[i].name)
-            funcmap_insert(&fmap, ir->funcs[i].name, &ir->funcs[i]);
-    }
-
-    /* Run up to 3 inlining passes to allow cascading */
-    for (int pass = 0; pass < 3; pass++) {
-        /* Recount calls each pass (inlining changes the call graph) */
-        funcmap_count_calls(&fmap, ir);
-
-        bool any = false;
-        for (int i = 0; i < ir->func_count; i++) {
-            if (inline_in_func(&ir->funcs[i], &fmap))
-                any = true;
-        }
-        if (ir->top_level.instr_count > 0) {
-            if (inline_in_func(&ir->top_level, &fmap))
-                any = true;
-        }
-        if (!any) break;
-    }
-
-    funcmap_free(&fmap);
+    return callee->fn->instr_count + callee->returns + 2 * callee->fn->param_count + 1;
 }
 
+/* ── Decisions ────────────────────────────────────────────── */
+
+/* The back-end expects the IR_ARGs directly before their call; without them
+ * the call cannot be replaced. */
+static bool has_its_args(const IRFunc *fn, int call, const IRFunc *callee)
+{
+    int n = callee->param_count;
+    if (fn->instrs[call].src2.imm != n || call < n) return false;
+    for (int a = call - n; a < call; a++)
+        if (fn->instrs[a].op != IR_ARG || fn->instrs[a].dest.imm != a - (call - n))
+            return false;
+    return true;
+}
+
+static bool calls_itself(const Inliner *in, const Node *node)
+{
+    for (int c = 0; c < node->call_count; c++)
+        if (in->callees[node->first_call + c] == (int)(node - in->nodes)) return true;
+    return false;
+}
+
+/* Is it good to have the callee in the caller, which has 'size' instructions
+ * and 'frame' bytes of variables so far? */
+static bool worth_inlining(Inliner *in, const Node *caller, const Node *callee,
+                           int size, int frame)
+{
+    const InlineLimits *max = in->limits;
+
+    /* Its body would bring the same call back, again and again */
+    if (callee == caller || callee->fn->instr_count == 0 || calls_itself(in, callee))
+        return false;
+
+    if (callee->frame_user != (int)(caller - in->nodes)) {
+        int allowed = caller->in_cycle ? MAX_FRAME_RECURSIVE : MAX_FRAME;
+        if (frame + callee->fn->stack_size > caller->fn->stack_size + allowed) return false;
+    }
+    /* Some passes take more time per instruction in large functions.  Main
+     * may be large by itself. */
+    if (size + added_instrs(callee) > AXIS_MAX(max->caller, 2 * caller->fn->instr_count))
+        return false;
+
+    if (callee->callers == 1 && !callee->in_cycle) return callee->cost <= max->once;
+    if (callee->cost <= COST_TINY) return true;
+    if (callee->cost > max->small || callee->cost > in->budget) return false;
+    in->budget -= callee->cost;
+    return true;
+}
+
+static void inline_calls(Inliner *in, int f)
+{
+    Node   *node = &in->nodes[f];
+    IRFunc *fn = node->fn;
+    bool   *chosen = (bool *)xcalloc((size_t)node->call_count + 1, sizeof(bool));
+
+    int size = fn->instr_count, frame = AXIS_ALIGN(fn->stack_size, 16);
+    bool any = false;
+    for (int i = 0, c = 0; i < fn->instr_count; i++) {
+        if (fn->instrs[i].op != IR_CALL) continue;
+        int g = in->callees[node->first_call + c++];
+        if (g < 0) continue;
+        Node *callee = &in->nodes[g];
+        if (!has_its_args(fn, i, callee->fn) ||
+            !worth_inlining(in, node, callee, size, frame))
+            continue;
+        any = chosen[c - 1] = true;
+        size += added_instrs(callee);
+        /* Two calls of one function are never active at the same time, so they
+         * share its variables.  Those of different functions stay apart: a
+         * slot with more than one type cannot live in a register. */
+        if (callee->frame_user != f) {
+            callee->frame_user = f;
+            frame += AXIS_ALIGN(callee->fn->stack_size, 16);
+            callee->frame_shift = frame - AXIS_ALIGN(callee->fn->stack_size, 16);
+        }
+    }
+
+    if (any) {
+        Body body = { .temps = fn->temp_count, .labels = node->labels };
+        body.instrs = (IRInstr *)arena_alloc(in->ir->arena, (size_t)size * sizeof(IRInstr));
+        for (int i = 0, c = 0; i < fn->instr_count; i++) {
+            const IRInstr *ins = &fn->instrs[i];
+            if (ins->op != IR_CALL || !chosen[c++]) {
+                add(&body, *ins);
+                continue;
+            }
+            add_callee(&body, &in->nodes[in->callees[node->first_call + c - 1]], ins);
+        }
+        fn->instrs      = body.instrs;
+        fn->instr_count = body.count;
+        fn->instr_cap   = size;
+        fn->temp_count  = body.temps;
+        /* If functions get a list of their variables: the ones of each inlined
+         * function belong into it too, frame_shift bytes further down. */
+        fn->stack_size  = frame;
+        node->labels    = body.labels;
+        measure(node);
+    }
+    free(chosen);
+}
+
+/* ── The pass ─────────────────────────────────────────────── */
+
+/* Drop the functions that main does not need, directly or through others */
+static void remove_unused(Inliner *in, int main_node)
+{
+    IRProgram *ir = in->ir;
+    bool *used = (bool *)xcalloc((size_t)ir->func_count, sizeof(bool));
+    int  *todo = (int *)xmalloc((size_t)ir->func_count * sizeof(int));
+    int   count = 0;
+
+    todo[count++] = main_node;
+    used[main_node] = true;
+    while (count > 0) {
+        const IRFunc *fn = &ir->funcs[todo[--count]];
+        for (int i = 0; i < fn->instr_count; i++) {
+            if (fn->instrs[i].op != IR_CALL) continue;
+            int callee = *find_name(in, fn->instrs[i].src1.func_name);
+            if (callee < 0 || used[callee]) continue;
+            used[callee] = true;
+            todo[count++] = callee;
+        }
+    }
+
+    int w = 0;
+    for (int f = 0; f < ir->func_count; f++)
+        if (used[f]) ir->funcs[w++] = ir->funcs[f];
+    ir->func_count = w;
+    free(used);
+    free(todo);
+}
+
+void opt_inline(IRProgram *ir, OptLevel level)
+{
+    Inliner in = { .ir = ir, .limits = &inline_limits[level] };
+    build_call_graph(&in);
+    int main_node = *find_name(&in, "main");
+
+    if (main_node >= 0) {
+        sort_call_graph(&in, main_node);
+
+        int64_t cost = 0;
+        for (int i = 0; i < in.count; i++) cost += in.nodes[in.order[i]].cost;
+        /* A small program may grow in any case */
+        in.budget = (int)AXIS_MIN((cost + 1000) * in.limits->growth / 100, 1000000000);
+
+        for (int i = 0; i < in.count; i++) inline_calls(&in, in.order[i]);
+        remove_unused(&in, main_node);
+    }
+
+    free(in.nodes);
+    free(in.by_name);
+    free(in.callees);
+    free(in.order);
+}

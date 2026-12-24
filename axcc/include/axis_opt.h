@@ -90,18 +90,6 @@ void opt_peephole(IRProgram *ir);
 void opt_copyprop(IRProgram *ir);
 
 /* ═════════════════════════════════════════════════════════════
- * Function Inlining
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_inline – Inline small leaf functions at their call sites.
- *
- * Criteria: callee < 32 instrs, no side-effects (CALL/WRITE/READ/
- * SYSCALL), not self-recursive, no update/field params.
- */
-void opt_inline(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
  * Loop Inversion
  * ═════════════════════════════════════════════════════════════ */
 

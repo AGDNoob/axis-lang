@@ -28,9 +28,9 @@
 typedef enum {
     OPT_O0,    /* No SSA, only opt_dce                            */
     OPT_O1,    /* SSA, inlining and flat-IR passes                */
-    OPT_O2,    /* Same as O1                                      */
-    OPT_O3,    /* Same as O1 with more inlining                   */
-    OPT_Os,    /* Same as O1                                      */
+    OPT_O2,    /* Same as O1 with more inlining                   */
+    OPT_O3,    /* Same as O1 with even more inlining              */
+    OPT_Os,    /* Same as O1, inlining only what saves code       */
 } OptLevel;
 
 /* ═════════════════════════════════════════════════════════════
@@ -173,10 +173,6 @@ void ssa_copyprop(SSAFunc *sf);
 /* Aggressive Dead Code Elimination – removes all non-essential instrs */
 void ssa_adce(SSAFunc *sf);
 
-/* SSA-Aware Function Inlining (operates on IRProgram level).
- * aggressive=true: higher threshold, non-leaf allowed */
-void ssa_inline(IRProgram *ir, int passes);
-
 /* Global Value Numbering – eliminate redundant computations */
 void ssa_gvn(SSAFunc *sf);
 
@@ -214,8 +210,13 @@ void ssa_post_schedule(IRFunc *fn);
  * Top-level Pipeline
  * ═════════════════════════════════════════════════════════════ */
 
+/* Put the bodies of functions in the place of their calls, as far as the
+ * level allows, and drop the functions that main does not need.  Works on the
+ * flat IR (opt_inline.c). */
+void opt_inline(IRProgram *ir, OptLevel level);
+
 /* Run the complete SSA optimization pipeline on an IRProgram.
- * OptLevel decides how often functions are inlined. */
+ * OptLevel decides how much is inlined. */
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose);
 
 #endif /* AXIS_SSA_H */
