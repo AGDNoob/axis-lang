@@ -9,7 +9,7 @@ AXIS has **structural advantages** over C/C++ that no amount of analysis can rep
 | AXIS Property | Compiler Advantage | What GCC/LLVM Must Do Instead |
 | --- | --- | --- |
 | **No pointers** | Perfect alias information — free | Points-to analysis, alias analysis (expensive, imprecise) |
-| **Explicit aliases** (`x = y`) | Compiler knows ALL shared storage at parse time | Must conservatively assume aliasing |
+| **Explicit aliases** (`x: i32 = alias y`) | Compiler knows ALL shared storage at parse time | Must conservatively assume aliasing |
 | **Explicit copies** (`copy y`) | Compiler knows independence — guaranteed | Escape analysis, copy-on-write heuristics |
 | **Stack-only** | All memory has known lifetime, no escape | Heap analysis, GC interaction, escape analysis |
 | **`const` is absolute** | Values propagate everywhere, guaranteed | `const` in C can be cast away — not trustworthy |
@@ -74,7 +74,7 @@ Source → AST → Semantic Analysis → IR Generation
 | **φ-Function Insertion** | `insert_phis()` | Place φ-functions at dominance frontiers (Cytron's algorithm) | Same algorithm, but fewer φ-functions because AXIS has no pointer-induced defs |
 | **SSA Renaming** | `ssa_rename()` | Rename all variable versions (def-use chains become trivial) | Standard. Before it, `opt_vars_to_temps()` moves variables whose address is never used from the stack into temps, so they get SSA names too |
 | **Loop Detection** | `detect_loops()` | Identify natural loops via back-edges for loop optimization passes | Required by Tier 3 loop optimizations |
-| **Alias Resolution** | Implicit | `x = y` → x and y share the same SSA name. `x = copy y` → x gets a fresh SSA name | **Free — language semantics give perfect alias info. GCC/LLVM can never achieve this.** |
+| **Alias Resolution** | Implicit | `x: i32 = alias y` → x and y share the same stack slot and SSA name. `x: i32 = y` → x gets a fresh SSA name | **Free — language semantics give perfect alias info. GCC/LLVM can never achieve this.** |
 | **Const Propagation** | Implicit | `const` variables propagate as SSA invariants — never redefined | `const` in AXIS is absolute. In C, `const` can be cast away — LLVM must verify. |
 
 ### AXIS Advantage at Tier 1

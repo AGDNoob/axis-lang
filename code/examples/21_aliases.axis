@@ -1,11 +1,11 @@
 // Example 21: Aliases
-// Assignment without "copy" creates an alias (shared reference).
+// Assignment copies the value. "alias" creates a second name for the same variable.
 
 mode script
 
 // Basic alias
 x: i32 = 42
-y: i32 = x
+y: i32 = alias x
 
 writeln("Before mutation:")
 write("  x = ")
@@ -20,11 +20,11 @@ writeln(x)
 write("  y = ")
 writeln(y)
 
-// Independent copy with "copy"
+// Independent copy
 a: i32 = 10
-b: i32 = copy a
+b: i32 = a
 b = 77
-writeln("With copy:")
+writeln("Without alias:")
 write("  a = ")
 writeln(a)
 write("  b = ")

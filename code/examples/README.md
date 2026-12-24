@@ -49,7 +49,7 @@ echo $?
 | 18 | `18_constants.axis` | Constants | `const`, const expressions, const arrays |
 | 19 | `19_labeled_loops.axis` | Labeled Loops | `@label`, `stop @label`, `skip @label` |
 | 20 | `20_type_casting.axis` | Type Casting | `update..as`, `copy..as`, widening/narrowing |
-| 21 | `21_aliases.axis` | Aliases | Alias semantics, mutation, `copy` for independence |
+| 21 | `21_aliases.axis` | Aliases | `alias` for shared storage, assignment for independent copies |
 | 22 | `22_input.axis` | User Input | `input()`, interactive I/O |
 
 ### Applied Projects (23–30)
@@ -81,6 +81,6 @@ echo $?
 - **Type casting**: `update x as type` (in-place), `copy x as type` (converting)
 - **Const**: `const name: type = value` for immutable bindings
 - **Labels**: `@flag` on loops for multi-level `stop`/`skip`
-- **Alias**: implicit aliasing semantics, `copy` for independence
+- **Alias**: `name: type = alias other` for a second name of the same variable
 - **Operators**: arithmetic, comparison, logical (`and`/`or`/`not`), bitwise
 - **Modes**: `mode script` (top-level execution) / `mode compile` (requires `main() -> i32`)
