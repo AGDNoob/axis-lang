@@ -550,6 +550,25 @@ static int compile_to_exe(const char *input_path, const char *output_path,
 }
 
 /* ═════════════════════════════════════════════════════════════
+ * Run a script: compile it, unless the cached program is still right
+ * ═════════════════════════════════════════════════════════════ */
+
+static int run_script(const Options *opts)
+{
+    char cache_path[1024];
+    build_cache_path(opts->input_file, cache_path, sizeof(cache_path));
+
+    if (!cache_is_fresh(opts->input_file, cache_path)) {
+        ensure_cache_dir(opts->input_file);
+        int rc = compile_to_exe(opts->input_file, cache_path, opts);
+        if (rc != 0) return rc;
+    } else if (opts->verbose) {
+        fprintf(stderr, "[axis] cache hit: '%s'\n", cache_path);
+    }
+    return run_executable(cache_path, opts->verbose);
+}
+
+/* ═════════════════════════════════════════════════════════════
  * Quick mode detection (peek at source without full parse)
  * Returns MODE_SCRIPT or MODE_COMPILE.
  * ═════════════════════════════════════════════════════════════ */
@@ -719,19 +738,7 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        char cache_path[1024];
-        build_cache_path(opts.input_file, cache_path, sizeof(cache_path));
-
-        /* Check cache freshness */
-        if (!cache_is_fresh(opts.input_file, cache_path)) {
-            ensure_cache_dir(opts.input_file);
-            int rc = compile_to_exe(opts.input_file, cache_path, &opts);
-            if (rc != 0) return rc;
-        } else if (opts.verbose) {
-            fprintf(stderr, "[axis] cache hit: '%s'\n", cache_path);
-        }
-
-        return run_executable(cache_path, opts.verbose);
+        return run_script(&opts);
     }
 
     /* ── CMD_BUILD: compile to specified output ─────────── */
@@ -767,19 +774,7 @@ int main(int argc, char **argv) {
                 opts.format = FMT_DEFAULT;
             }
 
-            /* Script mode → compile to cache + run */
-            char cache_path[1024];
-            build_cache_path(opts.input_file, cache_path, sizeof(cache_path));
-
-            if (!cache_is_fresh(opts.input_file, cache_path)) {
-                ensure_cache_dir(opts.input_file);
-                int rc = compile_to_exe(opts.input_file, cache_path, &opts);
-                if (rc != 0) return rc;
-            } else if (opts.verbose) {
-                fprintf(stderr, "[axis] cache hit: '%s'\n", cache_path);
-            }
-
-            return run_executable(cache_path, opts.verbose);
+            return run_script(&opts);
         } else {
             /* Compile mode → ask for output if not given */
             char out_path[1024];
