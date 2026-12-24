@@ -586,7 +586,7 @@ static void magic_div_func(IRFunc *fn)
                 EMIT_I(IR_NEG, MK_T(t_q), MK_T(t4), MK_NONE, 0);
             }
             /* ── Unsigned non-pow2 ───────────────────────── */
-            else if (is_unsigned && d >= 3 && exact_log2(d) < 0
+            else if (is_unsigned && sz <= 4 && d >= 3 && exact_log2(d) < 0
                      && d <= (int64_t)UINT32_MAX) {
                 uint32_t magic; int shift, add;
                 compute_umagic32((uint32_t)d, &magic, &shift, &add);
@@ -622,7 +622,7 @@ static void magic_div_func(IRFunc *fn)
                 }
             }
             /* ── Signed non-pow2 ─────────────────────────── */
-            else if (!is_unsigned && (d >= 3 || d <= -3)
+            else if (!is_unsigned && sz <= 4 && (d >= 3 || d <= -3)
                      && d >= (int64_t)INT32_MIN && d <= (int64_t)INT32_MAX) {
                 int64_t abs_d = d > 0 ? d : -d;
                 int32_t ad = (int32_t)abs_d;
