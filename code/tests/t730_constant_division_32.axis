@@ -1,0 +1,222 @@
+// INPUT: 0
+// OUTPUT: 0
+mode compile
+
+// Divisions by 32-bit constants have to give the same as divisions by a number
+// that the compiler does not know
+func check_i32(x: i32, zero: i32) -> i32:
+    bad: i32 = 0
+    d: i32 = 0
+    d = 2 + zero
+    when x / 2 != x / d or x % 2 != x % d:
+        bad += 1
+    when (x % 2 == 0) != (x % d == 0) or (x % 2 == 1) != (x % d == 1):
+        bad += 1
+    d = 3 + zero
+    when x / 3 != x / d or x % 3 != x % d:
+        bad += 1
+    when (x % 3 == 0) != (x % d == 0) or (x % 3 == 1) != (x % d == 1):
+        bad += 1
+    d = 5 + zero
+    when x / 5 != x / d or x % 5 != x % d:
+        bad += 1
+    when (x % 5 == 0) != (x % d == 0) or (x % 5 == 1) != (x % d == 1):
+        bad += 1
+    d = 6 + zero
+    when x / 6 != x / d or x % 6 != x % d:
+        bad += 1
+    when (x % 6 == 0) != (x % d == 0) or (x % 6 == 1) != (x % d == 1):
+        bad += 1
+    d = 7 + zero
+    when x / 7 != x / d or x % 7 != x % d:
+        bad += 1
+    when (x % 7 == 0) != (x % d == 0) or (x % 7 == 1) != (x % d == 1):
+        bad += 1
+    d = 10 + zero
+    when x / 10 != x / d or x % 10 != x % d:
+        bad += 1
+    when (x % 10 == 0) != (x % d == 0) or (x % 10 == 1) != (x % d == 1):
+        bad += 1
+    d = 16 + zero
+    when x / 16 != x / d or x % 16 != x % d:
+        bad += 1
+    when (x % 16 == 0) != (x % d == 0) or (x % 16 == 1) != (x % d == 1):
+        bad += 1
+    d = 25 + zero
+    when x / 25 != x / d or x % 25 != x % d:
+        bad += 1
+    when (x % 25 == 0) != (x % d == 0) or (x % 25 == 1) != (x % d == 1):
+        bad += 1
+    d = 125 + zero
+    when x / 125 != x / d or x % 125 != x % d:
+        bad += 1
+    when (x % 125 == 0) != (x % d == 0) or (x % 125 == 1) != (x % d == 1):
+        bad += 1
+    d = 641 + zero
+    when x / 641 != x / d or x % 641 != x % d:
+        bad += 1
+    when (x % 641 == 0) != (x % d == 0) or (x % 641 == 1) != (x % d == 1):
+        bad += 1
+    d = 1000 + zero
+    when x / 1000 != x / d or x % 1000 != x % d:
+        bad += 1
+    when (x % 1000 == 0) != (x % d == 0) or (x % 1000 == 1) != (x % d == 1):
+        bad += 1
+    d = 65536 + zero
+    when x / 65536 != x / d or x % 65536 != x % d:
+        bad += 1
+    when (x % 65536 == 0) != (x % d == 0) or (x % 65536 == 1) != (x % d == 1):
+        bad += 1
+    d = 1000003 + zero
+    when x / 1000003 != x / d or x % 1000003 != x % d:
+        bad += 1
+    when (x % 1000003 == 0) != (x % d == 0) or (x % 1000003 == 1) != (x % d == 1):
+        bad += 1
+    d = 1073741824 + zero
+    when x / 1073741824 != x / d or x % 1073741824 != x % d:
+        bad += 1
+    when (x % 1073741824 == 0) != (x % d == 0) or (x % 1073741824 == 1) != (x % d == 1):
+        bad += 1
+    d = 2147483647 + zero
+    when x / 2147483647 != x / d or x % 2147483647 != x % d:
+        bad += 1
+    when (x % 2147483647 == 0) != (x % d == 0) or (x % 2147483647 == 1) != (x % d == 1):
+        bad += 1
+    when x > (-2147483647):
+        d = (-1) + zero
+        when x / (-1) != x / d or x % (-1) != x % d:
+            bad += 1
+        when (x % (-1) == 0) != (x % d == 0) or (x % (-1) == (-1)) != (x % d == (-1)):
+            bad += 1
+    d = (-2) + zero
+    when x / (-2) != x / d or x % (-2) != x % d:
+        bad += 1
+    when (x % (-2) == 0) != (x % d == 0) or (x % (-2) == (-1)) != (x % d == (-1)):
+        bad += 1
+    d = (-3) + zero
+    when x / (-3) != x / d or x % (-3) != x % d:
+        bad += 1
+    when (x % (-3) == 0) != (x % d == 0) or (x % (-3) == (-1)) != (x % d == (-1)):
+        bad += 1
+    d = (-7) + zero
+    when x / (-7) != x / d or x % (-7) != x % d:
+        bad += 1
+    when (x % (-7) == 0) != (x % d == 0) or (x % (-7) == (-1)) != (x % d == (-1)):
+        bad += 1
+    d = (-8) + zero
+    when x / (-8) != x / d or x % (-8) != x % d:
+        bad += 1
+    when (x % (-8) == 0) != (x % d == 0) or (x % (-8) == (-1)) != (x % d == (-1)):
+        bad += 1
+    d = (-10) + zero
+    when x / (-10) != x / d or x % (-10) != x % d:
+        bad += 1
+    when (x % (-10) == 0) != (x % d == 0) or (x % (-10) == (-1)) != (x % d == (-1)):
+        bad += 1
+    d = (-1000003) + zero
+    when x / (-1000003) != x / d or x % (-1000003) != x % d:
+        bad += 1
+    when (x % (-1000003) == 0) != (x % d == 0) or (x % (-1000003) == (-1)) != (x % d == (-1)):
+        bad += 1
+    return bad
+
+func check_u32(x: u32, zero: u32) -> i32:
+    bad: i32 = 0
+    d: u32 = 0
+    d = 2 + zero
+    when x / 2 != x / d or x % 2 != x % d:
+        bad += 1
+    when (x % 2 == 0) != (x % d == 0) or (x % 2 == 1) != (x % d == 1):
+        bad += 1
+    d = 3 + zero
+    when x / 3 != x / d or x % 3 != x % d:
+        bad += 1
+    when (x % 3 == 0) != (x % d == 0) or (x % 3 == 1) != (x % d == 1):
+        bad += 1
+    d = 6 + zero
+    when x / 6 != x / d or x % 6 != x % d:
+        bad += 1
+    when (x % 6 == 0) != (x % d == 0) or (x % 6 == 1) != (x % d == 1):
+        bad += 1
+    d = 7 + zero
+    when x / 7 != x / d or x % 7 != x % d:
+        bad += 1
+    when (x % 7 == 0) != (x % d == 0) or (x % 7 == 1) != (x % d == 1):
+        bad += 1
+    d = 10 + zero
+    when x / 10 != x / d or x % 10 != x % d:
+        bad += 1
+    when (x % 10 == 0) != (x % d == 0) or (x % 10 == 1) != (x % d == 1):
+        bad += 1
+    d = 14 + zero
+    when x / 14 != x / d or x % 14 != x % d:
+        bad += 1
+    when (x % 14 == 0) != (x % d == 0) or (x % 14 == 1) != (x % d == 1):
+        bad += 1
+    d = 28 + zero
+    when x / 28 != x / d or x % 28 != x % d:
+        bad += 1
+    when (x % 28 == 0) != (x % d == 0) or (x % 28 == 1) != (x % d == 1):
+        bad += 1
+    d = 64 + zero
+    when x / 64 != x / d or x % 64 != x % d:
+        bad += 1
+    when (x % 64 == 0) != (x % d == 0) or (x % 64 == 1) != (x % d == 1):
+        bad += 1
+    d = 641 + zero
+    when x / 641 != x / d or x % 641 != x % d:
+        bad += 1
+    when (x % 641 == 0) != (x % d == 0) or (x % 641 == 1) != (x % d == 1):
+        bad += 1
+    d = 1000 + zero
+    when x / 1000 != x / d or x % 1000 != x % d:
+        bad += 1
+    when (x % 1000 == 0) != (x % d == 0) or (x % 1000 == 1) != (x % d == 1):
+        bad += 1
+    d = 65537 + zero
+    when x / 65537 != x / d or x % 65537 != x % d:
+        bad += 1
+    when (x % 65537 == 0) != (x % d == 0) or (x % 65537 == 1) != (x % d == 1):
+        bad += 1
+    d = 1000003 + zero
+    when x / 1000003 != x / d or x % 1000003 != x % d:
+        bad += 1
+    when (x % 1000003 == 0) != (x % d == 0) or (x % 1000003 == 1) != (x % d == 1):
+        bad += 1
+    d = 2147483647 + zero
+    when x / 2147483647 != x / d or x % 2147483647 != x % d:
+        bad += 1
+    when (x % 2147483647 == 0) != (x % d == 0) or (x % 2147483647 == 1) != (x % d == 1):
+        bad += 1
+    d = 2147483648 + zero
+    when x / 2147483648 != x / d or x % 2147483648 != x % d:
+        bad += 1
+    when (x % 2147483648 == 0) != (x % d == 0) or (x % 2147483648 == 1) != (x % d == 1):
+        bad += 1
+    d = 2147483649 + zero
+    when x / 2147483649 != x / d or x % 2147483649 != x % d:
+        bad += 1
+    when (x % 2147483649 == 0) != (x % d == 0) or (x % 2147483649 == 1) != (x % d == 1):
+        bad += 1
+    d = 4294967295 + zero
+    when x / 4294967295 != x / d or x % 4294967295 != x % d:
+        bad += 1
+    when (x % 4294967295 == 0) != (x % d == 0) or (x % 4294967295 == 1) != (x % d == 1):
+        bad += 1
+    return bad
+
+func main() -> i32:
+    zero: i32 = input()
+    bad: i32 = 0
+    zero_i32: i32 = 0
+    zero_i32 += zero
+    values_i32: (i32; 30) = [(-2147483648), (-2147483647), (-2147483646), (-2147483641), (-1073741825), (-1073741824), (-100), (-10), (-8), (-7), (-3), (-2), (-1), 0, 1, 2, 6, 7, 8, 9, 10, 99, 100, 127, 715827882, 1073741823, 1073741824, 2147483641, 2147483646, 2147483647]
+    for x in values_i32:
+        bad += check_i32(x, zero_i32)
+    zero_u32: u32 = 0
+    zero_u32 += zero
+    values_u32: (u32; 18) = [0, 1, 2, 6, 7, 8, 9, 10, 99, 100, 127, 1431655765, 2147483647, 2147483648, 4294967289, 4294967292, 4294967294, 4294967295]
+    for x in values_u32:
+        bad += check_u32(x, zero_u32)
+    writeln(bad)
+    return 0

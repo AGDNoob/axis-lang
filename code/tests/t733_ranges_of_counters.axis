@@ -1,0 +1,79 @@
+// INPUT: 3
+// OUTPUT: 0
+mode compile
+
+// The sign of a counter decides how it is divided: count over 0 in both
+// directions, and wrap around at the end of the type
+func up(from: i32, to: i32, two: i32) -> i32:
+    bad: i32 = 0
+    i: i32 = from
+    while i < to:
+        when i / 4 != i / (two + 2) or i % 4 != i % (two + 2) or i >> 1 != i >> (two - 1):
+            bad += 1
+        i += 1
+    return bad
+
+func down(from: i32, to: i32, two: i32) -> i32:
+    bad: i32 = 0
+    i: i32 = from
+    while i >= to:
+        when i / 4 != i / (two + 2) or i % 4 != i % (two + 2) or i % 5 != i % (two + 3):
+            bad += 1
+        i -= 1
+    return bad
+
+func positive(n: i32, two: i32) -> i32:
+    bad: i32 = 0
+    for i in range(0, n):
+        when i / 8 != i / (two * 4) or i % 8 != i % (two * 4) or i / 7 != i / (two + 5):
+            bad += 1
+        when (i - 3) / 2 != (i - 3) / two or (i - 3) % 2 != (i - 3) % two:
+            bad += 1
+    return bad
+
+// i becomes negative inside the loop although it only counts up
+func wrap(two: i8) -> i32:
+    bad: i32 = 0
+    i: i8 = 100
+    n: i32 = 0
+    while n < 200:
+        when i / 2 != i / two or i % 2 != i % two or (i < 0) != (i + 0 < two - 2):
+            bad += 1
+        i += 1
+        n += 1
+    return bad
+
+func until_largest(two: i32) -> i32:
+    bad: i32 = 0
+    i: i32 = 2147483640
+    while i > 0:
+        i += 1
+        when i / 2 != i / two or i % 2 != i % two:
+            bad += 1
+    return bad
+
+func guarded(x: i32, two: i32) -> i32:
+    bad: i32 = 0
+    when x >= 0:
+        when x / 2 != x / two or x % 2 != x % two:
+            bad += 1
+    else:
+        when x / 2 != x / two or x % 2 != x % two:
+            bad += 1
+    when x % 6 == 0:
+        when x / 6 != x / (two + 4) or x / 3 != x / (two + 1):
+            bad += 1
+    return bad
+
+func main() -> i32:
+    three: i32 = input()
+    two: i32 = three - 1
+    small: i8 = 2
+    small += three - 3
+    bad: i32 = up(-20, 20, two) + down(20, -20, two) + positive(100, two)
+    bad += wrap(small) + until_largest(two)
+    for x in range(-50, 50):
+        bad += guarded(x, two)
+    bad += guarded(2147483647, two) + guarded(-2147483647, two) + guarded(-2147483647 - 1, two)
+    writeln(bad)
+    return 0
