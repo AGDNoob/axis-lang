@@ -730,7 +730,7 @@ static void default_output_path(const char *input, OutputFormat format,
 
 /* ═════════════════════════════════════════════════════════════
  * Check file (axis check)
- * Runs lexer + parser + optionally semantic analysis,
+ * Runs lexer + parser + semantic analysis,
  * collecting and reporting ALL errors.
  * ═════════════════════════════════════════════════════════════ */
 
@@ -767,10 +767,8 @@ static int check_file(const char *input_path, const Options *opts) {
     ASTProgram *ast = parser_parse(&parser);
     total_errors += parser.error_count;
 
-    /* ── Semantic (only with --unused, --dead, or --all) ─ */
-    bool run_semantic = opts->check_unused || opts->check_dead || opts->check_all;
-
-    if (run_semantic && ast && parser.error_count == 0) {
+    /* ── Semantic ─────────────────────────────────────── */
+    if (ast && parser.error_count == 0) {
         Semantic sem;
         semantic_init(&sem, &arena, input_path, source);
         sem.check_mode   = true;
