@@ -66,8 +66,10 @@ typedef enum {
     IR_RET_VOID,        /* return (no value)                 */
 
     /* ── I/O (built-in) ─────────────────────────────────── */
-    IR_WRITE,           /* write src1 (dest.imm = newline?)  */
-    IR_READ,            /* dest = read(src1.imm = kind)      */
+    IR_WRITE,           /* write src1 (dest.imm = newline?), extra = 0 signed
+                         * int, 1 str, 2 bool, 3 char, 4 unsigned int */
+    IR_READ,            /* dest = read a line: src1.imm = 0 as integer, 1 as
+                         * text; 3 = did the last read fail? */
 
     /* ── Array / field ───────────────────────────────────── */
     IR_INDEX_LOAD,      /* dest = base[idx], elem_size in src2.imm */
@@ -77,13 +79,14 @@ typedef enum {
     IR_LEA,             /* dest = effective address of stack slot (src1) */
 
     /* ── Array copy / indirect store ────────────────────── */
-    IR_MEMCPY,          /* memcpy(dest_addr, src1_addr, src2.imm bytes) */
+    IR_MEMCPY,          /* memcpy(dest_addr, src1_addr, src2.imm bytes);
+                         * src1 = immediate 0 clears the bytes instead */
     IR_STORE_IND,       /* *dest = src1  (store src1 through pointer dest, extra=size) */
 
     /* ── Conversion ──────────────────────────────────────── */
-    IR_SEXT,            /* dest = sign-extend src1 to dest.size */
-    IR_ZEXT,            /* dest = zero-extend src1 to dest.size */
-    IR_TRUNC,           /* dest = truncate src1 to dest.size    */
+    IR_SEXT,            /* dest = sign-extend the low extra bytes of src1 */
+    IR_ZEXT,            /* dest = zero-extend the low extra bytes of src1 */
+    IR_TRUNC,           /* dest = low 4 bytes of the 8-byte src1          */
 
     /* ── Syscall ─────────────────────────────────────────── */
     IR_SYSCALL,         /* syscall with src1.imm args (regs loaded via IR_ARG) */
@@ -148,6 +151,7 @@ typedef struct {
     bool is_update;  /* true for "update" params        */
     int  wb_offset;  /* rbp-relative offset of hidden writeback-address slot */
     bool is_field;   /* true for aggregate (field/struct) params passed by ptr */
+    bool is_unsigned; /* loads of the parameter zero-extend */
     int  field_size; /* total byte size of the aggregate (for memcpy in prologue) */
 } IRParamInfo;
 
@@ -185,11 +189,32 @@ void      ir_program_init(IRProgram *p, Arena *arena);
 void      ir_generate(IRProgram *p, ASTProgram *ast, const char *filename,
                       const char *source);
 
-/* Lightweight IR generator for script mode – fewer temps, inline folding */
+/* Same lowering for script mode, which skips the optimizer: constants and
+ * variables are used as direct operands instead of being loaded into temps. */
 void      script_ir_generate(IRProgram *p, ASTProgram *ast, const char *filename,
                              const char *source);
 
 /* Debug: dump IR to FILE* in text form */
 void      ir_dump(const IRProgram *p, FILE *out);
+
+/* Does the instruction read its dest operand (as an address or as the value
+ * to keep) instead of only writing it? */
+static inline bool ir_reads_dest(IROpcode op)
+{
+    return op == IR_INDEX_STORE || op == IR_FIELD_STORE || op == IR_MEMCPY ||
+           op == IR_STORE_IND || op == IR_CMOV;
+}
+
+/* Constant evaluation (irfold.c) — matches the generated code exactly */
+
+/* Canonical immediate for a value of the given type (see irfold.c) */
+int64_t   ir_canon(int64_t v, int size, bool is_unsigned);
+/* The number that a canonical immediate stands for, as a 64-bit value */
+int64_t   ir_extend(int64_t v, int size, bool is_unsigned);
+/* Both return false when the operation has no constant result */
+bool      ir_fold_binary(IROpcode op, int64_t a, int64_t b, int size,
+                         bool is_unsigned, int64_t *out);
+bool      ir_fold_unary(IROpcode op, int64_t v, int from_size, int size,
+                        int64_t *out);
 
 #endif /* AXIS_IR_H */

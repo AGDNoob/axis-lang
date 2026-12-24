@@ -594,7 +594,7 @@ static void magic_div_func(IRFunc *fn)
                 int t_nw = fn->temp_count++;
                 int t_m = fn->temp_count++, t_p = fn->temp_count++;
                 int t_hw = fn->temp_count++, t_h = fn->temp_count++;
-                EMIT_I(IR_ZEXT, MK_TW(t_nw), n_op, MK_NONE, 0);
+                EMIT_I(IR_ZEXT, MK_TW(t_nw), n_op, MK_NONE, 4);
                 EMIT_I(IR_LOAD_IMM, MK_TW(t_m), MK_I((int64_t)(uint64_t)magic), MK_NONE, 0);
                 EMIT_I(IR_MUL, MK_TW(t_p), MK_TW(t_nw), MK_TW(t_m), 0);
                 EMIT_I(IR_SHR, MK_TW(t_hw), MK_TW(t_p), MK_I(32), 1);
@@ -632,7 +632,7 @@ static void magic_div_func(IRFunc *fn)
                 int t_nw = fn->temp_count++;
                 int t_m = fn->temp_count++, t_p = fn->temp_count++;
                 int t_hw = fn->temp_count++, t_h = fn->temp_count++;
-                EMIT_I(IR_SEXT, MK_TW(t_nw), n_op, MK_NONE, 0);
+                EMIT_I(IR_SEXT, MK_TW(t_nw), n_op, MK_NONE, 4);
                 EMIT_I(IR_LOAD_IMM, MK_TW(t_m), MK_I((int64_t)magic), MK_NONE, 0);
                 EMIT_I(IR_MUL, MK_TW(t_p), MK_TW(t_nw), MK_TW(t_m), 0);
                 EMIT_I(IR_SHR, MK_TW(t_hw), MK_TW(t_p), MK_I(32), 0);

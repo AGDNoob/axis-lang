@@ -15,6 +15,7 @@
 
 #include "axis_ast.h"
 #include "axis_arena.h"
+#include "axis_types.h"
 
 #include <setjmp.h>
 
@@ -31,7 +32,7 @@ struct Symbol {
     ASTTypeNode  *array_type;     /* non-NULL for array variables  */
     bool          used;           /* set when variable is referenced */
     bool          is_input;       /* true if declared with input() */
-    int           input_flag_offset; /* stack offset for input flag */
+    int          *input_flag_offset; /* AST slot holding the input flag's stack offset */
     SrcLoc        def_loc;        /* location of definition */
     Symbol       *next;           /* linked list within scope      */
 };
@@ -64,10 +65,7 @@ typedef struct {
     Scope       *current_scope;
 
     /* Registered type definitions */
-    ASTFieldDef *field_defs;
-    int          field_count;
-    ASTEnumDef  *enum_defs;
-    int          enum_count;
+    TypeEnv      types;
 
     /* Function signature table */
     FuncSig     *func_sigs;       /* linked list */

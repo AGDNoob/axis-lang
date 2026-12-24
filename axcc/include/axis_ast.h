@@ -62,6 +62,7 @@ struct ASTExpr {
     ExprKind    kind;
     SrcLoc      loc;
     const char *inferred_type;  /* filled by semantic pass (e.g. "i32") */
+    ASTTypeNode *type_node;     /* full type when inferred_type is "array" */
     union {
         /* EXPR_INT_LIT */
         struct { int64_t value; }                               int_lit;
@@ -169,12 +170,14 @@ struct ASTStmt {
             int          total_size;    /* filled by semantic pass   */
             int          input_flag_offset; /* stack offset for input flag (0 if not input) */
             bool         is_const;      /* true if declared with const */
+            bool         is_alias;      /* const alias: shares the source's slot */
         } var_decl;
 
         /* STMT_ASSIGN */
         struct {
             const char *name;
             ASTExpr    *value;
+            int         input_flag_offset; /* set for name = input() */
         } assign;
 
         /* STMT_INDEX_ASSIGN */
@@ -240,8 +243,10 @@ struct ASTStmt {
             ASTStmt   **body;
             int         body_count;
             /* Populated by semantic pass for array iteration */
-            int         array_elem_size;  /* element size in bytes  */
+            ASTTypeNode *elem_type;       /* NULL when iterating a range */
             int         array_count;      /* number of elements     */
+            const char *var_type;
+            int         var_offset;       /* stack slot of the loop variable */
             const char *flag;       /* optional @flag name (NULL if none) */
         } for_loop;
 
@@ -296,6 +301,8 @@ typedef struct {
     bool         is_update;     /* "update" modifier on parameter */
     bool         is_copy;       /* "copy" modifier on parameter   */
     int          stack_offset;  /* filled by semantic pass */
+    int          wb_offset;     /* caller-address slot of an update param */
+    int          input_flag_offset; /* set when the param receives input() */
     SrcLoc       loc;
 } ASTParam;
 
@@ -356,6 +363,7 @@ typedef struct {
     int            func_count;
     ASTStmt      **statements;  /* top-level statements */
     int            stmt_count;
+    int            top_stack_size;  /* frame of the top-level code (semantic) */
     ASTFieldDef   *field_defs;  /* arena-allocated array */
     int            field_count;
     ASTEnumDef    *enum_defs;   /* arena-allocated array */

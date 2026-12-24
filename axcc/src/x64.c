@@ -242,8 +242,15 @@ static void emit_load_imm(CodeBuf *cb, int reg, int64_t val)
             cb_emit8(cb, rex(0, reg, 0, reg));
         cb_emit8(cb, 0x31);
         cb_emit8(cb, modrm(3, reg, reg));
-    } else if (val >= -0x80000000LL && val <= 0x7FFFFFFFLL) {
+    } else if (val > 0 && val <= 0xFFFFFFFFLL) {
         emit_mov_reg_imm32(cb, reg, (int32_t)(uint32_t)val);
+    } else if (val >= INT32_MIN && val < 0) {
+        /* mov r64, imm32 sign-extends; the 32-bit form would clear the
+         * upper half and turn a negative 64-bit value positive */
+        cb_emit8(cb, rex(1, 0, 0, reg));
+        cb_emit8(cb, 0xC7);
+        cb_emit8(cb, modrm(3, 0, reg));
+        cb_emit32(cb, (uint32_t)(int32_t)val);
     } else {
         emit_mov_reg_imm64(cb, reg, val);
     }
@@ -572,6 +579,12 @@ static int oper_phys(const X64Ctx *ctx, const IROper *op)
     return -1;
 }
 
+/* Is this the only instruction that reads the temp? */
+static bool used_once(const X64Ctx *ctx, const IROper *op)
+{
+    return op->kind == OPER_TEMP && ctx->temp_uses[op->temp_id] == 1;
+}
+
 /* Get the dest physical register for a temp, or fallback. */
 static int dest_reg(const X64Ctx *ctx, const IROper *dest, int fallback)
 {
@@ -639,6 +652,31 @@ static void emit_test_rr_w(CodeBuf *cb, int a, int b, int wide)
     else      emit_rex32(cb, b, 0, a);
     cb_emit8(cb, 0x85);
     cb_emit8(cb, modrm(3, b, a));
+}
+
+/* Extend the low 'from' bytes of src into dst: movsx / movzx / mov.
+ * Zero extension always fills the whole register; sign extension fills 64 bits
+ * when 'wide', else 32. */
+static void emit_extend(CodeBuf *cb, int dst, int src, int from, bool sign,
+                        bool wide)
+{
+    if (from >= 8) {
+        emit_mov_reg_reg64(cb, dst, src);
+    } else if (from == 4) {
+        if (sign && wide) {
+            cb_emit8(cb, rex(1, dst, 0, src));
+            cb_emit8(cb, 0x63);                     /* movsxd r64, r32 */
+            cb_emit8(cb, modrm(3, dst, src));
+        } else {
+            emit_mov_reg_reg(cb, dst, src);         /* clears the upper half */
+        }
+    } else {
+        /* The REX prefix is also what makes sil/dil/bpl accessible */
+        cb_emit8(cb, rex(sign && wide, dst, 0, src));
+        cb_emit8(cb, 0x0F);
+        cb_emit8(cb, (uint8_t)((sign ? 0xBE : 0xB6) + (from == 2 ? 1 : 0)));
+        cb_emit8(cb, modrm(3, dst, src));
+    }
 }
 
 /* not eax (32-bit) */
@@ -752,16 +790,6 @@ static void __attribute__((unused)) emit_add_rsp_imm32(CodeBuf *cb, int32_t val)
     cb_emit8(cb, rex(1, 0, 0, RSP));
     cb_emit8(cb, 0x81);
     cb_emit8(cb, modrm(3, 0, RSP));    /* /0 = add */
-    cb_emit32(cb, (uint32_t)val);
-}
-
-/* â”€â”€ cmp reg, imm32  (32-bit) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_cmp_reg_imm32(CodeBuf *cb, int reg, int32_t val)
-{
-    emit_rex32(cb, 0, 0, reg);
-    cb_emit8(cb, 0x81);
-    cb_emit8(cb, modrm(3, 7, reg));    /* /7 = cmp */
     cb_emit32(cb, (uint32_t)val);
 }
 
@@ -1006,6 +1034,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn);
 
 /* Forward declare runtime helpers we'll emit calls to */
 static const char *RT_WRITE_I64   = "__axis_write_i64";
+static const char *RT_WRITE_U64   = "__axis_write_u64";
 static const char *RT_WRITE_STR   = "__axis_write_str";
 static const char *RT_WRITE_BOOL  = "__axis_write_bool";
 static const char *RT_WRITE_CHAR  = "__axis_write_char";
@@ -1150,7 +1179,8 @@ static int gen_arith(X64Ctx *ctx, const IRFunc *fn, int idx,
              * Saves 2 instructions vs non-fused (4 â†’ 2 insns). */
             if (ins->dest.kind == OPER_TEMP && idx + 1 < fn->instr_count) {
                 const IRInstr *nx = &fn->instrs[idx + 1];
-                if (nx->op == IR_ADD) {
+                if (nx->op == IR_ADD && used_once(ctx, &ins->dest) &&
+                    (nx->dest.size == 8) == (ins->dest.size == 8)) {
                     const IROper *add_other = NULL;
                     if (nx->src1.kind == OPER_TEMP &&
                         nx->src1.temp_id == ins->dest.temp_id)
@@ -1182,6 +1212,7 @@ static int gen_arith(X64Ctx *ctx, const IRFunc *fn, int idx,
                                 int tmp = RAX;
                                 if (tmp == sr || tmp == ar) tmp = RCX;
                                 if (tmp == sr || tmp == ar) tmp = RDX;
+                                src_invalidate(tmp);
                                 emit_lea_base_idx_scale(cb, tmp, ar, sr, 8, ins->dest.size == 8);
                                 emit_alu_rr_w(cb, 0x29, tmp, sr, ins->dest.size == 8);
                                 emit_mov_reg_reg64(cb, dr, tmp);
@@ -1203,6 +1234,7 @@ static int gen_arith(X64Ctx *ctx, const IRFunc *fn, int idx,
             if (sr == dr) {
                 /* src and dest share register; stash src first */
                 int scratch = (dr == RCX) ? RDX : RCX;
+                src_invalidate(scratch);
                 emit_mov_reg_reg64(cb, scratch, sr);
                 emit_shift_imm(cb, dr, 4, 3, ins->dest.size == 8);
                 emit_alu_rr_w(cb, 0x29, dr, scratch, ins->dest.size == 8);
@@ -1216,7 +1248,7 @@ static int gen_arith(X64Ctx *ctx, const IRFunc *fn, int idx,
             break;
         }
         /* 3-operand IMUL with immediate: imul $imm, src, dst */
-        if (var_op) {
+        if (var_op && cval >= INT32_MIN && cval <= INT32_MAX) {
             int dr = dest_reg(ctx, &ins->dest, RAX);
             int sr = oper_phys(ctx, var_op);
             if (sr < 0 || sr == REG_SPILLED) {
@@ -1319,7 +1351,7 @@ static int gen_arith(X64Ctx *ctx, const IRFunc *fn, int idx,
                 emit_idiv_reg(cb, RCX);
             }
         }
-        emit_mov_reg_reg(cb, RAX, RDX);
+        emit_mov_reg_reg64(cb, RAX, RDX);
         if (ins->dest.kind == OPER_TEMP)
             store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
         break;
@@ -1413,32 +1445,17 @@ static int gen_bitwise(X64Ctx *ctx, const IRInstr *ins)
         break;
     }
 
-    case IR_SHL: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        int wide_sh = (ins->dest.size == 8);
-        load_oper(ctx, dr, &ins->src1);
-        if (ins->src2.kind == OPER_IMM) {
-            emit_shift_imm(cb, dr, 4, (uint8_t)(ins->src2.imm & (wide_sh ? 63 : 31)), wide_sh);
-        } else {
-            if (dr == RCX) dr = RAX;
-            load_oper(ctx, dr, &ins->src1);
-            load_oper(ctx, RCX, &ins->src2);
-            emit_shift_cl(cb, dr, 4, wide_sh);
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
-    }
-
+    case IR_SHL:
     case IR_SHR: {
         int dr = dest_reg(ctx, &ins->dest, RAX);
-        uint8_t ext = ins->extra ? 5 : 7; /* shr or sar */
+        uint8_t ext = ins->op == IR_SHL ? 4 : ins->extra ? 5 : 7; /* shl, shr, sar */
         int wide_sh = (ins->dest.size == 8);
-        load_oper(ctx, dr, &ins->src1);
         if (ins->src2.kind == OPER_IMM) {
+            load_oper(ctx, dr, &ins->src1);
             emit_shift_imm(cb, dr, ext, (uint8_t)(ins->src2.imm & (wide_sh ? 63 : 31)), wide_sh);
         } else {
-            if (dr == RCX) dr = RAX;
+            /* The count is still needed after src1 is loaded, and goes to CL */
+            if (dr == RCX || dr == oper_phys(ctx, &ins->src2)) dr = RAX;
             load_oper(ctx, dr, &ins->src1);
             load_oper(ctx, RCX, &ins->src2);
             emit_shift_cl(cb, dr, ext, wide_sh);
@@ -1512,7 +1529,8 @@ static int gen_cmp(X64Ctx *ctx, const IRFunc *fn, int idx,
             const IRInstr *next = &fn->instrs[idx + 1];
             if ((next->op == IR_JZ || next->op == IR_JNZ) &&
                 next->src1.kind == OPER_TEMP &&
-                next->src1.temp_id == ins->dest.temp_id) {
+                next->src1.temp_id == ins->dest.temp_id &&
+                used_once(ctx, &ins->dest)) {
                 /* JNZ = jump when cmp is true  â†’ use cc as-is
                  * JZ  = jump when cmp is false â†’ invert cc (XOR 1) */
                 uint8_t bcc = (next->op == IR_JNZ) ? cc : (uint8_t)(cc ^ 1);
@@ -1779,6 +1797,21 @@ static int gen_memory(X64Ctx *ctx, const IRInstr *ins)
     case IR_MEMCPY: {
         /* dest = dst_addr (temp), src1 = src_addr (temp),
          * src2.imm = byte count, extra: 0=runtime, 1=compile */
+        if (ins->src1.kind == OPER_IMM) {
+            /* Clear memory: rep stosq, then rep stosb for the rest */
+            load_oper(ctx, RDX, &ins->dest);
+            emit_push(cb, RDI);
+            emit_mov_reg_reg64(cb, RDI, RDX);
+            emit_load_imm(cb, RAX, 0);
+            emit_load_imm(cb, RCX, ins->src2.imm / 8);
+            cb_emit8(cb, 0xF3); cb_emit8(cb, 0x48); cb_emit8(cb, 0xAB);
+            if (ins->src2.imm % 8) {
+                emit_load_imm(cb, RCX, ins->src2.imm % 8);
+                cb_emit8(cb, 0xF3); cb_emit8(cb, 0xAA);
+            }
+            emit_pop(cb, RDI);
+            break;
+        }
         load_oper(ctx, RCX, &ins->dest);   /* arg0: dst */
         load_oper(ctx, RDX, &ins->src1);   /* arg1: src */
         emit_load_imm(cb, R8, ins->src2.imm); /* arg2: count */
@@ -1843,81 +1876,21 @@ static int gen_memory(X64Ctx *ctx, const IRInstr *ins)
     return 1;
 }
 
-static int gen_convert(X64Ctx *ctx, const IRInstr *ins)
+static void gen_convert(X64Ctx *ctx, const IRInstr *ins)
 {
     CodeBuf *cb = &ctx->code;
-    switch (ins->op) {
-    /* â”€â”€ Sign extend â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_SEXT: {
-        load_oper(ctx, RAX, &ins->src1);
-        int src_sz = ins->src1.size;
-        if (src_sz == 1) {
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, 0xBE);                 /* movsx rax, al    */
-            cb_emit8(cb, modrm(3, RAX, RAX));
-        } else if (src_sz == 2) {
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, 0xBF);                 /* movsx rax, ax    */
-            cb_emit8(cb, modrm(3, RAX, RAX));
-        } else if (src_sz == 4) {
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x63);                 /* movsxd rax, eax  */
-            cb_emit8(cb, modrm(3, RAX, RAX));
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
+    int from = ins->op == IR_TRUNC ? 4 : ins->extra;
+    int dr   = dest_reg(ctx, &ins->dest, RAX);
+    int sr   = oper_phys(ctx, &ins->src1);
+    if (sr < 0) {
+        load_oper(ctx, dr, &ins->src1);
+        sr = dr;
     }
-
-    /* â”€â”€ Zero extend â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_ZEXT: {
-        load_oper(ctx, RAX, &ins->src1);
-        int src_sz = ins->src1.size;
-        if (src_sz == 1) {
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, 0xB6);                 /* movzx eax, al    */
-            cb_emit8(cb, modrm(3, RAX, RAX));
-        } else if (src_sz == 2) {
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, 0xB7);                 /* movzx eax, ax    */
-            cb_emit8(cb, modrm(3, RAX, RAX));
-        } else if (src_sz == 4) {
-            cb_emit8(cb, 0x89);                 /* mov eax, eax     */
-            cb_emit8(cb, modrm(3, RAX, RAX));   /* clears upper 32  */
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-    }
-
-    /* â”€â”€ Truncate â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_TRUNC: {
-        load_oper(ctx, RAX, &ins->src1);
-        int dst_sz = ins->dest.size;
-        if (dst_sz == 1) {
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, 0xB6);                 /* movzx eax, al    */
-            cb_emit8(cb, modrm(3, RAX, RAX));
-        } else if (dst_sz == 2) {
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, 0xB7);                 /* movzx eax, ax    */
-            cb_emit8(cb, modrm(3, RAX, RAX));
-        } else if (dst_sz == 4) {
-            cb_emit8(cb, 0x89);                 /* mov eax, eax     */
-            cb_emit8(cb, modrm(3, RAX, RAX));   /* clears upper 32  */
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-    }
-
-    default: break;
-    }
-    return 1;
+    src_invalidate(dr);
+    emit_extend(cb, dr, sr, from, ins->op == IR_SEXT, ins->dest.size == 8);
+    if (ins->dest.kind == OPER_TEMP)
+        store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
 }
-
 
 /*
  * gen_instr â€“ Lower a single IR instruction to x86-64 machine code.
@@ -1976,7 +1949,8 @@ static int gen_instr(X64Ctx *ctx, const IRFunc *fn, int idx)
         if (ins->dest.kind == OPER_TEMP)
             store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
         else if (ins->dest.kind == OPER_STACK)
-            emit_store_rbp(cb, ctx->frame_size + ins->dest.stack_off, dr);
+            emit_store_rbp_sz(cb, ctx->frame_size + ins->dest.stack_off, dr,
+                              ins->dest.size);
         break;
     }
 
@@ -2151,17 +2125,18 @@ static int gen_instr(X64Ctx *ctx, const IRFunc *fn, int idx)
     /* â”€â”€ WRITE (built-in I/O) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
     case IR_WRITE: {
         /* src1 = value to write, dest.imm = newline flag
-         * extra = write-type hint (0=int, 1=str, 2=bool, 3=char) */
-        load_oper(ctx, RAX, &ins->src1);
+         * extra = 0 signed int, 1 str, 2 bool, 3 char, 4 unsigned int */
+        load_oper(ctx, RCX, &ins->src1);
 
-        /* Prepare argument: value in RCX (first arg, Win64) */
-        emit_mov_reg_reg64(cb, RCX, RAX);
+        /* The helpers take 64 bits; a narrow temp only has its lower half */
+        if (ins->src1.size < 8)
+            emit_extend(cb, RCX, RCX, 4, ins->extra == 0, true);
 
-        /* Shadow space is pre-allocated in the frame */
         switch (ins->extra) {
         case 1:  emit_call_sym(ctx, RT_WRITE_STR);  break;
         case 2:  emit_call_sym(ctx, RT_WRITE_BOOL); break;
         case 3:  emit_call_sym(ctx, RT_WRITE_CHAR); break;
+        case 4:  emit_call_sym(ctx, RT_WRITE_U64);  break;
         default: emit_call_sym(ctx, RT_WRITE_I64);  break;
         }
 
@@ -2276,6 +2251,21 @@ static void emit_epilogue(X64Ctx *ctx)
     emit_ret(cb);
 }
 
+/* Count the reads of every temp, so that code which merges an instruction
+ * into the next one knows whether the result is needed elsewhere. */
+static void count_temp_uses(X64Ctx *ctx, const IRFunc *fn)
+{
+    ctx->temp_uses = (int *)arena_alloc(ctx->arena,
+                                        (size_t)(fn->temp_count + 1) * sizeof(int));
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->src1.kind == OPER_TEMP) ctx->temp_uses[ins->src1.temp_id]++;
+        if (ins->src2.kind == OPER_TEMP) ctx->temp_uses[ins->src2.temp_id]++;
+        if (ins->dest.kind == OPER_TEMP && ir_reads_dest(ins->op))
+            ctx->temp_uses[ins->dest.temp_id]++;
+    }
+}
+
 static void gen_function(X64Ctx *ctx, const IRFunc *fn)
 {
     CodeBuf *cb = &ctx->code;
@@ -2306,6 +2296,8 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
                 ctx->spill_map[t] = -1;
         }
     }
+
+    count_temp_uses(ctx, fn);
 
     /* Build list of callee-saved registers used by the allocator */
     ctx->callee_save_count = 0;
@@ -2372,6 +2364,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
     uint8_t sw_bcc        = 0;
     int  sw_preg          = -1;
     int32_t sw_fv         = 0;
+    bool sw_wide          = false;
     IROpcode sw_cop       = (IROpcode)0;
     int  sw_skip_start    = -1;   /* first IR index to skip (inclusive) */
     int  sw_skip_end      = -1;   /* last IR index to skip (exclusive)  */
@@ -2434,6 +2427,11 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
                         }
                     }
 
+                    /* The fast paths skip the constant and the compare */
+                    if ((ct >= 0 && ctx->temp_uses[ct] != 1) ||
+                        !used_once(ctx, &cmp->dest))
+                        ok = false;
+
                     if (ok && fv >= INT32_MIN && fv <= INT32_MAX) {
                         int cmpt = cmp->dest.temp_id;
                         int b = j + 1;
@@ -2486,6 +2484,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
                             sw_preg = preg;
                             sw_fv   = (int32_t)fv;
                             sw_cop  = cop;
+                            sw_wide = fn->param_info[pidx].size == 8;
 
                             /* (a) Check branch TARGET â†’ simple return */
                             int li = -1;
@@ -2550,7 +2549,8 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
                                     while (ri < ic && ir[ri].op == IR_NOP) ri++;
                                     if (ri < ic && ir[ri].op == IR_RET &&
                                         ir[ri].src1.kind == OPER_TEMP &&
-                                        ir[ri].src1.temp_id == rt) {
+                                        ir[ri].src1.temp_id == rt &&
+                                        ctx->temp_uses[rt] == 1) {
                                         sw_fallthrough = true;
                                         sw_has_retval = true;
                                         sw_retval = rv;
@@ -2571,9 +2571,9 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
      * Base-case callers pay zero frame overhead.              */
     if (sw_fallthrough) {
         if (sw_fv == 0 && (sw_cop == IR_CMP_EQ || sw_cop == IR_CMP_NE)) {
-            emit_test_rr(cb, sw_preg, sw_preg);
+            emit_test_rr_w(cb, sw_preg, sw_preg, sw_wide);
         } else {
-            emit_cmp_reg_imm32(cb, sw_preg, sw_fv);
+            emit_alu_ri_w(cb, sw_preg, 7, sw_fv, sw_wide);
         }
         int skip_patch = emit_jcc_rel32(cb, sw_bcc);
         if (sw_ret_param) {
@@ -2601,9 +2601,9 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
      * is placed after the epilogue (patched via sw_patch).     */
     if (sw_branch_target) {
         if (sw_fv == 0 && (sw_cop == IR_CMP_EQ || sw_cop == IR_CMP_NE)) {
-            emit_test_rr(cb, sw_preg, sw_preg);
+            emit_test_rr_w(cb, sw_preg, sw_preg, sw_wide);
         } else {
-            emit_cmp_reg_imm32(cb, sw_preg, sw_fv);
+            emit_alu_ri_w(cb, sw_preg, 7, sw_fv, sw_wide);
         }
         sw_patch = emit_jcc_rel32(cb, sw_bcc);
     }
@@ -2637,28 +2637,22 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
                 if (fn->param_info[p].is_field)  continue;
                 if (fn->param_info[p].is_update) continue;
                 int poff = fn->param_info[p].offset;
-                int load_count = 0, store_count = 0, lea_count = 0;
-                int load_idx = -1;
+                int load_idx = -1, refs = 0;
+                bool in_entry = true;   /* before the first label? */
                 for (int j = 0; j < fn->instr_count; j++) {
                     const IRInstr *ins = &fn->instrs[j];
-                    if (ins->op == IR_LOAD_VAR &&
+                    if (ins->op == IR_LABEL) in_entry = false;
+                    if (ins->op == IR_LOAD_VAR && in_entry &&
                         ins->src1.kind == OPER_STACK &&
-                        ins->src1.stack_off == poff) {
-                        load_count++;
+                        ins->src1.stack_off == poff)
                         load_idx = j;
-                    }
-                    if (ins->op == IR_STORE_VAR &&
-                        ins->dest.kind == OPER_STACK &&
-                        ins->dest.stack_off == poff) {
-                        store_count++;
-                    }
-                    if (ins->op == IR_LEA &&
-                        ins->src1.kind == OPER_STACK &&
-                        ins->src1.stack_off == poff) {
-                        lea_count++;
-                    }
+                    const IROper *ops[] = { &ins->dest, &ins->src1, &ins->src2 };
+                    for (int o = 0; o < 3; o++)
+                        if (ops[o]->kind == OPER_STACK &&
+                            ops[o]->stack_off == poff) refs++;
                 }
-                if (load_count != 1 || store_count != 0 || lea_count != 0)
+                /* A single load that runs exactly once, and nothing else */
+                if (load_idx < 0 || refs != 1)
                     continue;
                 /* Check that the LOAD_VAR dest temp is register-allocated */
                 const IRInstr *li = &fn->instrs[load_idx];
