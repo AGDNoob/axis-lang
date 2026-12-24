@@ -206,7 +206,6 @@ int *opt_count_defs(const IRFunc *fn);   /* writes per temp; the caller frees it
  * Has to run before SSA construction, which gives each value its own temp. */
 void opt_vars_to_temps(IRFunc *fn);
 
-bool has_complex_params(const IRFunc *fn);
 int  func_max_label(const IRFunc *fn);
 
 #endif /* AXIS_OPT_H */

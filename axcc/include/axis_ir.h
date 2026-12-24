@@ -165,13 +165,9 @@ typedef struct {
  * ═════════════════════════════════════════════════════════════ */
 
 typedef struct {
-    int  offset;     /* rbp-relative offset (negative) */
-    int  size;       /* byte width (1, 2, 4, 8)        */
-    bool is_update;  /* true for "update" params        */
-    int  wb_offset;  /* rbp-relative offset of hidden writeback-address slot */
-    bool is_field;   /* true for aggregate (field/struct) params passed by ptr */
+    int  offset;      /* rbp-relative offset (negative) */
+    int  size;        /* byte width (1, 2, 4, 8)        */
     bool is_unsigned; /* loads of the parameter zero-extend */
-    int  field_size; /* total byte size of the aggregate (for memcpy in prologue) */
 } IRParamInfo;
 
 /* The bytes of one variable, parameter or hidden slot of the frame */
@@ -189,6 +185,8 @@ typedef struct {
     int           stack_size;     /* aligned frame size (from semantic) */
     int           param_count;    /* total params incl. hidden update-addr args */
     int           visible_param_count; /* original user-visible param count */
+    bool          takes_addresses; /* arrays, fields and "update" parameters are
+                                    * passed as the address of a variable */
     IRParamInfo  *param_info;     /* array[param_count]: offset/size per param */
     IRObject     *objects;        /* sorted by offset, without overlaps */
     int           object_count;

@@ -19,6 +19,7 @@
 typedef struct {
     IRProgram    *prog;
     IRFunc       *cur;          /* function currently being lowered */
+    const ASTFunction *cur_ast;
     Arena        *arena;
     const SourceFile *file;     /* of the current function (for diagnostics) */
 
@@ -1200,18 +1201,20 @@ static void gen_write(IRGen *g, ASTStmt *st)
  * hidden slot, then writes back through the pointer (IR_STORE_IND). */
 static void emit_update_writeback(IRGen *g, SrcLoc loc)
 {
-    IRFunc *fn = g->cur;
-    for (int i = 0; i < fn->visible_param_count; i++) {
-        IRParamInfo *p = &fn->param_info[i];
+    const ASTFunction *fn = g->cur_ast;
+    for (int i = 0; fn && i < fn->param_count; i++) {
+        const ASTParam *p = &fn->params[i];
         if (!p->is_update) continue;
 
-        IROper addr = load_slot(g, p->wb_offset, 8, false, loc);
-        if (p->is_field) {
+        const char *type = type_node_name(p->type_node);
+        int         size = type_node_size(&g->types, p->type_node);
+        IROper      addr = load_slot(g, p->wb_offset, 8, false, loc);
+        if (is_aggregate(g, type)) {
             Place dst = { .base = addr };
-            emit_copy(g, dst, stack_place(p->offset), p->field_size, false, loc);
+            emit_copy(g, dst, stack_place(p->stack_offset), size, false, loc);
         } else {
-            IROper v = load_slot(g, p->offset, p->size, p->is_unsigned, loc);
-            emit(g, IR_STORE_IND, addr, v, oper_none(), p->size, loc);
+            IROper v = load_slot(g, p->stack_offset, size, is_unsigned(g, type), loc);
+            emit(g, IR_STORE_IND, addr, v, oper_none(), size, loc);
         }
     }
 }
@@ -1599,7 +1602,8 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
     out->param_count = fn->param_count + update_count;
 
     IRFunc *prev = g->cur;
-    g->cur = out;
+    g->cur     = out;
+    g->cur_ast = fn;
     irgen_scope_push(g);
 
     if (out->param_count > 0)
@@ -1612,26 +1616,19 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
         const char  *type = type_node_name(p->type_node);
         int          size = type_node_size(&g->types, p->type_node);
 
-        add_variable(g, p->stack_offset, is_aggregate(g, type) ? AXIS_MAX(size, 8)
-                                                               : size,
-                     p->input_flag_offset);
-        if (p->is_update) ir_add_object(out, p->wb_offset, 8);
-
-        info->offset      = p->stack_offset;
-        info->is_update   = p->is_update;
-        info->is_unsigned = is_unsigned(g, type);
+        add_variable(g, p->stack_offset, size, p->input_flag_offset);
+        *info = (IRParamInfo){ p->stack_offset, size, is_unsigned(g, type) };
         if (is_aggregate(g, type)) {
-            info->is_field   = true;    /* passed by address, copied on entry */
-            info->size       = 8;
-            info->field_size = size;
-        } else {
-            info->size = size;
+            /* Passed by address, and copied */
+            *info = (IRParamInfo){ alloc_hidden(g, 8), 8, false };
+            Place from = { .base = load_slot(g, info->offset, 8, false, fn->loc) };
+            emit_copy(g, stack_place(p->stack_offset), from, size, false, fn->loc);
+            out->takes_addresses = true;
         }
         if (p->is_update) {
-            info->wb_offset = p->wb_offset;
-            out->param_info[hidden].offset = p->wb_offset;
-            out->param_info[hidden].size   = 8;
-            hidden++;
+            ir_add_object(out, p->wb_offset, 8);
+            out->param_info[hidden++] = (IRParamInfo){ p->wb_offset, 8, false };
+            out->takes_addresses = true;
         }
         irgen_scope_add(g, p->name, p->stack_offset);
     }
@@ -1652,7 +1649,8 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
     }
 
     irgen_scope_pop(g);
-    g->cur = prev;
+    g->cur     = prev;
+    g->cur_ast = NULL;
 }
 
 /* ═════════════════════════════════════════════════════════════

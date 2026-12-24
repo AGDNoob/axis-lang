@@ -19,9 +19,8 @@ static void tco_func(IRFunc *fn)
     if (fn->param_count == 0 && fn->visible_param_count == 0)
         return;  /* nothing to tail-call-optimize without params */
 
-    /* Skip update/field params – too complex for flat-IR TCO */
-    if (has_complex_params(fn))
-        return;
+    /* The variables behind the addresses are gone after the tail call */
+    if (fn->takes_addresses) return;
 
     /* Bail out if any self-call is NOT in tail position.
      * Mixing TCO and non-TCO self-calls causes stale register temps

@@ -69,15 +69,6 @@ typedef struct {
 
 /* ── Shared helpers ───────────────────────────────────────── */
 
-bool has_complex_params(const IRFunc *fn)
-{
-    for (int i = 0; i < fn->param_count; i++) {
-        if (fn->param_info[i].is_update || fn->param_info[i].is_field)
-            return true;
-    }
-    return false;
-}
-
 int func_max_label(const IRFunc *fn)
 {
     int mx = -1;
@@ -274,8 +265,7 @@ static IROper shifted(IROper op, const Shift *by)
     return op;
 }
 
-/* The start of the callee: its parameters get their values, and arrays and
- * fields, which are passed by address, are copied. */
+/* The parameters of the callee get their values */
 static void add_params(Body *body, const IRFunc *callee, const IROper *args,
                        const Shift *by, SrcLoc loc)
 {
@@ -283,16 +273,8 @@ static void add_params(Body *body, const IRFunc *callee, const IROper *args,
         const IRParamInfo *info = &callee->param_info[p];
         IROper slot = { .kind = OPER_STACK, .size = info->size,
                         .stack_off = info->offset + by->stack };
-        if (!info->is_field) {
-            add(body, (IRInstr){ .op = IR_STORE_VAR, .dest = slot,
-                                 .src1 = args[p], .loc = loc });
-            continue;
-        }
-        IROper to = { .kind = OPER_TEMP, .size = 8, .temp_id = body->temps++ };
-        add(body, (IRInstr){ .op = IR_LEA, .dest = to, .src1 = slot, .loc = loc });
-        add(body, (IRInstr){ .op = IR_MEMCPY, .dest = to, .src1 = args[p],
-                             .src2 = { .kind = OPER_IMM, .size = 4,
-                                       .imm = info->field_size }, .loc = loc });
+        add(body, (IRInstr){ .op = IR_STORE_VAR, .dest = slot, .src1 = args[p],
+                             .loc = loc });
     }
 }
 

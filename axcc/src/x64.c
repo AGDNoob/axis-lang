@@ -1534,9 +1534,8 @@ static void select_params(Gen *g)
             if (ops[k]->kind != OPER_STACK) continue;
             for (int p = 0; p < fn->param_count; p++) {
                 const IRParamInfo *pi = &fn->param_info[p];
-                int size = pi->is_field ? pi->field_size : pi->size;
-                int off  = ops[k]->stack_off - pi->offset;
-                if (off < 0 || off >= size) continue;
+                int off = ops[k]->stack_off - pi->offset;
+                if (off < 0 || off >= pi->size) continue;
                 refs[p]++;
                 load[p] = at_start && ins->op == IR_LOAD_VAR ? i : -1;
                 if (off != 0) simple[p] = false;
@@ -1547,12 +1546,12 @@ static void select_params(Gen *g)
     for (int p = 0; p < fn->param_count; p++) {
         const IRParamInfo *pi = &fn->param_info[p];
         if (refs[p] == 0) continue;
-        if (!pi->is_field && refs[p] == 1 && load[p] >= 0 && simple[p]) {
+        if (refs[p] == 1 && load[p] >= 0 && simple[p]) {
             const IRInstr *ins = &fn->instrs[load[p]];
             EntryTemp e = { ins->dest.temp_id, p, ins->src1.size, ins->extra != 0 };
             g->entry[g->entry_count++] = e;
             g->info[load[p]].at = -1;
-        } else if (!pi->is_field && p >= 4 && simple[p]) {
+        } else if (p >= 4 && simple[p]) {
             ParamHome h = { pi->offset, p };
             g->homes[g->home_count++] = h;
         } else {
@@ -1629,34 +1628,6 @@ static void layout_frame(Gen *g)
     if (g->makes_calls && (incoming_args(g) & 15)) g->frame_size += 8;
 }
 
-/* Copy a field that was passed by address into the variable of the parameter.
- * RAX, R10 and R11 are free at this point. */
-static void copy_field_param(Gen *g, RM to, int from, int size)
-{
-    CodeBuf *cb = g->cb;
-    if (size <= INLINE_COPY) {
-        copy_pieces(g, to, rm_mem(from, 0), size, RAX);
-        return;
-    }
-    int rest = size % 8;
-    if (rest)
-        copy_pieces(g, moved_by(to, size - 8), rm_mem(from, size - 8), 8, RAX);
-    asm_mov(cb, RAX, RCX, true);
-    asm_mov(cb, R11, RDI, true);
-    if (from == R10) {
-        asm_xchg(cb, RSI, R10);
-    } else {
-        asm_mov(cb, R10, RSI, true);
-        asm_mov(cb, RSI, from, true);
-    }
-    asm_lea(cb, RDI, to, true);
-    asm_mov_imm(cb, RCX, size / 8, false);
-    asm_rep_movs(cb);
-    asm_mov(cb, RCX, RAX, true);
-    asm_mov(cb, RSI, R10, true);
-    asm_mov(cb, RDI, R11, true);
-}
-
 static void emit_prologue(Gen *g)
 {
     CodeBuf      *cb = g->cb;
@@ -1672,9 +1643,7 @@ static void emit_prologue(Gen *g)
         int from = p < 4 ? arg_regs[p] : R10;
         if (p >= 4)
             asm_extend(cb, from, incoming_arg(g, p), 8, false, true);
-        RM to = rm_mem(RSP, g->frame_size + pi->offset);
-        if (pi->is_field) copy_field_param(g, to, from, pi->field_size);
-        else              asm_store(cb, to, from, pi->size);
+        asm_store(cb, rm_mem(RSP, g->frame_size + pi->offset), from, pi->size);
     }
 
     /* Parameters in temps.  First what does not change other registers, then
