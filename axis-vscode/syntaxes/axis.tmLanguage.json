@@ -11,6 +11,7 @@
     { "include": "#enum-definition" },
     { "include": "#return-type-arrow" },
     { "include": "#copy-expression" },
+    { "include": "#alias-declaration" },
     { "include": "#variable-declaration" },
     { "include": "#variable-declaration-usertype" },
     { "include": "#array-type" },
@@ -227,6 +228,19 @@
             "1": { "name": "keyword.modifier.axis" },
             "2": { "name": "punctuation.accessor.axis" },
             "3": { "name": "support.constant.mode.axis" }
+          }
+        }
+      ]
+    },
+
+    "alias-declaration": {
+      "patterns": [
+        {
+          "comment": "name: type = alias other — only a keyword in front of another name, a variable may also be called alias",
+          "match": "(=)\\s*(alias)\\s+(?!(?:and|or|as)\\b)(?=[a-zA-Z_])",
+          "captures": {
+            "1": { "name": "keyword.operator.assignment.axis" },
+            "2": { "name": "keyword.modifier.axis" }
           }
         }
       ]
