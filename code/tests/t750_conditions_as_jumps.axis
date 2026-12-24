@@ -1,0 +1,55 @@
+// OUTPUT: 0 316
+mode compile
+
+// A condition jumps, the same expression as a value does not: both have to
+// agree, and have to call the same functions in the same order
+func ask(update calls: i32, id: i32, answer: bool) -> bool:
+    calls = calls * 4 + id
+    return answer
+
+func check(a: bool, b: bool, c: bool, update calls: i32) -> i32:
+    bad: i32 = 0
+    n: i32 = 0
+    v: i32 = 0
+    w: i32 = 0
+
+    value: bool = ask(v, 1, a) and ask(v, 2, b) or ask(v, 3, c)
+    when ask(w, 1, a) and ask(w, 2, b) or ask(w, 3, c):
+        n = 1
+    when (n == 1) != value or v != w:
+        bad += 1
+    calls += v
+
+    n = 0
+    v = 0
+    w = 0
+    value = not (ask(v, 1, a) or ask(v, 2, b)) and (ask(v, 3, c) or not ask(v, 1, b))
+    when not (ask(w, 1, a) or ask(w, 2, b)) and (ask(w, 3, c) or not ask(w, 1, b)):
+        n = 1
+    else:
+        n = 2
+    when (n == 1) != value or v != w:
+        bad += 1
+    calls += v
+
+    n = 0
+    v = 0
+    w = 0
+    value = not (not ask(v, 1, a) and (ask(v, 2, b) or ask(v, 3, c)))
+    while not (not ask(w, 1, a) and (ask(w, 2, b) or ask(w, 3, c))):
+        n = 1
+        stop
+    when (n == 1) != value or v != w:
+        bad += 1
+    calls += v
+    return bad
+
+func main() -> i32:
+    bad: i32 = 0
+    calls: i32 = 0
+    for i in range(0, 8):
+        bad += check((i & 1) != 0, (i & 2) != 0, (i & 4) != 0, calls)
+    write(bad)
+    write(" ")
+    writeln(calls)
+    return 0

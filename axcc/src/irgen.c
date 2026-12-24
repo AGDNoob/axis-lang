@@ -1234,14 +1234,32 @@ static void gen_return(IRGen *g, ASTStmt *st)
     emit_return(g, v, st->loc);
 }
 
+/* Jump to the label if the condition is 'when', and go on if it is not */
+static void gen_condition(IRGen *g, ASTExpr *e, bool when, int label)
+{
+    if (e->kind == EXPR_UNARY && e->unary.op != TOK_MINUS) {
+        gen_condition(g, e->unary.operand, !when, label);
+        return;
+    }
+    if (e->kind == EXPR_BINARY &&
+        (e->binary.op == TOK_AND || e->binary.op == TOK_OR)) {
+        bool either = (e->binary.op == TOK_OR) == when;     /* one side is enough */
+        int  skip   = either ? label : new_label(g);
+        gen_condition(g, e->binary.left, either ? when : !when, skip);
+        gen_condition(g, e->binary.right, when, label);
+        if (!either) emit_label(g, skip, e->loc);
+        return;
+    }
+    emit_branch(g, when ? IR_JNZ : IR_JZ, label, gen_expr(g, e), e->loc);
+}
+
 static void gen_if(IRGen *g, ASTStmt *st)
 {
     int else_lbl = new_label(g);
     int end_lbl  = new_label(g);
-    IROper cond  = gen_expr(g, st->if_stmt.condition);
 
-    emit_branch(g, IR_JZ, st->if_stmt.else_body ? else_lbl : end_lbl, cond,
-                st->loc);
+    gen_condition(g, st->if_stmt.condition, false,
+                  st->if_stmt.else_body ? else_lbl : end_lbl);
     gen_block(g, st->if_stmt.body, st->if_stmt.body_count);
 
     if (st->if_stmt.else_body) {
@@ -1286,8 +1304,7 @@ static void gen_while(IRGen *g, ASTStmt *st)
     LoopState outer = enter_loop(g, st->while_loop.flag, end_lbl, top_lbl);
 
     emit_label(g, top_lbl, st->loc);
-    IROper cond = gen_expr(g, st->while_loop.condition);
-    emit_branch(g, IR_JZ, end_lbl, cond, st->loc);
+    gen_condition(g, st->while_loop.condition, false, end_lbl);
     gen_block(g, st->while_loop.body, st->while_loop.body_count);
     emit_jump(g, top_lbl, st->loc);
     emit_label(g, end_lbl, st->loc);
