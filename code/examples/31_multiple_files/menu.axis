@@ -1,0 +1,19 @@
+// Part of example 31: drinks, sizes and prices.
+// No "mode" line, because this file is only imported.
+
+export Size: enum:
+    Small
+    Large
+
+export Drink: field:
+    name: str = ""
+    cents: i32 = 0      // price of a small one
+
+export func price(drink: Drink, size: Size) -> i32:
+    when size == Size.Large:
+        return drink.cents + surcharge(drink.cents)
+    return drink.cents
+
+// Without "export", only this file can use it. A large drink costs 25% more.
+func surcharge(cents: i32) -> i32:
+    return cents / 4

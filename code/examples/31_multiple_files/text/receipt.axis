@@ -1,0 +1,38 @@
+// Part of example 31: writes the receipt.
+// Paths start at the folder of this file, so the menu is one folder up.
+
+import Drink, Size, price from ../menu
+
+export func title(name: str):
+    write("=== ")
+    write(name)
+    writeln(" ===")
+
+export func line(count: i32, drink: Drink, size: Size):
+    money(count * price(drink, size))
+    write("  ")
+    write(count)
+    write(" x ")
+    write(drink.name)
+    match size:
+        Size.Small:
+            writeln(" (small)")
+        Size.Large:
+            writeln(" (large)")
+
+export func total(cents: i32):
+    writeln("------")
+    money(cents)
+    writeln("  total")
+
+// Private helper: 240 becomes "  2.40"
+func money(cents: i32):
+    when cents < 10000:
+        write(" ")
+    when cents < 1000:
+        write(" ")
+    write(cents / 100)
+    write(".")
+    when cents % 100 < 10:
+        write("0")
+    write(cents % 100)

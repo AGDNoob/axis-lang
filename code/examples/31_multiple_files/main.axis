@@ -1,0 +1,26 @@
+// Example 31: Multiple Files
+// A small cafe writes a receipt. The program has three files:
+//
+//   main.axis            this one, it is started
+//   menu.axis            drinks, sizes and prices
+//   text/receipt.axis    writes the receipt
+
+mode script
+
+import menu                      // the whole file: menu.Drink, menu.price
+import Size from menu            // a single name: Size
+import text/receipt as paper     // a file in a folder, with another name
+
+coffee: menu.Drink = menu.Drink("Coffee", 240)
+tea: menu.Drink = menu.Drink("Tea", 200)
+cocoa: menu.Drink = menu.Drink("Cocoa", 355)
+
+paper.title("Corner Cafe")
+paper.line(2, coffee, Size.Large)
+paper.line(1, tea, Size.Small)
+paper.line(3, cocoa, Size.Small)
+
+sum: i32 = 2 * menu.price(coffee, Size.Large)
+sum += menu.price(tea, Size.Small)
+sum += 3 * menu.price(cocoa, Size.Small)
+paper.total(sum)

@@ -1,6 +1,6 @@
 # AXIS Examples
 
-A progressive collection of 30 examples showcasing the AXIS programming language — from basic output to compiled native binaries.
+A progressive collection of 31 examples showcasing the AXIS programming language — from basic output to compiled native binaries.
 
 ## Running Examples
 
@@ -8,6 +8,12 @@ A progressive collection of 30 examples showcasing the AXIS programming language
 
 ```bash
 axis run examples/01_hello_world.axis
+```
+
+**Several files** (example 31), start the main file:
+
+```bash
+axis run examples/31_multiple_files/main.axis
 ```
 
 **Compile mode** (examples 14, 15, 30):
@@ -52,7 +58,7 @@ echo $?
 | 21 | `21_aliases.axis` | Aliases | `alias` for shared storage, assignment for independent copies |
 | 22 | `22_input.axis` | User Input | `input()`, interactive I/O |
 
-### Applied Projects (23–30)
+### Applied Projects (23–31)
 
 | # | File | Topic | Features Covered |
 | - | ---- | ----- | ---------------- |
@@ -64,6 +70,7 @@ echo $?
 | 28 | `28_fast_power.axis` | Fast Exponentiation | Repeated squaring, bitwise operations |
 | 29 | `29_patterns.axis` | Number Patterns | Nested loops, text-based geometric shapes |
 | 30 | `30_compile_mode.axis` | Compile Mode | `mode compile`, `main() -> i32`, native binary |
+| 31 | `31_multiple_files/` | Multiple Files | `export`, `import`, `from`, `as`, folders, private functions |
 
 ## Language Features Demonstrated
 
@@ -82,5 +89,6 @@ echo $?
 - **Const**: `const name: type = value` for immutable bindings
 - **Labels**: `@flag` on loops for multi-level `stop`/`skip`
 - **Alias**: `name: type = alias other` for a second name of the same variable
+- **Multiple files**: `export` for functions, fields and enums, `import file`, `import name from file`, `as`
 - **Operators**: arithmetic, comparison, logical (`and`/`or`/`not`), bitwise
 - **Modes**: `mode script` (top-level execution) / `mode compile` (requires `main() -> i32`)
