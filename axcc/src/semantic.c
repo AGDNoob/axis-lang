@@ -1298,6 +1298,9 @@ static void analyze_for(Semantic *s, ASTStmt *f)
             const char *pt = analyze_expr(s, it->range.step);
             if (!is_integer_type(pt))
                 sem_error(s, f->loc, "Range step must be integer, got '%s'", pt);
+            if (it->range.step->kind == EXPR_INT_LIT &&
+                it->range.step->int_lit.value == 0)
+                sem_error(s, f->loc, "Range step must not be 0");
             coerce_literal(s, it->range.step, pt, vt);
         }
         var = define_symbol(s, f->for_loop.var_name, vt,
