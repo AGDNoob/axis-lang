@@ -1056,3 +1056,27 @@ void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
     arena_free(&scratch);
     if (verbose) fprintf(stderr, "[ssa] optimization complete\n");
 }
+
+/* About 6,000 lines.  Up to here, optimizing takes about 30 ms at most. */
+#define SCRIPT_MAX_INSTRS 30000
+
+OptLevel ssa_optimize_script(IRProgram *ir, Arena *arena, bool verbose)
+{
+    int64_t instrs = ir->top_level.instr_count;
+    for (int fi = 0; fi < ir->func_count; fi++) instrs += ir->funcs[fi].instr_count;
+
+    if (instrs > SCRIPT_MAX_INSTRS) {
+        if (verbose) fprintf(stderr, "[ssa] long script, not optimized\n");
+        for (int fi = 0; fi < ir->func_count; fi++)
+            opt_clean_jumps(&ir->funcs[fi], false);
+        opt_clean_jumps(&ir->top_level, false);
+        return OPT_O0;
+    }
+    Arena scratch;
+    arena_init(&scratch);
+    for (int fi = 0; fi < ir->func_count; fi++)
+        optimize_in(&scratch, &ir->funcs[fi], OPT_O1, arena, verbose);
+    optimize_in(&scratch, &ir->top_level, OPT_O1, arena, verbose);
+    arena_free(&scratch);
+    return OPT_O1;
+}

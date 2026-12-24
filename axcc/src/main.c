@@ -533,30 +533,27 @@ static int compile_to_exe(const char *input_path, const char *output_path,
 
     IRProgram ir;
     ir_program_init(&ir, &arena);
-    if (ast->mode == MODE_SCRIPT)
-        script_ir_generate(&ir, ast);
-    else
-        ir_generate(&ir, ast);
+    ir_generate(&ir, ast);
 
-    /* ── Optimization passes (compile mode only) ──────── */
-    if (ast->mode == MODE_COMPILE) {
-        if (opts->opt_level == OPT_O0) {
-            /* O0: no needless jumps and no unreachable code */
-            if (opts->verbose)
-                fprintf(stderr, "[axis] -O0: minimal passes\n");
-            for (int i = 0; i < ir.func_count; i++)
-                opt_clean_jumps(&ir.funcs[i], false);
-        } else {
-            /* O1+: full SSA pipeline */
-            if (opts->verbose)
-                fprintf(stderr, "[axis] running SSA optimization pipeline (-O%s)...\n",
-                        opts->opt_level == OPT_O1 ? "1" :
-                        opts->opt_level == OPT_O2 ? "2" :
-                        opts->opt_level == OPT_O3 ? "3" : "s");
-            ssa_optimize(&ir, opts->opt_level, &arena, opts->verbose);
-        }
-    } else if (opts->verbose) {
-        fprintf(stderr, "[axis] skipping optimizations (script mode)\n");
+    /* ── Optimization passes ────────────────────────────── */
+    OptLevel level = opts->opt_level;
+    if (ast->mode == MODE_SCRIPT) {
+        /* The -O options are for compile mode only */
+        level = ssa_optimize_script(&ir, &arena, opts->verbose);
+    } else if (level == OPT_O0) {
+        /* O0: no needless jumps and no unreachable code */
+        if (opts->verbose)
+            fprintf(stderr, "[axis] -O0: minimal passes\n");
+        for (int i = 0; i < ir.func_count; i++)
+            opt_clean_jumps(&ir.funcs[i], false);
+    } else {
+        /* O1+: full SSA pipeline */
+        if (opts->verbose)
+            fprintf(stderr, "[axis] running SSA optimization pipeline (-O%s)...\n",
+                    level == OPT_O1 ? "1" :
+                    level == OPT_O2 ? "2" :
+                    level == OPT_O3 ? "3" : "s");
+        ssa_optimize(&ir, level, &arena, opts->verbose);
     }
 
     if (opts->dump_ir) ir_dump(&ir, stderr);
@@ -570,7 +567,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
 
     X64Ctx x64;
     memset(&x64, 0, sizeof(x64));
-    x64.opt_level = opts->opt_level;
+    x64.opt_level = level;
     x64_codegen(&x64, &ir, &arena);
 
     if (opts->dump_x64) x64_dump(&x64, stderr);

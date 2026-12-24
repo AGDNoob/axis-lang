@@ -308,4 +308,9 @@ bool opt_unroll_loops(IRFunc *fn, OptLevel level, bool again, Arena *arena);
  * OptLevel decides how much is inlined. */
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose);
 
+/* The same for a script, which has to start at once: each function on its own,
+ * without inlining, and nothing at all if the script is very long.  Returns the
+ * level that this corresponds to. */
+OptLevel ssa_optimize_script(IRProgram *ir, Arena *arena, bool verbose);
+
 #endif /* AXIS_SSA_H */
