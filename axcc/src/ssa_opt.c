@@ -714,6 +714,12 @@ static void gvn_insert(GVNTable *t, const GVNKey *key, int temp)
     t->entries[slot] = (GVNEntry){ *key, temp };
 }
 
+/* Can the instruction be marked as part of an index?  The result is the same. */
+static bool may_be_index(IROpcode op)
+{
+    return op == IR_ADD || op == IR_MUL || op == IR_SHL;
+}
+
 /* Describe what a pure instruction computes.  Returns false if it cannot be
  * compared with others. */
 static bool gvn_key(const IRInstr *ins, const int *vn, int tc, GVNKey *key)
@@ -721,7 +727,7 @@ static bool gvn_key(const IRInstr *ins, const int *vn, int tc, GVNKey *key)
     const IROper *src[2] = { &ins->src1, &ins->src2 };
     memset(key, 0, sizeof(*key));
     key->op        = ins->op;
-    key->extra     = ins->extra;
+    key->extra     = may_be_index(ins->op) ? 0 : ins->extra;
     key->dest_size = ins->dest.size;
     key->src_size  = ins->src1.size;
     for (int i = 0; i < 2; i++) {
@@ -765,6 +771,8 @@ void ssa_gvn(SSAFunc *sf)
     /* Value number table: vn[temp] = value number */
     int *vn = (int *)xmalloc((size_t)tc * sizeof(int));
     for (int i = 0; i < tc; i++) vn[i] = i; /* start as identity */
+
+    int *def = (int *)xmalloc((size_t)tc * sizeof(int));    /* for index parts */
 
     /* GVN hash table (dynamic, grows at 70% load) */
     GVNTable tbl;
@@ -835,9 +843,13 @@ void ssa_gvn(SSAFunc *sf)
                 int existing = tbl.entries[slot].result_temp;
                 if (ssa_dominates(sf, sf->def_block[existing], b)) {
                     vn[dest] = vn[existing];    /* computed before */
+                    /* Now it is used for more than a valid index */
+                    if (may_be_index(ins->op) && ins->extra != IR_IN_RANGE)
+                        fn->instrs[def[existing]].extra = 0;
                     continue;
                 }
             }
+            def[dest] = i;
             gvn_insert(&tbl, &key, dest);
         }
     }
@@ -862,6 +874,7 @@ void ssa_gvn(SSAFunc *sf)
     }
 
     free(vn);
+    free(def);
     free(tbl.entries);
     free(tbl.valid);
     free(order);
