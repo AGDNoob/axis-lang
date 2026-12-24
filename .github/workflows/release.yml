@@ -28,7 +28,7 @@ jobs:
         run: make -j$(nproc)
 
       - name: Run tests
-        run: bash .github/scripts/run_tests.sh
+        run: python3 .github/scripts/run_tests.py
 
       - name: Stage artifact
         run: |
@@ -61,6 +61,10 @@ jobs:
         shell: cmd
         working-directory: axcc
         run: mingw32-make CC=gcc SHELL=cmd
+
+      - name: Run tests
+        shell: cmd
+        run: python .github\scripts\run_tests.py
 
       - name: Stage artifact
         shell: pwsh
