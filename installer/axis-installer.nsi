@@ -19,10 +19,10 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 ; ── Version info ─────────────────────────────────────────────
-VIProductVersion "1.3.0.0"
+VIProductVersion "1.3.1.0"
 VIAddVersionKey "ProductName" "AXIS Language"
-VIAddVersionKey "ProductVersion" "1.3.0"
-VIAddVersionKey "FileVersion" "1.3.0.0"
+VIAddVersionKey "ProductVersion" "1.3.1"
+VIAddVersionKey "FileVersion" "1.3.1.0"
 VIAddVersionKey "FileDescription" "AXIS Language Installer"
 VIAddVersionKey "LegalCopyright" "MIT License"
 
@@ -93,7 +93,7 @@ Section "AXIS Compiler" SecMain
     FileWrite $0 "echo     AA   AA  XX XX  II      SS$\r$\n"
     FileWrite $0 "echo     AA   AA XX   XX II SSSSSSS$\r$\n"
     FileWrite $0 "echo.$\r$\n"
-    FileWrite $0 "echo   AXIS Language v1.3.0$\r$\n"
+    FileWrite $0 "echo   AXIS Language v1.3.1$\r$\n"
     FileWrite $0 "echo   Installation complete!$\r$\n"
     FileWrite $0 "echo.$\r$\n"
     FileWrite $0 "echo   ============================================================$\r$\n"
@@ -136,7 +136,7 @@ Section "AXIS Compiler" SecMain
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AXIS" \
         "UninstallString" '"$INSTDIR\uninstall.exe"'
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AXIS" \
-        "DisplayVersion" "1.3.0"
+        "DisplayVersion" "1.3.1"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AXIS" \
         "Publisher" "AXIS Language"
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AXIS" \
