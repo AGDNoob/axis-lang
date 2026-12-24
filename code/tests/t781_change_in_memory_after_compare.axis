@@ -1,0 +1,26 @@
+// INPUT: 1
+// INPUT: 2
+// OUTPUT: 1
+// OUTPUT: 1
+// OUTPUT: -5
+// Adding to an element in memory sets the flags of the CPU: the comparison
+// before it must not lose its result.
+mode compile
+
+func main() -> i32:
+    a: i32 = input()
+    b: i32 = input()
+    v: (i32; 4)
+    t: i32 = v[a] + 1
+    c: bool = a < b
+    v[a] = t
+    when c:
+        writeln(1)
+    t = v[b] - 5
+    c = a > b
+    v[b] = t
+    when c:
+        writeln(2)
+    writeln(v[1])
+    writeln(v[2])
+    return 0

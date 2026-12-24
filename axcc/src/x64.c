@@ -551,7 +551,8 @@ static void select_update(Gen *g, const Select *s, int i, const IROper *value,
     const IRInstr *fn = g->fn->instrs;
     MemAccess at;
     if (value->kind != OPER_TEMP || s->exposed[value->temp_id] ||
-        !mem_access(&fn[i], &at) || at.size < 4 || value->size != at.size)
+        g->info[i].keep_flags || !mem_access(&fn[i], &at) || at.size < 4 ||
+        value->size != at.size)
         return;
     int k = s->def[value->temp_id] - 1;
     if (k < s->block || s->uses[k] != 1 || g->info[k].at != k || g->info[k].drop & DROP_DEST)
