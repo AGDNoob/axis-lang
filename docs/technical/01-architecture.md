@@ -25,19 +25,19 @@ Source Code (.axis)
     │
     ▼
 ┌──────────┐
-│  Lexer   │  lexer.c (~690 lines)
+│  Lexer   │  lexer.c (~700 lines)
 │          │  Source text → Token stream
 └────┬─────┘
      │
      ▼
 ┌──────────┐
-│  Parser  │  parser.c (~1730 lines)
+│  Parser  │  parser.c (~1880 lines)
 │          │  Token stream → Abstract Syntax Tree (AST)
 └────┬─────┘
      │
      ▼
 ┌──────────────┐
-│ Module Loader│  modules.c (~890 lines)
+│ Module Loader│  modules.c (~910 lines)
 │              │  Imports, name resolution, one AST for all files
 └────┬─────────┘
      │
@@ -84,7 +84,7 @@ Source Code (.axis)
 └─────────────┘
 ```
 
-Total: approximately 22,500 lines of C (24 source files, 18 headers).
+Total: approximately 22,700 lines of C (24 source files, 18 headers).
 
 ## Programs with Several Files
 
