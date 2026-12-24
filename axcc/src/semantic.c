@@ -1000,6 +1000,56 @@ static void analyze_vardecl(Semantic *s, ASTStmt *vd)
 
 /* ── Assignment ───────────────────────────────────────────── */
 
+/* Changing obj.member must not touch a const member on the way there. */
+static void check_const_member(Semantic *s, ASTExpr *obj, const char *member,
+                               SrcLoc loc)
+{
+    ASTFieldDef    *fd = find_field_def(s, obj->inferred_type);
+    ASTFieldMember *m  = fd ? type_find_member(fd, member) : NULL;
+    if (m && (fd->is_const || m->is_const))
+        sem_error(s, loc, "Cannot assign to const member '%s' of '%s'",
+                  member, fd->name);
+}
+
+static void check_const_path(Semantic *s, ASTExpr *e, SrcLoc loc)
+{
+    for (;;) {
+        if (e->kind == EXPR_FIELD_ACCESS) {
+            check_const_member(s, e->field_access.object,
+                               e->field_access.member, loc);
+            e = e->field_access.object;
+        } else if (e->kind == EXPR_INDEX) {
+            e = e->index.array;
+        } else return;
+    }
+}
+
+static const char *base_type_name(const ASTTypeNode *type)
+{
+    while (type->kind == TYPE_NODE_ARRAY) type = type->array.elem;
+    return type->simple.name;
+}
+
+static bool has_const_member(Semantic *s, const char *type)
+{
+    ASTFieldDef *fd = find_field_def(s, type);
+    if (!fd) return false;
+    if (fd->is_const) return true;
+    for (int i = 0; i < fd->member_count; i++)
+        if (fd->members[i].is_const ||
+            has_const_member(s, base_type_name(fd->members[i].type_node)))
+            return true;
+    return false;
+}
+
+/* A new value for the whole variable would change its const members too */
+static void check_no_const_member(Semantic *s, const char *type, SrcLoc loc)
+{
+    if (has_const_member(s, type))
+        sem_error(s, loc, "Cannot assign a new value of type '%s': it has "
+                          "const members", type);
+}
+
 static void analyze_assignment(Semantic *s, ASTStmt *a)
 {
     Symbol *sym = lookup_var(s, a->assign.name, a->loc);
@@ -1007,6 +1057,8 @@ static void analyze_assignment(Semantic *s, ASTStmt *a)
         sem_error(s, a->loc,
                   "Cannot assign to immutable variable: %s", a->assign.name);
     const char *target = sym->type_name;
+    check_no_const_member(s, sym->array_type ? base_type_name(sym->array_type)
+                                             : target, a->loc);
 
     if (strcmp(sym->type_name, "array") == 0 &&
         a->assign.value->kind != EXPR_COPY)
@@ -1063,6 +1115,7 @@ static void check_modifiable(Semantic *s, ASTExpr *obj, const char *what,
 static void check_assigned_type(Semantic *s, ASTTypeNode *target, ASTExpr *value,
                                 const char *what, SrcLoc loc)
 {
+    check_no_const_member(s, base_type_name(target), loc);
     const char *expected = type_name_of_node(target);
     if (target->kind == TYPE_NODE_ARRAY && value->kind != EXPR_COPY)
         sem_error(s, loc, "Array assignment requires 'copy'");
@@ -1080,6 +1133,7 @@ static void analyze_index_assignment(Semantic *s, ASTStmt *a)
     check_modifiable(s, a->index_assign.array, "elements", a->loc);
     ASTTypeNode *elem = analyze_index_access_node(
         s, a->index_assign.array, a->index_assign.index, a->loc);
+    check_const_path(s, a->index_assign.array, a->loc);
     check_assigned_type(s, elem, a->index_assign.value, "array element", a->loc);
 }
 
@@ -1088,6 +1142,8 @@ static void analyze_field_assignment(Semantic *s, ASTStmt *a)
     check_modifiable(s, a->field_assign.object, "fields", a->loc);
     ASTTypeNode *mt = analyze_member_type(
         s, a->field_assign.object, a->field_assign.member, a->loc);
+    check_const_member(s, a->field_assign.object, a->field_assign.member, a->loc);
+    check_const_path(s, a->field_assign.object, a->loc);
     check_assigned_type(s, mt, a->field_assign.value, "field", a->loc);
 }
 
@@ -1108,6 +1164,7 @@ static void analyze_compound_assignment(Semantic *s, ASTStmt *ca)
     } else {
         sem_error(s, ca->loc, "Cannot assign to a temporary value");
     }
+    check_const_path(s, target, ca->loc);
 
     if (!is_integer_type(tt))
         sem_error(s, ca->loc,
@@ -1639,7 +1696,8 @@ static void name_inline_fields(Semantic *s, FieldDefVec *out, ASTFieldDef def)
                             ? m->type_node->array.elem : m->type_node;
         node->simple.name = name;
 
-        ASTFieldDef sub = { name, m->inline_members, m->inline_count, m->loc };
+        ASTFieldDef sub = { name, m->inline_members, m->inline_count,
+                            def.is_const || m->is_const, m->loc };
         name_inline_fields(s, out, sub);
     }
     push_field_def(s, out, def);

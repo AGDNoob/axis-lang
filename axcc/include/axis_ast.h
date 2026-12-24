@@ -323,6 +323,7 @@ struct ASTFieldMember {
     ASTExpr         *default_value;     /* NULL if none */
     ASTFieldMember  *inline_members;    /* for nested inline fields */
     int              inline_count;
+    bool             is_const;
     SrcLoc           loc;
 };
 
@@ -330,6 +331,7 @@ typedef struct {
     const char     *name;
     ASTFieldMember *members;    /* arena-allocated array */
     int             member_count;
+    bool            is_const;   /* no member can be changed */
     SrcLoc          loc;
 } ASTFieldDef;
 
