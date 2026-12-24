@@ -832,12 +832,14 @@ static ASTProgram *merge(Modules *ms)
 }
 
 /* The name of the main file without folders and ".axis".  It can contain
- * characters that no import can have, they are replaced by '-'. */
+ * characters that no import can have, they are replaced by '-'.  Without
+ * ".axis" it gets one at the end, so that it differs from all imports. */
 static const char *main_name(Arena *a, const char *path)
 {
     char  *name = arena_strdup(a, path + strlen(folder_of(a, path)));
     size_t len  = strlen(name);
     if (len > 5 && strcmp(name + len - 5, ".axis") == 0) name[len - 5] = '\0';
+    else name = join(a, name, "-", NULL);
     for (char *c = name; *c; c++)
         if (!isalnum((unsigned char)*c) && *c != '_') *c = '-';
     return name;
