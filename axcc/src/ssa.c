@@ -705,10 +705,10 @@ void ssa_construct(SSAFunc *sf, IRFunc *fn, Arena *arena)
  * and the "swap" bug when two copies form a cycle (a←b, b←a).
  *
  * Algorithm:
- *   1. Emit non-blocked copies (dest not used as src elsewhere).
- *   2. Repeat until only cycles remain.
- *   3. Break each cycle by saving one destination into a fresh
- *      temporary, redirecting sources, then continuing.
+ *   1. Emit copies whose destination no other copy reads.  That
+ *      may free the destination of the next one.
+ *   2. Only cycles remain.  Break each one by saving a value of
+ *      it in a fresh temporary.
  * ═════════════════════════════════════════════════════════════ */
 
 typedef struct { int dest, src; } PhiCopy;
@@ -722,79 +722,51 @@ static IRInstr copy_instr(const int *size, int dest, int src)
     return mov;
 }
 
-static void sequentialize_copies(SSAFunc *sf, const PhiCopy *par, int count,
-                                 int *size, IRInstr *out, int *wp)
+/* The copies that wait at the moment, by temp */
+typedef struct {
+    int *readers;       /* How many copies still read the temp */
+    int *writer;        /* The copy that writes it, plus 1 */
+    int *ready;         /* Copies whose destination nobody reads any more */
+} CopyOrder;
+
+static void sequentialize_copies(SSAFunc *sf, const PhiCopy *copies, int count,
+                                 CopyOrder *order, int *size, IRInstr *out,
+                                 int *wp)
 {
-    if (count == 0) return;
+    int w = *wp, ready = 0;
 
-    /* Mutable working copies */
-    typedef struct { int dest, src; bool done; } PCopy;
-    PCopy *copies = (PCopy *)arena_alloc(sf->arena,
-                                         (size_t)count * sizeof(PCopy));
     for (int i = 0; i < count; i++) {
-        copies[i].dest = par[i].dest;
-        copies[i].src  = par[i].src;
-        copies[i].done = (par[i].dest == par[i].src); /* trivial → skip */
+        if (copies[i].dest == copies[i].src) continue;
+        order->readers[copies[i].src]++;
+        order->writer[copies[i].dest] = i + 1;
+    }
+    for (int i = count - 1; i >= 0; i--)
+        if (order->writer[copies[i].dest] && !order->readers[copies[i].dest])
+            order->ready[ready++] = i;
+
+    while (ready > 0) {
+        PhiCopy copy = copies[order->ready[--ready]];
+        out[w++] = copy_instr(size, copy.dest, copy.src);
+        order->writer[copy.dest] = 0;
+        if (--order->readers[copy.src] == 0 && order->writer[copy.src])
+            order->ready[ready++] = order->writer[copy.src] - 1;
     }
 
-    int w = *wp;
-
-    /* Repeatedly emit non-blocked copies (dest not used as src elsewhere) */
-    bool progress = true;
-    while (progress) {
-        progress = false;
-        for (int i = 0; i < count; i++) {
-            if (copies[i].done) continue;
-            /* Is copies[i].dest used as src by any other remaining copy? */
-            bool blocked = false;
-            for (int j = 0; j < count; j++) {
-                if (j == i || copies[j].done) continue;
-                if (copies[j].src == copies[i].dest) { blocked = true; break; }
-            }
-            if (!blocked) {
-                out[w++] = copy_instr(size, copies[i].dest, copies[i].src);
-                copies[i].done = true;
-                progress = true;
-            }
-        }
-    }
-
-    /* Remaining copies form cycles — break each with a fresh temp */
+    /* Every value that is left is read by exactly one other copy: cycles */
     for (int i = 0; i < count; i++) {
-        if (copies[i].done) continue;
-
-        /* Save the blocked destination into a fresh temp */
-        int tmp = sf->ssa_temp_count++;
-        size[tmp] = size[copies[i].dest];
-        out[w++] = copy_instr(size, tmp, copies[i].dest);
-
-        /* Redirect all remaining copies that read copies[i].dest → tmp */
-        for (int j = 0; j < count; j++) {
-            if (copies[j].done) continue;
-            if (copies[j].src == copies[i].dest)
-                copies[j].src = tmp;
-        }
-
-        /* Now copies[i].dest is no longer read — drain the unblocked chain */
-        progress = true;
-        while (progress) {
-            progress = false;
-            for (int k = 0; k < count; k++) {
-                if (copies[k].done) continue;
-                bool blocked = false;
-                for (int j = 0; j < count; j++) {
-                    if (j == k || copies[j].done) continue;
-                    if (copies[j].src == copies[k].dest) { blocked = true; break; }
-                }
-                if (!blocked) {
-                    out[w++] = copy_instr(size, copies[k].dest, copies[k].src);
-                    copies[k].done = true;
-                    progress = true;
-                }
-            }
+        int first = copies[i].dest;
+        if (!order->writer[first]) continue;
+        int saved = sf->ssa_temp_count++;
+        size[saved] = size[first];
+        out[w++] = copy_instr(size, saved, first);
+        for (int dest = first; order->writer[dest]; ) {
+            int src = copies[order->writer[dest] - 1].src;
+            out[w++] = copy_instr(size, dest, src == first ? saved : src);
+            order->writer[dest] = 0;
+            order->readers[src] = 0;
+            dest = src;
         }
     }
-
     *wp = w;
 }
 
@@ -856,8 +828,8 @@ static int *find_copy_sizes(const SSAFunc *sf, int extra)
 }
 
 /* Emit the copies that the edge from -> to needs */
-static void emit_edge_copies(SSAFunc *sf, int from, int to, int *size,
-                             IRInstr *out, int *wp)
+static void emit_edge_copies(SSAFunc *sf, int from, int to, CopyOrder *order,
+                             int *size, IRInstr *out, int *wp)
 {
     const SSABlock *blk = &sf->blocks[to];
     PhiCopy *copies = (PhiCopy *)arena_alloc(sf->arena,
@@ -875,7 +847,7 @@ static void emit_edge_copies(SSAFunc *sf, int from, int to, int *size,
             break;
         }
     }
-    sequentialize_copies(sf, copies, count, size, out, wp);
+    sequentialize_copies(sf, copies, count, order, size, out, wp);
 }
 
 /* Upper bound for the instructions the phi copies of a block take */
@@ -891,12 +863,21 @@ void ssa_destruct(SSAFunc *sf)
 {
     IRFunc *fn = sf->ir_func;
 
-    int copies = 0, jumps = 0;
+    int copies = 0, jumps = 0, most = 0;
     for (int b = 0; b < sf->block_count; b++) {
         const SSABlock *blk = &sf->blocks[b];
-        for (int e = 0; e < blk->succ_count; e++, jumps++)
-            copies += count_live_phis(&sf->blocks[blk->succs[e]]);
+        for (int e = 0; e < blk->succ_count; e++, jumps++) {
+            int count = count_live_phis(&sf->blocks[blk->succs[e]]);
+            copies += count;
+            most = AXIS_MAX(most, count);
+        }
     }
+    size_t temps = (size_t)sf->ssa_temp_count + 1;
+    CopyOrder order = { arena_alloc(sf->arena, temps * sizeof(int)),
+                        arena_alloc(sf->arena, temps * sizeof(int)),
+                        arena_alloc(sf->arena, ((size_t)most + 1) * sizeof(int)) };
+    memset(order.readers, 0, temps * sizeof(int));
+    memset(order.writer,  0, temps * sizeof(int));
     /* Every second copy may need one more to break a cycle */
     int  cap  = fn->instr_count + 2 * copies + 2 * jumps + 1;
     int *size = find_copy_sizes(sf, copies);
@@ -920,7 +901,7 @@ void ssa_destruct(SSAFunc *sf)
              * If the copies turn out to need no code, the code generator
              * makes one jump of this again. */
             int jump = w++;
-            emit_edge_copies(sf, b, blk->succs[0], size, out, &w);
+            emit_edge_copies(sf, b, blk->succs[0], &order, size, out, &w);
             if (w > jump + 1) {
                 out[w++] = (IRInstr){ .op = IR_JMP, .dest = last.dest,
                                       .loc = last.loc };
@@ -930,11 +911,11 @@ void ssa_destruct(SSAFunc *sf)
                                       .loc = last.loc };
             }
             out[jump] = last;
-            emit_edge_copies(sf, b, blk->succs[1], size, out, &w);
+            emit_edge_copies(sf, b, blk->succs[1], &order, size, out, &w);
             continue;
         }
         for (int e = 0; e < blk->succ_count; e++)
-            emit_edge_copies(sf, b, blk->succs[e], size, out, &w);
+            emit_edge_copies(sf, b, blk->succs[e], &order, size, out, &w);
         if (has_term) out[w++] = last;
     }
 

@@ -77,13 +77,6 @@ static bool oper_uses_temp(const IROper *op, int temp)
     return op->kind == OPER_TEMP && op->temp_id == temp;
 }
 
-/* Replace all uses of old_temp with new_temp in an operand (src only) */
-static void oper_replace_temp(IROper *op, int old_temp, int new_temp)
-{
-    if (op->kind == OPER_TEMP && op->temp_id == old_temp)
-        op->temp_id = new_temp;
-}
-
 /* ═════════════════════════════════════════════════════════════
  * Tier 2 – Sparse Conditional Constant Propagation (SCCP)
  *
@@ -889,64 +882,67 @@ void ssa_gvn(SSAFunc *sf)
  * Replace uses of phi dest with the unique arg.
  * ═════════════════════════════════════════════════════════════ */
 
+/* The value that a temp stands for after its phis were removed */
+static int final_value(int *same_as, int t)
+{
+    while (same_as[t] != t) t = same_as[t] = same_as[same_as[t]];
+    return t;
+}
+
 void ssa_phi_elim(SSAFunc *sf)
 {
     IRFunc *fn = sf->ir_func;
     int tc = sf->ssa_temp_count;
     if (tc <= 0) return;
 
-    bool changed = true;
+    int *same_as = arena_alloc(sf->arena, (size_t)tc * sizeof(int));
+    for (int t = 0; t < tc; t++) same_as[t] = t;
+
+    /* One removed phi can make another one trivial */
+    bool changed = true, any = false;
     while (changed) {
         changed = false;
-
         for (int b = 0; b < sf->block_count; b++) {
             SSABlock *blk = &sf->blocks[b];
             for (int p = 0; p < blk->phi_count; p++) {
                 SSAPhi *phi = &blk->phis[p];
-                if (phi->eliminated) continue;
+                if (phi->eliminated || phi->dest < 0) continue;
 
-                /* Find unique non-self argument */
-                int unique = -1;
+                /* Find the only argument that is not the phi itself */
+                int  unique  = -1;
                 bool trivial = true;
-                for (int a = 0; a < phi->arg_count; a++) {
-                    int arg = phi->args[a];
-                    if (arg == phi->dest) continue; /* self-ref */
-                    if (arg < 0) continue;
+                for (int a = 0; a < phi->arg_count && trivial; a++) {
+                    if (phi->args[a] < 0) continue;
+                    int arg = final_value(same_as, phi->args[a]);
+                    if (arg == phi->dest) continue;
                     if (unique < 0) unique = arg;
-                    else if (arg != unique) { trivial = false; break; }
+                    else if (arg != unique) trivial = false;
                 }
-
                 if (!trivial || unique < 0) continue;
 
-                /* Replace all uses of phi->dest with unique */
-                int old_dest = phi->dest;
-                phi->eliminated = true;
-                changed = true;
-
-                /* Replace in all blocks */
-                for (int bb = 0; bb < sf->block_count; bb++) {
-                    SSABlock *bb_blk = &sf->blocks[bb];
-
-                    /* Phi args */
-                    for (int pp = 0; pp < bb_blk->phi_count; pp++) {
-                        SSAPhi *other = &bb_blk->phis[pp];
-                        if (other->eliminated) continue;
-                        for (int a = 0; a < other->arg_count; a++) {
-                            if (other->args[a] == old_dest)
-                                other->args[a] = unique;
-                        }
-                    }
-
-                    /* Instructions */
-                    for (int i = bb_blk->instr_start; i < bb_blk->instr_end; i++) {
-                        IRInstr *ins = &fn->instrs[i];
-                        oper_replace_temp(&ins->src1, old_dest, unique);
-                        oper_replace_temp(&ins->src2, old_dest, unique);
-                        if (instr_dest_is_use(ins->op))
-                            oper_replace_temp(&ins->dest, old_dest, unique);
-                    }
-                }
+                same_as[phi->dest] = unique;
+                phi->eliminated = changed = any = true;
             }
+        }
+    }
+    if (!any) return;
+
+    for (int b = 0; b < sf->block_count; b++) {
+        SSABlock *blk = &sf->blocks[b];
+        for (int p = 0; p < blk->phi_count; p++) {
+            SSAPhi *phi = &blk->phis[p];
+            for (int a = 0; !phi->eliminated && a < phi->arg_count; a++)
+                if (phi->args[a] >= 0)
+                    phi->args[a] = final_value(same_as, phi->args[a]);
+        }
+        for (int i = blk->instr_start; i < blk->instr_end; i++) {
+            IRInstr *ins = &fn->instrs[i];
+            if (ins->src1.kind == OPER_TEMP)
+                ins->src1.temp_id = final_value(same_as, ins->src1.temp_id);
+            if (ins->src2.kind == OPER_TEMP)
+                ins->src2.temp_id = final_value(same_as, ins->src2.temp_id);
+            if (instr_dest_is_use(ins->op) && ins->dest.kind == OPER_TEMP)
+                ins->dest.temp_id = final_value(same_as, ins->dest.temp_id);
         }
     }
 }
