@@ -287,6 +287,8 @@ void asm_pop(CodeBuf *cb, int reg)
 
 void asm_ret(CodeBuf *cb) { code_u8(cb, 0xC3); }
 
+void asm_jmp_reg(CodeBuf *cb, int r) { emit_op(cb, 0xFF, 4, rm_reg(r), 0); }
+
 int asm_jmp(CodeBuf *cb)
 {
     code_u8(cb, 0xE9);

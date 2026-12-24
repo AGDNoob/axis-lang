@@ -60,6 +60,17 @@ typedef struct {
     int index;
 } ParamHome;
 
+/* Tests of one value for several constants, done with one jump through a table */
+typedef struct {
+    IROper  value;
+    int64_t low;            /* the first entry is for this value */
+    int     count;
+    int    *labels;         /* entry -> where to go */
+    int     other;          /* label for all other values */
+    int     label;          /* the table itself, after the function */
+    int     used_at;        /* place in the code that needs its address */
+} JumpTable;
+
 typedef struct {
     X64Ctx       *ctx;
     CodeBuf      *cb;
@@ -91,8 +102,17 @@ typedef struct {
     int           div_zero_label;   /* -1 = not needed */
     int           end_label;
     int          *label_at;          /* instruction with a label           */
+    int          *jumps_to;          /* label -> number of jumps to it     */
+
+    JumpTable    *tables;
+    int           table_count;
+    int          *table_at;          /* instruction -> number of the table that
+                                      * starts there, IN_TABLE or NO_TABLE */
+    int          *label_after;       /* instruction -> label after it, or -1 */
     int           skip;              /* jump that is not needed any more   */
 } Gen;
+
+enum { NO_TABLE = -1, IN_TABLE = -2 };      /* Gen.table_at */
 
 _Noreturn static void x64_error(const char *what, int value)
 {
@@ -1876,16 +1896,10 @@ static bool is_early_return(const Gen *g, int i)
 /* Is there a label between two instructions that more than 'known' jumps use? */
 static bool is_entered(const Gen *g, int from, int to, int known)
 {
-    for (int l = from; l < to; l++) {
-        if (g->fn->instrs[l].op != IR_LABEL) continue;
-        int jumps = 0;
-        for (int i = 0; i < g->fn->instr_count; i++) {
-            const IRInstr *ins = &g->fn->instrs[i];
-            if (ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ)
-                jumps += ins->dest.label_id == g->fn->instrs[l].dest.label_id;
-        }
-        if (jumps > known) return true;
-    }
+    for (int l = from; l < to; l++)
+        if (g->fn->instrs[l].op == IR_LABEL &&
+            g->jumps_to[g->fn->instrs[l].dest.label_id] > known)
+            return true;
     return false;
 }
 
@@ -1900,6 +1914,7 @@ static int emit_early_return(Gen *g, int start)
         return start;
     const IRInstr *cmp = &fn->instrs[compare];
     int i = compare;
+    if (g->table_count > 0 && g->table_at[i] != NO_TABLE) return start;
     if (is_compare(cmp->op)) {
         i = next_code(g, compare + 1);
         if (i >= fn->instr_count || !(g->info[compare].drop & DROP_DEST) ||
@@ -2012,6 +2027,202 @@ static void emit_prologue(Gen *g)
 }
 
 /* ═════════════════════════════════════════════════════════════
+ * Jump tables
+ *
+ * A match, or a chain of "when x == 1: ... else: when x == 2: ...", is a row of
+ * tests.  Nothing else leads to the later ones.  So the first one can do the
+ * work of all: it jumps through a table, and the others need no code.  The
+ * register allocator does not have to know, because every way through the table
+ * is a way through the tests as well.
+ * ═════════════════════════════════════════════════════════════ */
+
+/* A test: if value == constant, go one way, else the other */
+typedef struct {
+    int     compare, branch;    /* the instructions, may be the same */
+    IROper  value;
+    int64_t constant;
+    bool    jumps_if_equal;
+} Test;
+
+/* The next instruction that is not a label */
+static int next_instr(const Gen *g, int i)
+{
+    while (i < g->fn->instr_count &&
+           (g->info[i].at != i || g->fn->instrs[i].op == IR_LABEL))
+        i++;
+    return i;
+}
+
+static bool read_test(const Gen *g, const int *uses, int i, Test *t)
+{
+    const IRFunc *fn = g->fn;
+    if (i >= fn->instr_count) return false;
+    int compare = i, branch = i;
+    if (fn->instrs[i].op == IR_CMP_EQ || fn->instrs[i].op == IR_CMP_NE)
+        branch = next_instr(g, i + 1);
+    else if (g->info[i].part >= 0)
+        compare = g->info[i].part;
+    if (branch >= fn->instr_count) return false;
+
+    const IRInstr *cmp = &fn->instrs[compare], *jump = &fn->instrs[branch];
+    if (jump->op != IR_JZ && jump->op != IR_JNZ) return false;
+    t->compare        = compare;
+    t->branch         = branch;
+    t->value          = cmp->src1;
+    t->constant       = 0;
+    t->jumps_if_equal = jump->op == IR_JZ;
+    if (t->value.kind != OPER_TEMP) return false;
+    if (compare == branch) return !(g->info[branch].drop & DROP_SRC1);
+
+    t->constant = cmp->src2.imm;
+    if (cmp->op == IR_CMP_EQ) t->jumps_if_equal = !t->jumps_if_equal;
+    return (cmp->op == IR_CMP_EQ || cmp->op == IR_CMP_NE) &&
+           cmp->src2.kind == OPER_IMM && t->constant == (int32_t)t->constant &&
+           (g->info[compare].drop & DROP_DEST) && g->info[compare].part < 0 &&
+           is_temp(&jump->src1, cmp->dest.temp_id) && uses[cmp->dest.temp_id] == 1;
+}
+
+/* The instruction that follows if the test fails, if nothing else leads to it,
+ * or -1 */
+static int after_test(const Gen *g, const Test *t)
+{
+    const IRFunc *fn = g->fn;
+    if (t->jumps_if_equal) {
+        int next = next_instr(g, t->branch + 1);
+        return is_entered(g, t->branch + 1, next, 0) ? -1 : next;
+    }
+    int at = g->label_at[fn->instrs[t->branch].dest.label_id];
+    if (at < t->branch || g->jumps_to[fn->instrs[at].dest.label_id] != 1) return -1;
+    int next = next_instr(g, at), before = at;
+    if (is_entered(g, at + 1, next, 0)) return -1;
+    while (before > 0 && (g->info[before].at != before ||
+                          fn->instrs[before].op == IR_LABEL)) {
+        if (before != at && is_entered(g, before, before + 1, 0)) return -1;
+        before--;
+    }
+    IROpcode op = fn->instrs[before].op;
+    return op == IR_JMP || op == IR_RET || op == IR_RET_VOID ? next : -1;
+}
+
+/* The CPU predicts a row of tests so well that a table is only faster if there
+ * are many of them (measured: the same speed with 24) */
+#define MIN_TABLE_TESTS 32
+
+static bool wants_table(const Gen *g, int tests, int64_t entries)
+{
+    if (g->ctx->opt_level > 3)              /* -Os: is it smaller? */
+        return 30 + 4 * entries < 6 * (int64_t)tests;
+    return tests >= MIN_TABLE_TESTS && entries <= 4 * (int64_t)tests;
+}
+
+static int label_behind(Gen *g, int i)
+{
+    if (g->label_after[i] < 0) g->label_after[i] = g->end_label++;
+    return g->label_after[i];
+}
+
+static void make_table(Gen *g, const Test *tests, int count, int64_t low, int64_t high)
+{
+    size_t instrs = (size_t)g->fn->instr_count;
+    if (g->table_count == 0) {
+        g->tables      = arena_alloc(g->arena, (instrs / 4 + 1) * sizeof(JumpTable));
+        g->table_at    = arena_alloc(g->arena, instrs * sizeof(int));
+        g->label_after = arena_alloc(g->arena, instrs * sizeof(int));
+        for (size_t i = 0; i < instrs; i++) {
+            g->table_at[i]    = NO_TABLE;
+            g->label_after[i] = -1;
+        }
+    }
+    JumpTable *table = &g->tables[g->table_count];
+    *table = (JumpTable){ .value = tests[0].value, .low = low,
+                          .count = (int)(high - low + 1), .label = g->end_label++ };
+    table->labels = arena_alloc(g->arena, (size_t)table->count * sizeof(int));
+
+    const Test *last = &tests[count - 1];
+    table->other = last->jumps_if_equal ? label_behind(g, last->branch)
+                 : g->fn->instrs[last->branch].dest.label_id;
+    for (int k = 0; k < table->count; k++) table->labels[k] = table->other;
+    /* The first test of a constant counts */
+    for (int k = count - 1; k >= 0; k--) {
+        table->labels[tests[k].constant - low] =
+            tests[k].jumps_if_equal ? g->fn->instrs[tests[k].branch].dest.label_id
+                                    : label_behind(g, tests[k].branch);
+        g->table_at[tests[k].compare] = g->table_at[tests[k].branch] = IN_TABLE;
+    }
+    g->table_at[tests[0].branch] = g->table_count++;
+}
+
+static void find_tables(Gen *g)
+{
+    const IRFunc *fn = g->fn;
+    int branches = 0;
+    for (int i = 0; i < fn->instr_count; i++)
+        branches += fn->instrs[i].op == IR_JZ || fn->instrs[i].op == IR_JNZ;
+    if (branches < MIN_TABLE_TESTS / 2) return;
+
+    int  *uses  = opt_count_uses(fn);
+    bool *seen  = arena_alloc(g->arena, (size_t)fn->instr_count * sizeof(bool));
+    Test *tests = arena_alloc(g->arena, (size_t)branches * sizeof(Test));
+    memset(seen, 0, (size_t)fn->instr_count * sizeof(bool));
+    for (int i = 0; i < fn->instr_count; i++) {
+        int count = 0;
+        int64_t low = 0, high = 0;
+        for (int at = g->info[i].at == i ? i : -1; at >= 0; ) {
+            Test *t = &tests[count];
+            if (seen[at] || !read_test(g, uses, at, t)) break;
+            if (count > 0 && (t->value.temp_id != tests[0].value.temp_id ||
+                              t->value.size != tests[0].value.size))
+                break;
+            low  = count == 0 ? t->constant : AXIS_MIN(low, t->constant);
+            high = count == 0 ? t->constant : AXIS_MAX(high, t->constant);
+            count++;
+            seen[t->branch] = true;
+            if (t->compare != t->branch && g->info[t->compare].at == t->compare)
+                seen[t->compare] = true;
+            at = after_test(g, t);
+        }
+        /* The CPU cannot add 2^31 to 64 bits in one instruction */
+        if (count > 0 && low > INT32_MIN && wants_table(g, count, high - low + 1))
+            make_table(g, tests, count, low, high);
+    }
+    free(uses);
+}
+
+static void gen_table_jump(Gen *g, JumpTable *table)
+{
+    CodeBuf *cb = g->cb;
+    bool wide  = table->value.size == 8;
+    int  value = use_reg(g, &table->value), index = value;
+    int  base  = scratch(g, true), entry = scratch(g, true);
+    if (table->low != 0) {
+        index = entry;
+        asm_lea(cb, index, rm_mem(value, (int)-table->low), wide);
+    }
+    asm_alu_imm(cb, ALU_CMP, rm_reg(index), table->count - 1, wide ? 8 : 4);
+    emit_branch(g, CC_A, table->other);
+    table->used_at = asm_lea_rip(cb, base);
+    RM from = { true, base, index, 4, 0 };
+    asm_extend(cb, entry, from, 4, true, true);
+    asm_alu(cb, ALU_ADD, entry, rm_reg(base), true);
+    asm_jmp_reg(cb, entry);
+}
+
+/* Write the tables when all code is in its final place */
+static void fill_tables(Gen *g)
+{
+    for (int t = 0; t < g->table_count; t++) {
+        const JumpTable *table = &g->tables[t];
+        int start = moved_offset(g, g->ctx->label_offsets[table->label]);
+        int next  = moved_offset(g, table->used_at + 4);
+        code_patch32(g->cb, next - 4, (uint32_t)(start - next));
+        for (int k = 0; k < table->count; k++) {
+            int to = moved_offset(g, g->ctx->label_offsets[table->labels[k]]);
+            code_patch32(g->cb, start + 4 * k, (uint32_t)(to - start));
+        }
+    }
+}
+
+/* ═════════════════════════════════════════════════════════════
  * One function
  * ═════════════════════════════════════════════════════════════ */
 
@@ -2029,6 +2240,13 @@ static bool *find_labels(Gen *g)
     for (int i = 0; i < fn->instr_count; i++)
         if (fn->instrs[i].op == IR_LABEL)
             g->label_at[fn->instrs[i].dest.label_id] = i;
+
+    g->jumps_to = arena_alloc(g->arena, (size_t)(max + 1) * sizeof(int));
+    for (int l = 0; l <= max; l++) g->jumps_to[l] = 0;
+    for (int i = 0; i < fn->instr_count; i++)
+        if (fn->instrs[i].op == IR_JMP || fn->instrs[i].op == IR_JZ ||
+            fn->instrs[i].op == IR_JNZ)
+            g->jumps_to[fn->instrs[i].dest.label_id]++;
 
     bool *head = arena_alloc(g->arena, (size_t)(max + 1) * sizeof(bool));
     for (int i = 0; i < fn->instr_count; i++) {
@@ -2062,6 +2280,16 @@ static void emit_body(Gen *g, const bool *loop_head)
     for (int i = start; i < fn->instr_count; i++) {
         const IRInstr *ins = &fn->instrs[i];
         if (g->info[i].at != i) continue;
+        if (g->table_count > 0 && g->table_at[i] != NO_TABLE) {
+            g->cur   = i;
+            g->taken = 0;
+            g->spare = NO_REG;
+            if (g->table_at[i] != IN_TABLE)
+                gen_table_jump(g, &g->tables[g->table_at[i]]);
+            if (g->label_after[i] >= 0)
+                set_label(g->ctx, g->label_after[i], g->cb->len);
+            continue;
+        }
         if (g->ctx->opt_level >= 2 && ins->op == IR_LABEL &&
             loop_head[ins->dest.label_id])
             emit_align(g, 16);
@@ -2077,6 +2305,11 @@ static void emit_body(Gen *g, const bool *loop_head)
     if (g->div_zero_label >= 0) {
         set_label(g->ctx, g->div_zero_label, g->cb->len);
         emit_call(g, RT_DIV_ZERO);
+    }
+    for (int t = 0; t < g->table_count; t++) {
+        if (t == 0) emit_align(g, 4);
+        set_label(g->ctx, g->tables[t].label, g->cb->len);
+        for (int k = 0; k < g->tables[t].count; k++) code_u32(g->cb, 0);
     }
     g->end_label = first_end_label;
 }
@@ -2109,6 +2342,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
     const bool *loop_head = find_labels(&g);
     select_params(&g);
     select_parts(&g);
+    if (ctx->opt_level > 0) find_tables(&g);
     find_clobbers(&g);
 
     regalloc_prepare(&g.ra, fn, g.info, g.entry, g.entry_count, &arena);
@@ -2125,6 +2359,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
         g.fixup_count    = 0;
     }
     relax_jumps(&g);
+    fill_tables(&g);
     regalloc_free(&g.ra);
     free(g.fixups);
     arena_free(&arena);

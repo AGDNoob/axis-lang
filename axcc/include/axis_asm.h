@@ -116,6 +116,7 @@ void asm_push(CodeBuf *cb, int reg);
 void asm_pop(CodeBuf *cb, int reg);
 void asm_ret(CodeBuf *cb);
 /* Jumps and calls with an offset of 32 bits; return its position */
+void asm_jmp_reg(CodeBuf *cb, int r);
 int  asm_jmp(CodeBuf *cb);
 int  asm_jcc(CodeBuf *cb, CondCode cc);
 int  asm_call(CodeBuf *cb);

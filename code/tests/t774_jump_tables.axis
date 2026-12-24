@@ -1,0 +1,415 @@
+// INPUT: 1
+// OUTPUT: -10 -9 -8 -35 -36 -35 -32 -75 -18 -10 0 12 2 39 56 75 96 7 136 162 190 220 12 273 308 345 384 17 468 513 560 609 22 690 744 800 858 27 952 1015 1080 1147 32 1254 1326 1400 1476 37 1596 1677 1760 1845 42 1978 2068 45 46 47
+// OUTPUT: 2147483647
+// OUTPUT: -2147483648
+// OUTPUT: -1 -1 -1 -1 -1 0 1 4 9 16 25 36 49 64 81 100 121 144 169 196 225 256 289 324 361 400 441 484 529 576 625 676 729 784 841 900 961 1024 1089 -1 -1 -1 -1 -1 -1
+// OUTPUT: -1
+// OUTPUT: -1
+// OUTPUT: -1
+// OUTPUT: 1 1 1 1 1 1 1 4 7 11 15 22 29 37 45 56 67 79 91 106 121 137 153 172 191 211 231 254 277 301 325 352 379 407 435 466 497 529 1057 2113 4225 8449 16897 13779 7543 15085 10155 295 589 1177 2353 4705 9409 18817 17619 15223 10431 847 1693 3385 3384
+// OUTPUT: 11566
+// OUTPUT: 721175
+// OUTPUT: 20914332
+mode compile
+
+// So many cases that they become a jump table: with gaps, negative numbers, 64 bits,
+// the same case twice, an else branch or none, and values beside the table
+func gaps(x: i32) -> i32:
+    r: i32 = x
+    match x:
+        -7:
+            r = r * 2 + -21
+        -6:
+            r = r * 3 + -18
+        -5:
+            r = r * 4 + -15
+        -4:
+            r = r * 5 + -12
+        -2:
+            r = r * 6 + -6
+        -1:
+            r = r * 7 + -3
+        0:
+            r = r * 8 + 0
+        1:
+            r = r * 9 + 3
+        3:
+            r = r * 10 + 9
+        4:
+            r = r * 11 + 12
+        5:
+            r = r * 12 + 15
+        6:
+            r = r * 13 + 18
+        8:
+            r = r * 14 + 24
+        9:
+            r = r * 15 + 27
+        10:
+            r = r * 16 + 30
+        11:
+            r = r * 17 + 33
+        13:
+            r = r * 18 + 39
+        14:
+            r = r * 19 + 42
+        15:
+            r = r * 20 + 45
+        16:
+            r = r * 21 + 48
+        -3:
+            r = r * 22 + -9
+        18:
+            r = r * 23 + 54
+        19:
+            r = r * 24 + 57
+        20:
+            r = r * 25 + 60
+        21:
+            r = r * 26 + 63
+        23:
+            r = r * 27 + 69
+        24:
+            r = r * 28 + 72
+        25:
+            r = r * 29 + 75
+        26:
+            r = r * 30 + 78
+        28:
+            r = r * 31 + 84
+        29:
+            r = r * 32 + 87
+        30:
+            r = r * 33 + 90
+        31:
+            r = r * 34 + 93
+        33:
+            r = r * 35 + 99
+        34:
+            r = r * 36 + 102
+        35:
+            r = r * 37 + 105
+        36:
+            r = r * 38 + 108
+        38:
+            r = r * 39 + 114
+        39:
+            r = r * 40 + 117
+        40:
+            r = r * 41 + 120
+        41:
+            r = r * 42 + 123
+        43:
+            r = r * 43 + 129
+        44:
+            r = r * 44 + 132
+    return r
+
+func wide(x: i64) -> i32:
+    match x:
+        1000:
+            return 0
+        1001:
+            return 1
+        1002:
+            return 4
+        1003:
+            return 9
+        1004:
+            return 16
+        1005:
+            return 25
+        1006:
+            return 36
+        1007:
+            return 49
+        1008:
+            return 64
+        1009:
+            return 81
+        1010:
+            return 100
+        1011:
+            return 121
+        1012:
+            return 144
+        1013:
+            return 169
+        1014:
+            return 196
+        1015:
+            return 225
+        1016:
+            return 256
+        1017:
+            return 289
+        1018:
+            return 324
+        1019:
+            return 361
+        1020:
+            return 400
+        1021:
+            return 441
+        1022:
+            return 484
+        1023:
+            return 529
+        1024:
+            return 576
+        1025:
+            return 625
+        1026:
+            return 676
+        1027:
+            return 729
+        1028:
+            return 784
+        1029:
+            return 841
+        1030:
+            return 900
+        1031:
+            return 961
+        1032:
+            return 1024
+        1033:
+            return 1089
+        _:
+            return -1
+    return -2
+
+func chain(x: u8, update hits: i32) -> i32:
+    when x == 200:
+        hits += 0
+    else:
+     when x == 201:
+         hits += 1
+         return hits
+     else:
+      when x == 202:
+          hits += 2
+      else:
+       when x == 203:
+           hits += 3
+       else:
+        when x == 204:
+            hits += 4
+        else:
+         when x == 205:
+             hits += 5
+             return hits
+         else:
+          when x == 206:
+              hits += 6
+          else:
+           when x == 207:
+               hits += 7
+           else:
+            when x == 208:
+                hits += 8
+            else:
+             when x == 209:
+                 hits += 9
+                 return hits
+             else:
+              when x == 210:
+                  hits += 10
+              else:
+               when x == 211:
+                   hits += 11
+               else:
+                when x == 212:
+                    hits += 12
+                else:
+                 when x == 213:
+                     hits += 13
+                     return hits
+                 else:
+                  when x == 214:
+                      hits += 14
+                  else:
+                   when x == 215:
+                       hits += 15
+                   else:
+                    when x == 216:
+                        hits += 16
+                    else:
+                     when x == 217:
+                         hits += 17
+                         return hits
+                     else:
+                      when x == 218:
+                          hits += 18
+                      else:
+                       when x == 219:
+                           hits += 19
+                       else:
+                        when x == 220:
+                            hits += 20
+                        else:
+                         when x == 221:
+                             hits += 21
+                             return hits
+                         else:
+                          when x == 222:
+                              hits += 22
+                          else:
+                           when x == 223:
+                               hits += 23
+                           else:
+                            when x == 224:
+                                hits += 24
+                            else:
+                             when x == 225:
+                                 hits += 25
+                                 return hits
+                             else:
+                              when x == 226:
+                                  hits += 26
+                              else:
+                               when x == 227:
+                                   hits += 27
+                               else:
+                                when x == 228:
+                                    hits += 28
+                                else:
+                                 when x == 229:
+                                     hits += 29
+                                     return hits
+                                 else:
+                                  when x == 230:
+                                      hits += 30
+                                  else:
+                                   when x == 231:
+                                       hits += 31
+                                   else:
+                                    when x == 232:
+                                        hits += 32
+                                    else:
+                                     hits = hits * 2
+    return hits + 1
+
+func in_loop(n: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = 0
+    while i < n:
+        match i % 40:
+            0:
+                sum += 0 * i
+            1:
+                sum += 1 * i
+            2:
+                sum += 2 * i
+            3:
+                sum += 3 * i
+            4:
+                i += 2
+                skip
+            5:
+                sum += 5 * i
+            6:
+                sum += 6 * i
+            7:
+                sum += 7 * i
+            8:
+                sum += 8 * i
+            9:
+                sum += 9 * i
+            10:
+                sum += 10 * i
+            11:
+                sum += 11 * i
+            12:
+                sum += 12 * i
+            13:
+                i += 2
+                skip
+            14:
+                sum += 14 * i
+            15:
+                sum += 15 * i
+            16:
+                sum += 16 * i
+            17:
+                sum += 17 * i
+            18:
+                sum += 18 * i
+            19:
+                sum += 19 * i
+            20:
+                sum += 20 * i
+            21:
+                sum += 21 * i
+            22:
+                i += 2
+                skip
+            23:
+                sum += 23 * i
+            24:
+                sum += 24 * i
+            25:
+                sum += 25 * i
+            26:
+                sum += 26 * i
+            27:
+                sum += 27 * i
+            28:
+                sum += 28 * i
+            29:
+                sum += 29 * i
+            30:
+                sum += 30 * i
+            31:
+                i += 2
+                skip
+            32:
+                sum += 32 * i
+            33:
+                sum += 33 * i
+            34:
+                sum += 34 * i
+            35:
+                sum = sum * 3
+                when i > 200:
+                    stop
+            _:
+                sum = sum ^ 21845
+        i += 1
+    return sum
+
+func main() -> i32:
+    one: i32 = input()
+    i: i32 = -10 * one
+    while i < 48:
+        write(gaps(i))
+        write(" ")
+        i += 1
+    writeln("")
+    writeln(gaps(2147483647))
+    writeln(gaps(-2147483647 - one))
+    big: i64 = copy one as i64
+    big = big * 995
+    while big < 1040:
+        write(wide(big))
+        write(" ")
+        big += 1
+    writeln("")
+    writeln(wide(big + 4294967296))
+    writeln(wide(4294968300))
+    writeln(wide(big - 9223372036854775807))
+    hits: i32 = 0
+    c: u8 = copy one as u8
+    c = c + 194
+    i = 0
+    while i < 60:
+        write(chain(c, hits))
+        write(" ")
+        hits = hits % 10007
+        c = c + 1
+        i += 1
+    writeln(hits)
+    writeln(in_loop(39))
+    writeln(in_loop(150))
+    writeln(in_loop(1000))
+    return 0
