@@ -100,7 +100,7 @@ writeln(myPos.x)    # 10
 writeln(myPos.y)    # 20
 ```
 
-Without `update`, the function would only modify a local copy.
+Without `update`, the parameter is read-only and the compiler reports an error.
 
 ## Copying Fields
 
