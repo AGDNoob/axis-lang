@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.1] - 2026-12-24
+
+Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimizer passes changed what programs do. All scripts and programs should be rebuilt with this version.
+
+### Added
+
+- `alias` for a second name of the same variable: `y: i32 = alias x`. Works with arrays and field instances too
+- Warning if a number does not fit into the type of its variable
+- 157 tests that check output and error messages, next to the 300 that check the exit code
+- CI builds and runs all tests on Windows, and runs them on Linux with sanitizers
+
+### Changed
+
+- Assignment copies the value: `y: i32 = x` and `y: i32 = copy x` do the same. The v1.3.0 documentation described an alias, but the compiler always made a copy
+- `const c: i32 = x` is allowed if `x` is mutable, because `c` is a copy
+- `input()` reads one whole line. Text with spaces is no longer cut off at the first space, and `12abc` is not accepted as a number
+- `-O1`, `-O2` and `-Os` run the same passes at the moment, `-O3` inlines more
+- Script mode and compile mode share one IR generator
+- Cached scripts have the compiler version in their name, so an update never runs programs built by an older version
+- The compiler is much faster for large functions (100 loops in one function: 6.6 s before, 0.03 s now)
+
+### Removed
+
+- Optimizer passes that changed program behaviour: scalar replacement, switch lowering, min/max/abs detection, tail merging, flat-IR LICM, loop unrolling, loop rotation, induction variable simplification and elimination, loop strength reduction, register promotion, address mode selection, live range splitting, NOP alignment. The benchmarks run at the same speed without them
+
+### Fixed
+
+- **Windows**: every compiled program crashed on start, because the stack was not aligned
+- **Windows**: functions with large local arrays crashed
+- **Windows**: the division by zero message goes to stderr, as on Linux
+- **Linux**: string concatenation crashed
+- **Types**: unsigned values were compared, divided, shifted and printed as signed ones; `i8`, `i16`, `u8` and `u16` did not wrap; numbers beyond 32 bits were cut off
+- **Types**: default values of fields were ignored, and programs with enums crashed at `-O1` and above
+- **Optimizer**: wrong results in constant folding and propagation, value numbering, loop-invariant code motion, load and store elimination, copy propagation, if-conversion, range analysis and loop inversion
+- **Optimizer**: division by some constants, such as 7, was wrong for large values
+- **Optimizer**: a division by zero could be removed instead of being reported
+- **Code generator**: values in registers were lost during calls and string operations, and with more values than registers
+- **Compiler**: no longer hangs on functions that only call each other, and no longer crashes on tail calls in large functions
+- **Build**: files are rebuilt when a header changes
+
+---
+
 ## [1.3.0] - 2026-03-30
 
 ### Added
