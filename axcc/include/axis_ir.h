@@ -158,6 +158,12 @@ typedef struct {
     int  field_size; /* total byte size of the aggregate (for memcpy in prologue) */
 } IRParamInfo;
 
+/* The bytes of one variable, parameter or hidden slot of the frame */
+typedef struct {
+    int offset;      /* rbp-relative offset (negative) */
+    int size;
+} IRObject;
+
 typedef struct {
     const char   *name;
     IRInstr      *instrs;
@@ -168,6 +174,9 @@ typedef struct {
     int           param_count;    /* total params incl. hidden update-addr args */
     int           visible_param_count; /* original user-visible param count */
     IRParamInfo  *param_info;     /* array[param_count]: offset/size per param */
+    IRObject     *objects;        /* sorted by offset, without overlaps */
+    int           object_count;
+    int           object_cap;
 } IRFunc;
 
 typedef struct {
@@ -197,6 +206,16 @@ void      script_ir_generate(IRProgram *p, ASTProgram *ast);
 
 /* Debug: dump IR to FILE* in text form */
 void      ir_dump(const IRProgram *p, FILE *out);
+
+/* Objects of the stack frame (irmem.c).  All accesses that start from an
+ * address inside of an object stay in it. */
+void            ir_add_object(IRFunc *fn, int offset, int size);
+/* The object that contains the byte at offset, or NULL if none is known.
+ * Then nothing can be said about where an address that starts there ends. */
+const IRObject *ir_object_at(const IRFunc *fn, int offset);
+/* Add the objects of another function whose frame is placed 'shift' bytes
+ * further down in this one */
+void            ir_append_objects(IRFunc *to, const IRFunc *from, int shift);
 
 /* Does the instruction read its dest operand (as an address or as the value
  * to keep) instead of only writing it? */

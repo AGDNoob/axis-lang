@@ -292,7 +292,15 @@ static ASTTypeNode *expr_type_node(IRGen *g, const ASTExpr *e)
 static int alloc_hidden(IRGen *g, int size)
 {
     g->cur->stack_size = AXIS_ALIGN(g->cur->stack_size, 8) + AXIS_ALIGN(size, 8);
+    ir_add_object(g->cur, -g->cur->stack_size, size);
     return -g->cur->stack_size;
+}
+
+/* Remember a variable, and the slot for a failed input() if it has one */
+static void add_variable(IRGen *g, int offset, int size, int flag_offset)
+{
+    ir_add_object(g->cur, offset, size);
+    if (flag_offset) ir_add_object(g->cur, flag_offset, 1);
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -1013,6 +1021,8 @@ static void gen_vardecl(IRGen *g, ASTStmt *st)
     ASTExpr     *value = st->var_decl.value;
 
     if (!st->var_decl.is_alias) {
+        add_variable(g, st->var_decl.stack_offset, type_node_size(&g->types, type),
+                     st->var_decl.input_flag_offset);
         if (value && value->kind == EXPR_INPUT)
             store_scalar(g, dst,
                          gen_input(g, value, st->var_decl.input_flag_offset),
@@ -1278,6 +1288,8 @@ static void gen_for_range(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
     int  cmp_sz  = mixed ? 8 : sz;
     bool cmp_uns = mixed ? false : uns;
 
+    ir_add_object(g->cur, off, sz);
+
     /* Which direction?  Without a constant step, find out at run time. */
     IROper down = oper_none();
     if (!step_known && !step_unsigned && !uns)
@@ -1332,6 +1344,7 @@ static void gen_for_each(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
 
     Place arr     = gen_place(g, st->for_loop.iterable);
     int   idx_off = alloc_hidden(g, 4);
+    ir_add_object(g->cur, off, esz);
     emit(g, IR_STORE_VAR, oper_stack(idx_off, 4), oper_imm(0, 4), oper_none(),
          0, loc);
 
@@ -1430,6 +1443,7 @@ static void gen_update_cast(IRGen *g, ASTStmt *st)
 
     IROper v = load_slot(g, st->update_cast.old_offset, old_sz, old_uns, st->loc);
     v = convert(g, v, old_sz, old_uns, new_sz, is_unsigned(g, to), st->loc);
+    ir_add_object(g->cur, st->update_cast.new_offset, new_sz);
     emit(g, IR_STORE_VAR, oper_stack(st->update_cast.new_offset, new_sz), v,
          oper_none(), 0, st->loc);
 
@@ -1527,6 +1541,11 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
         IRParamInfo *info = &out->param_info[i];
         const char  *type = type_node_name(p->type_node);
         int          size = type_node_size(&g->types, p->type_node);
+
+        add_variable(g, p->stack_offset, is_aggregate(g, type) ? AXIS_MAX(size, 8)
+                                                               : size,
+                     p->input_flag_offset);
+        if (p->is_update) ir_add_object(out, p->wb_offset, 8);
 
         info->offset      = p->stack_offset;
         info->is_update   = p->is_update;
@@ -1699,6 +1718,12 @@ static void dump_func(FILE *f, const IRFunc *fn)
 {
     fprintf(f, "\nfunction %s (params=%d, stack=%d, temps=%d):\n",
             fn->name, fn->param_count, fn->stack_size, fn->temp_count);
+    if (fn->object_count > 0) {
+        fprintf(f, "    ; objects:");
+        for (int i = 0; i < fn->object_count; i++)
+            fprintf(f, " [rbp%+d]:%d", fn->objects[i].offset, fn->objects[i].size);
+        fputc('\n', f);
+    }
     for (int i = 0; i < fn->instr_count; i++) {
         const IRInstr *ins = &fn->instrs[i];
         if (ins->op == IR_LABEL)
