@@ -337,7 +337,10 @@ static void ensure_cache_dir(const char *input_path) {
 /* ═════════════════════════════════════════════════════════════
  * Build cache path for a given input file
  *
- * e.g. "examples/hello.axis" → "examples/__axcache__/hello.exe"
+ * e.g. "examples/hello.axis" → "examples/__axcache__/hello-1.3.1.exe"
+ *
+ * The version is part of the name, so that a new compiler does not run
+ * programs that an old one has built.
  * ═════════════════════════════════════════════════════════════ */
 
 static void build_cache_path(const char *input_path, char *out, size_t out_size) {
@@ -364,11 +367,11 @@ static void build_cache_path(const char *input_path, char *out, size_t out_size)
 #endif
     int n;
     if (prefix_len > 0) {
-        n = snprintf(out, out_size, "%.*s__axcache__%c%.*s%s",
+        n = snprintf(out, out_size, "%.*s__axcache__%c%.*s-" AXIS_VERSION_STR "%s",
                      (int)prefix_len, input_path, PATH_SEP,
                      (int)name_len, basename, cache_ext);
     } else {
-        n = snprintf(out, out_size, "__axcache__%c%.*s%s",
+        n = snprintf(out, out_size, "__axcache__%c%.*s-" AXIS_VERSION_STR "%s",
                      PATH_SEP, (int)name_len, basename, cache_ext);
     }
     if (n < 0 || (size_t)n >= out_size)
@@ -383,7 +386,9 @@ static bool cache_is_fresh(const char *source_path, const char *cache_path) {
     struct stat src_st, cache_st;
     if (stat(source_path, &src_st) != 0) return false;
     if (stat(cache_path, &cache_st) != 0) return false;
-    return cache_st.st_mtime >= src_st.st_mtime;
+    /* Times are in seconds: if they are equal, the source may have been
+     * changed after the cached program was built. */
+    return cache_st.st_mtime > src_st.st_mtime;
 }
 
 /* ═════════════════════════════════════════════════════════════
