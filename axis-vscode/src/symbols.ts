@@ -159,6 +159,8 @@ export const KEYWORD_DOCS: Record<string, string> = {
     const: 'Bind an immutable value that cannot be reassigned.',
     update: 'Parameter modifier: pass by mutable reference.',
     copy: 'Parameter modifier: pass by value (explicit copy).',
+    alias: 'Second name for the same variable, both share its storage. Only in a ' +
+        'declaration.\n\n```axis\ny: i32 = alias x\n```',
     as: 'Type cast expression. `x as i64` converts `x` to an `i64`.',
     and: 'Short-circuiting logical AND.',
     or: 'Short-circuiting logical OR.',
