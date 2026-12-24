@@ -60,14 +60,112 @@ typedef struct {
     int end;        /* last instruction index */
 } LiveInterval;
 
-/* Scan an operand and update interval bounds */
-static void scan_oper(const IROper *op, int pos, int *starts, int *ends, int tc)
+/* One bit per temp */
+typedef uint64_t Bits;
+static bool bit_get(const Bits *s, int t) { return (s[t >> 6] >> (t & 63)) & 1; }
+static void bit_set(Bits *s, int t)       { s[t >> 6] |= (Bits)1 << (t & 63); }
+
+static void extend_interval(int t, int pos, int *starts, int *ends)
 {
-    if (op->kind == OPER_TEMP && op->temp_id >= 0 && op->temp_id < tc) {
-        int id = op->temp_id;
-        if (starts[id] < 0 || pos < starts[id]) starts[id] = pos;
-        if (pos > ends[id]) ends[id] = pos;
+    if (starts[t] < 0 || pos < starts[t]) starts[t] = pos;
+    if (pos > ends[t]) ends[t] = pos;
+}
+
+/* Set starts/ends to the first and last position where each temp holds a
+ * value that is still needed.  Temps that do not occur keep -1.
+ *
+ * This is the usual backward analysis over basic blocks: a temp is live at
+ * the start of a block if the block reads it before writing it, or if it is
+ * live at the end and the block does not write it. */
+static void compute_intervals(const IRFunc *fn, int *starts, int *ends)
+{
+    int n = fn->instr_count, tc = fn->temp_count;
+    int words = (tc + 63) / 64;
+
+    /* Split into blocks and find the block of each label */
+    int *first = (int *)xmalloc((size_t)(n + 1) * sizeof(int));
+    int max_label = func_max_label(fn);
+    int *label_block = (int *)xmalloc((size_t)(max_label + 2) * sizeof(int));
+    for (int l = 0; l <= max_label; l++) label_block[l] = -1;
+
+    int nb = 0;
+    for (int i = 0; i < n; i++) {
+        IROpcode op = fn->instrs[i].op;
+        IROpcode prev = i > 0 ? fn->instrs[i - 1].op : IR_LABEL;
+        if (i == 0 || op == IR_LABEL || prev == IR_JMP || prev == IR_JZ ||
+            prev == IR_JNZ || prev == IR_RET || prev == IR_RET_VOID)
+            first[nb++] = i;
+        if (op == IR_LABEL)
+            label_block[fn->instrs[i].dest.label_id] = nb - 1;
     }
+    first[nb] = n;
+
+    size_t set = (size_t)nb * (size_t)words;
+    Bits *use  = (Bits *)xcalloc(set + 1, sizeof(Bits));  /* read before written */
+    Bits *def  = (Bits *)xcalloc(set + 1, sizeof(Bits));  /* written */
+    Bits *in   = (Bits *)xcalloc(set + 1, sizeof(Bits));
+    Bits *out  = (Bits *)xcalloc(set + 1, sizeof(Bits));
+
+    for (int b = 0; b < nb; b++) {
+        Bits *u = use + (size_t)b * words, *d = def + (size_t)b * words;
+        for (int i = first[b]; i < first[b + 1]; i++) {
+            const IRInstr *ins = &fn->instrs[i];
+            const IROper *src[] = { &ins->src1, &ins->src2,
+                                    ir_reads_dest(ins->op) ? &ins->dest : NULL };
+            for (int k = 0; k < 3; k++) {
+                if (!src[k] || src[k]->kind != OPER_TEMP) continue;
+                extend_interval(src[k]->temp_id, i, starts, ends);
+                if (!bit_get(d, src[k]->temp_id)) bit_set(u, src[k]->temp_id);
+            }
+            if (ins->dest.kind == OPER_TEMP) {
+                extend_interval(ins->dest.temp_id, i, starts, ends);
+                if (ir_defines(ins, ins->dest.temp_id))
+                    bit_set(d, ins->dest.temp_id);
+            }
+        }
+    }
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int b = nb - 1; b >= 0; b--) {
+            const IRInstr *last = &fn->instrs[first[b + 1] - 1];
+            int succ[2] = { -1, -1 };
+            if (last->op == IR_JMP || last->op == IR_JZ || last->op == IR_JNZ)
+                succ[0] = label_block[last->dest.label_id];
+            if (last->op != IR_JMP && last->op != IR_RET &&
+                last->op != IR_RET_VOID && b + 1 < nb)
+                succ[1] = b + 1;
+
+            size_t at = (size_t)b * words;
+            for (int w = 0; w < words; w++) {
+                Bits o = 0;
+                for (int k = 0; k < 2; k++)
+                    if (succ[k] >= 0) o |= in[(size_t)succ[k] * words + w];
+                Bits i = use[at + w] | (o & ~def[at + w]);
+                if (o != out[at + w] || i != in[at + w]) changed = true;
+                out[at + w] = o;
+                in[at + w]  = i;
+            }
+        }
+    }
+
+    for (int b = 0; b < nb; b++) {
+        size_t at = (size_t)b * words;
+        for (int t = 0; t < tc; t++) {
+            if (bit_get(in + at, t))
+                extend_interval(t, first[b], starts, ends);
+            if (bit_get(out + at, t))
+                extend_interval(t, first[b + 1] - 1, starts, ends);
+        }
+    }
+
+    free(first);
+    free(label_block);
+    free(use);
+    free(def);
+    free(in);
+    free(out);
 }
 
 void opt_regalloc(RegAlloc *ra, const IRFunc *fn, Arena *arena)
@@ -97,102 +195,7 @@ void opt_regalloc(RegAlloc *ra, const IRFunc *fn, Arena *arena)
     /* Track which temps are live across a CALL instruction */
     bool *crosses_call = (bool *)xcalloc((size_t)tc, sizeof(bool));
 
-    for (int i = 0; i < fn->instr_count; i++) {
-        const IRInstr *ins = &fn->instrs[i];
-        scan_oper(&ins->dest, i, starts, ends, tc);
-        scan_oper(&ins->src1, i, starts, ends, tc);
-        scan_oper(&ins->src2, i, starts, ends, tc);
-    }
-
-    /* ── Step 1b: Extend intervals for loop back-edges ──── *
-     *                                                        *
-     * A backward jump (IR_JMP/IR_JZ/IR_JNZ targeting a label *
-     * at a lower instruction index) creates a loop.  Any temp *
-     * whose interval intersects the loop range [label, jump]  *
-     * must have its interval extended to cover the entire loop *
-     * so the register stays allocated across iterations.       *
-     * Repeat until no more extensions (handles nested loops).  */
-
-    /* Build label_id → instruction index map */
-    int max_label = 0;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_LABEL) {
-            int lid = fn->instrs[i].dest.label_id;
-            if (lid > max_label) max_label = lid;
-        }
-    }
-    int *label_pos = (int *)xmalloc((size_t)(max_label + 1) * sizeof(int));
-    for (int i = 0; i <= max_label; i++) label_pos[i] = -1;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_LABEL)
-            label_pos[fn->instrs[i].dest.label_id] = i;
-    }
-
-    /* Iteratively extend intervals across loop back-edges */
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (int i = 0; i < fn->instr_count; i++) {
-            const IRInstr *ins = &fn->instrs[i];
-            int target = -1;
-            if (ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ) {
-                int lid = ins->dest.label_id;
-                if (lid >= 0 && lid <= max_label)
-                    target = label_pos[lid];
-            }
-            if (target < 0 || target >= i) continue; /* not a back-edge */
-
-            /* Loop range: [target, i] */
-            int loop_start = target;
-            int loop_end   = i;
-
-            for (int t = 0; t < tc; t++) {
-                if (starts[t] < 0) continue; /* unused temp */
-                /* Does this temp's interval overlap [loop_start, loop_end]? */
-                if (starts[t] <= loop_end && ends[t] >= loop_start) {
-                    /* Check if temp is loop-local (defined before first
-                     * use inside the loop body).  Such temps get a fresh
-                     * value each iteration and do not need their interval
-                     * extended across the back-edge. */
-                    int first_def_in_loop = -1;
-                    int first_use_in_loop = -1;
-                    for (int p = loop_start; p <= loop_end; p++) {
-                        const IRInstr *li = &fn->instrs[p];
-                        if (first_def_in_loop < 0 &&
-                            li->dest.kind == OPER_TEMP &&
-                            li->dest.temp_id == t)
-                            first_def_in_loop = p;
-                        if (first_use_in_loop < 0 &&
-                            ((li->src1.kind == OPER_TEMP &&
-                              li->src1.temp_id == t) ||
-                             (li->src2.kind == OPER_TEMP &&
-                              li->src2.temp_id == t)))
-                            first_use_in_loop = p;
-                        if (first_def_in_loop >= 0 &&
-                            first_use_in_loop >= 0)
-                            break;
-                    }
-                    /* Loop-local: def strictly before any use in loop */
-                    if (first_def_in_loop >= 0 &&
-                        (first_use_in_loop < 0 ||
-                         first_def_in_loop < first_use_in_loop))
-                        continue;
-
-                    /* Extend to cover the full loop range */
-                    if (starts[t] > loop_start) {
-                        starts[t] = loop_start;
-                        changed = true;
-                    }
-                    if (ends[t] < loop_end) {
-                        ends[t] = loop_end;
-                        changed = true;
-                    }
-                }
-            }
-        }
-    }
-
-    free(label_pos);
+    compute_intervals(fn, starts, ends);
 
     /* Determine which temps cross a CALL */
     for (int i = 0; i < fn->instr_count; i++) {
