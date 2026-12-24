@@ -31,7 +31,7 @@ Source Code (.axis)
      │
      ▼
 ┌──────────┐
-│  Parser  │  parser.c (~1700 lines)
+│  Parser  │  parser.c (~1730 lines)
 │          │  Token stream → Abstract Syntax Tree (AST)
 └────┬─────┘
      │
@@ -84,7 +84,7 @@ Source Code (.axis)
 └─────────────┘
 ```
 
-Total: approximately 22,400 lines of C (24 source files, 18 headers).
+Total: approximately 22,500 lines of C (24 source files, 18 headers).
 
 ## Programs with Several Files
 
