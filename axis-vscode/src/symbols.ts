@@ -158,7 +158,11 @@ export const KEYWORD_DOCS: Record<string, string> = {
     enum: 'Declare an enum type (optionally with an underlying integer type).',
     const: 'Bind an immutable value that cannot be reassigned.',
     update: 'Parameter modifier: pass by mutable reference.',
-    copy: 'Parameter modifier: pass by value (explicit copy).',
+    copy: 'Make an independent copy. Needed to copy an array or to read an array ' +
+        'element into a variable, plain variables are copied by `=` anyway.\n\n' +
+        '```axis\nx: i32 = copy arr[0]\n```\n\n' +
+        'As a parameter modifier (`copy x: i32`) the function gets its own copy ' +
+        'that it can change.',
     alias: 'Second name for the same variable, both share its storage. Only in a ' +
         'declaration.\n\n```axis\ny: i32 = alias x\n```',
     as: 'Type cast expression. `x as i64` converts `x` to an `i64`.',

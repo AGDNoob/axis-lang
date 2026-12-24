@@ -29,7 +29,7 @@ const KEYWORDS: CompletionSpec[] = [
     { label: 'enum', kind: vscode.CompletionItemKind.Keyword, detail: 'enum type' },
     { label: 'const', kind: vscode.CompletionItemKind.Keyword, detail: 'immutable binding' },
     { label: 'update', kind: vscode.CompletionItemKind.Keyword, detail: 'mutable-parameter modifier' },
-    { label: 'copy', kind: vscode.CompletionItemKind.Keyword, detail: 'value-copy parameter modifier' },
+    { label: 'copy', kind: vscode.CompletionItemKind.Keyword, detail: 'copy arrays and array elements; parameter modifier' },
     { label: 'alias', kind: vscode.CompletionItemKind.Keyword, detail: 'second name for the same variable' },
     { label: 'as', kind: vscode.CompletionItemKind.Keyword, detail: 'type cast' },
     { label: 'and', kind: vscode.CompletionItemKind.Operator, detail: 'logical AND' },
