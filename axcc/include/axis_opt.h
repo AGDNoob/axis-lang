@@ -239,6 +239,10 @@ bool is_pure_op(IROpcode op);
 int *opt_count_uses(const IRFunc *fn);   /* reads per temp; the caller frees it */
 int *opt_count_defs(const IRFunc *fn);   /* writes per temp; the caller frees it */
 
+/* Keep variables whose address is never used in temps instead of the stack.
+ * Has to run before SSA construction, which gives each value its own temp. */
+void opt_vars_to_temps(IRFunc *fn);
+
 /* Stack slots reached by something other than LOAD_VAR/STORE_VAR: all that
  * end above the returned offset.  escape_base: slots whose address is taken. */
 int  opt_escape_base(const IRFunc *fn);
