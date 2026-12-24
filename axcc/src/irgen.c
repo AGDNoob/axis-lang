@@ -916,7 +916,7 @@ static IROper gen_unary(IRGen *g, ASTExpr *e)
         r = oper_temp(new_temp(g, dst), dst);
         EMIT(neg ? IR_NEG : IR_LOG_NOT, r, ov, oper_none());
     }
-    return neg ? narrow(g, r, size, false, e->loc) : r;
+    return neg ? narrow(g, r, size, is_unsigned(g, expr_type(e)), e->loc) : r;
 }
 
 static IROper gen_call(IRGen *g, ASTExpr *e)

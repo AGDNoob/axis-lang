@@ -1,0 +1,49 @@
+// INPUT: 255
+// OUTPUT: 255
+// OUTPUT: 255
+// OUTPUT: 65534
+// OUTPUT: true
+// OUTPUT: false
+// OUTPUT: true
+// OUTPUT: 1
+// OUTPUT: 0
+// OUTPUT: 0
+// OUTPUT: 255
+// OUTPUT: 254
+// OUTPUT: 65535
+// OUTPUT: 65280
+// OUTPUT: false
+// OUTPUT: -1
+// OUTPUT: true
+// OUTPUT: 4294967295
+mode compile
+
+// -1 in a type without a sign is its largest value, also as an operand
+func main() -> i32:
+    a: (u8; 3)
+    a[1] = -1
+    writeln(a[1])
+    r: u8 = -1
+    writeln(r)
+    w: u16 = -2
+    writeln(w)
+    n: i32 = input()
+    x: u8 = copy n as u8
+    writeln(x == -1)
+    writeln(x < -1)
+    writeln(x >= -1)
+    writeln(x / -1)
+    writeln(x % -1)
+    writeln(x ^ -1)
+    writeln(x | -1)
+    writeln(x & -2)
+    y: u16 = copy n as u16
+    writeln(y | -1)
+    writeln(y ^ -1)
+    writeln(y == -1)
+    s: i8 = -1
+    writeln(s)
+    writeln(s == -1)
+    big: u32 = -1
+    writeln(big)
+    return 0
