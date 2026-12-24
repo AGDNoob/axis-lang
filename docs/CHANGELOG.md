@@ -18,13 +18,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `axis check --stdin path/file.axis` reads the text of the file from standard input, for editors with unsaved text
 - New guide chapter: Multiple Files
 - New example: `31_multiple_files/`
+- New optimizer passes ([list](technical/08-optimizations.md)):
+  - Arrays and fields are not copied for a function call if nobody can see the difference
+  - Variables, members of fields and elements with a constant index are kept in registers
+  - Divisions and remainders by constants use multiplications and shifts
+  - Loads whose value is already known are left out, and loads that do not change move in front of the loop
+  - Indices that grow with a loop variable are added up instead of multiplied
+  - Loops with few iterations become straight code (`-O2`), loops over arrays do four iterations at once (`-O3`)
+  - Minimum, maximum, absolute value and similar choices need no jump
+  - A long `match` jumps through a table
+  - Recursive functions are inlined into themselves (`-O2`), and return early without saving registers
+- 15 more benchmarks, each in AXIS and C, in `code/benchmarks/`
 
 ### Changed
 
+- Programs are much faster: on average 2.7 times as fast as with v1.3.1, for 19 benchmarks at `-O2`. [Benchmarks](Benchmarks.md) has all numbers, also in comparison with gcc
+- Programs are smaller: the machine code of these benchmarks has 62 % fewer bytes
+- New register allocator and code generator: values stay in registers across calls, there is no frame pointer, and functions only save the registers that they use
+- The optimization levels are different things now: `-O1` keeps the program small, `-O2` (default) is made for speed, `-O3` can make the program much larger, `-Os` makes it as small as possible
+- Scripts are optimized too, as far as it takes no noticeable time: every function on its own, and nothing in scripts with more than about 6,000 lines. The `-O` flags still have no effect on them
+- The compiler is faster and needs less memory: 18 test programs with about 20,000 lines take 0.1 to 3.5 seconds at `-O2`, most of them less than 0.6. Version 1.3.1 could not build 11 of them, because it needed more than 20 seconds or 3 GB of memory
 - The script cache compares the contents of the script and of all files it imports. Before, it compared the time of the last change
+
+### Removed
+
+- Optimizer passes that nothing needs any more: load-store elimination and spill cache on machine code, linear scan register allocation, peephole and redundant instruction elimination, phi elimination
 
 ### Fixed
 
+- A negative number in a comparison or calculation with an unsigned type was not converted to that type
+- Programs with long chains of functions that call each other, about 1,000 of them, made the compiler slow and could use up all memory
 - `axis check` crashed after the error message for a wrong `mode` line, for example `mode skript`
 
 ---
