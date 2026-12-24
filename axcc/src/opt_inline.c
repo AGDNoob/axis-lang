@@ -23,15 +23,16 @@ typedef struct {
     int once;           /* the same if there is only one call of it */
     int growth;         /* percent that the program may grow */
     int caller;         /* IR instructions a function may reach by inlining */
+    int recursion;      /* how often a function is inlined into itself */
 } InlineLimits;
 
 static const InlineLimits inline_limits[] = {
-    /*             small  once  growth  caller */
-    [OPT_O0] = {       0,    0,      0,      0 },
-    [OPT_O1] = {      16,  150,     50,   2000 },
-    [OPT_O2] = {      40,  300,    100,   3000 },
-    [OPT_O3] = {      80,  600,    300,   5000 },
-    [OPT_Os] = {       0,  300,      0,   3000 },
+    /*             small  once  growth  caller  recursion */
+    [OPT_O0] = {       0,    0,      0,      0,  0 },
+    [OPT_O1] = {      16,  150,     50,   2000,  0 },
+    [OPT_O2] = {      40,  300,    100,   3000,  2 },
+    [OPT_O3] = {      80,  600,    300,   5000,  2 },
+    [OPT_Os] = {       0,  300,      0,   3000,  0 },
 };
 
 /* A call takes about this much itself, so nothing gets bigger or slower */
@@ -257,6 +258,9 @@ static void add(Body *body, IRInstr ins)
     body->instrs[body->count++] = ins;
 }
 
+/* For every call: how far down the variables of the callee are placed, or ... */
+enum { NOT_INLINED = -1 };
+
 /* What has to be added to the numbers in an inlined body */
 typedef struct { int temp, label, stack; } Shift;
 
@@ -387,13 +391,82 @@ static bool worth_inlining(Inliner *in, const Node *caller, const Node *callee,
     return true;
 }
 
+/* Write the function again, with the body of the callee instead of the calls
+ * that have a shift.  'size' instructions are enough. */
+static void replace_calls(Inliner *in, Node *node, const int *shifts,
+                          const int *callees, int size, int frame)
+{
+    IRFunc *fn = node->fn;
+    Body body = { .temps = fn->temp_count, .labels = node->labels };
+    body.instrs = (IRInstr *)arena_alloc(in->ir->arena, (size_t)size * sizeof(IRInstr));
+    for (int i = 0, c = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op != IR_CALL || shifts[c++] == NOT_INLINED)
+            add(&body, *ins);
+        else
+            add_callee(&body, &in->nodes[callees[c - 1]], shifts[c - 1], ins);
+    }
+    fn->instrs      = body.instrs;
+    fn->instr_count = body.count;
+    fn->instr_cap   = size;
+    fn->temp_count  = body.temps;
+    fn->stack_size  = frame;
+    node->labels    = body.labels;
+    measure(node);
+}
+
+/* A small function that calls itself does the work of two levels at once: only
+ * every second one is a real call then.  Calls in a tail position are left,
+ * they become a jump. */
+static void unroll_recursion(Inliner *in, int f)
+{
+    Node   *node = &in->nodes[f];
+    IRFunc *fn   = node->fn;
+    int calls = 0, inlined = 0;
+    for (int i = 0; i < fn->instr_count; i++) calls += fn->instrs[i].op == IR_CALL;
+
+    int *shifts  = (int *)xmalloc(((size_t)calls + 1) * sizeof(int));
+    int *callees = (int *)xmalloc(((size_t)calls + 1) * sizeof(int));
+    int  own = AXIS_ALIGN(fn->stack_size, 16), frame = own;
+    for (int i = 0, c = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op != IR_CALL) continue;
+        callees[c]  = *find_name(in, ins->src1.func_name);
+        shifts[c++] = NOT_INLINED;
+        if (callees[c - 1] != f || !has_its_args(fn, i, fn)) continue;
+        const IRInstr *next = ins + 1;
+        if (i + 1 < fn->instr_count &&
+            (next->op == IR_RET_VOID ||
+             (next->op == IR_RET && next->src1.kind == OPER_TEMP &&
+              ins->dest.kind == OPER_TEMP && next->src1.temp_id == ins->dest.temp_id)))
+            continue;
+        shifts[c - 1] = frame;
+        frame += own;
+        inlined++;
+    }
+    int cost = node->cost * inlined;
+    if (inlined > 0 && node->cost <= in->limits->small && cost <= in->budget &&
+        frame - own <= 4 * MAX_FRAME_RECURSIVE) {
+        in->budget -= cost;
+        IRFunc body = *fn;
+        size_t bytes = (size_t)fn->object_count * sizeof(IRObject);
+        body.objects = (IRObject *)xmalloc(bytes + 1);
+        if (bytes > 0) memcpy(body.objects, fn->objects, bytes);
+        for (int c = 0; c < calls; c++)
+            if (shifts[c] != NOT_INLINED) ir_append_objects(fn, &body, shifts[c]);
+        free(body.objects);
+        replace_calls(in, node, shifts, callees,
+                      fn->instr_count + inlined * added_instrs(node), frame);
+    }
+    free(shifts);
+    free(callees);
+}
+
 static void inline_calls(Inliner *in, int f)
 {
     Node   *node = &in->nodes[f];
     IRFunc *fn = node->fn;
 
-    /* For every call: how far down the variables of the callee are placed */
-    enum { NOT_INLINED = -1 };
     int *shifts = (int *)xmalloc(((size_t)node->call_count + 1) * sizeof(int));
     for (int c = 0; c < node->call_count; c++) shifts[c] = NOT_INLINED;
 
@@ -419,27 +492,10 @@ static void inline_calls(Inliner *in, int f)
         shifts[c - 1] = callee->frame_shift;
     }
 
-    if (any) {
-        Body body = { .temps = fn->temp_count, .labels = node->labels };
-        body.instrs = (IRInstr *)arena_alloc(in->ir->arena, (size_t)size * sizeof(IRInstr));
-        for (int i = 0, c = 0; i < fn->instr_count; i++) {
-            const IRInstr *ins = &fn->instrs[i];
-            if (ins->op != IR_CALL || shifts[c++] == NOT_INLINED) {
-                add(&body, *ins);
-                continue;
-            }
-            add_callee(&body, &in->nodes[in->callees[node->first_call + c - 1]],
-                       shifts[c - 1], ins);
-        }
-        fn->instrs      = body.instrs;
-        fn->instr_count = body.count;
-        fn->instr_cap   = size;
-        fn->temp_count  = body.temps;
-        fn->stack_size  = frame;
-        node->labels    = body.labels;
-        measure(node);
-    }
+    if (any)
+        replace_calls(in, node, shifts, &in->callees[node->first_call], size, frame);
     free(shifts);
+    for (int r = 0; r < in->limits->recursion; r++) unroll_recursion(in, f);
 }
 
 /* ── The pass ─────────────────────────────────────────────── */

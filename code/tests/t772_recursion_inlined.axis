@@ -1,0 +1,87 @@
+// INPUT: 10
+// OUTPUT: 1214518932
+// OUTPUT: 55
+// OUTPUT: 200010000
+// OUTPUT: 23
+// OUTPUT: 6420|0|2|1|14|31|1|0|03621
+// OUTPUT: 3778
+// OUTPUT: true
+// OUTPUT: false
+// OUTPUT: 112752
+mode compile
+
+// Functions that call themselves once, twice, with arrays, and through others
+
+func hanoi(n: i32, from: i32, to: i32, over: i32, update moves: i32):
+    when n == 0:
+        return
+    hanoi(n - 1, from, over, to, moves)
+    moves = moves * 3 + from * 7 + to
+    hanoi(n - 1, over, to, from, moves)
+
+func depth(n: i64) -> i64:
+    when n == 0:
+        return 0
+    return depth(n - 1) + n
+
+func ackermann(m: i32, n: i32) -> i32:
+    when m == 0:
+        return n + 1
+    when n == 0:
+        return ackermann(m - 1, 1)
+    return ackermann(m - 1, ackermann(m, n - 1))
+
+func order(n: i32) -> i32:
+    when n < 0:
+        return 0
+    write(n)
+    a: i32 = order(n - 2)
+    write("|")
+    b: i32 = order(n - 3)
+    write(n)
+    return a * 2 + b + 1
+
+func local_array(n: i32, k: i32) -> i32:
+    list: (i32; 4)
+    list[0] = n
+    list[1] = k
+    list[2] = n * k
+    list[3] = 1
+    when n <= 0:
+        return list[k & 3]
+    sum: i32 = local_array(n - 1, k + 1)
+    sum += local_array(n - 2, k)
+    return sum + list[0] + list[1] + list[2] + list[3]
+
+func is_even(n: i32) -> bool:
+    when n == 0:
+        return True
+    return is_odd(n - 1)
+
+func is_odd(n: i32) -> bool:
+    when n == 0:
+        return False
+    return is_even(n - 1)
+
+func many(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32:
+    when a <= 0:
+        return b - c * d + e - f
+    x: i32 = many(a - 1, f, e, d, c, b)
+    y: i32 = many(a - 2, b + 1, c + 2, d + 3, e + 4, f + 5)
+    return x * 3 - y
+
+func main() -> i32:
+    n: i32 = input()
+    moves: i32 = 0
+    hanoi(n, 1, 2, 3, moves)
+    writeln(moves)
+    big: i64 = copy n as i64
+    writeln(depth(big))
+    writeln(depth(big * 2000))
+    writeln(ackermann(2, n))
+    writeln(order(6))
+    writeln(local_array(n, 3))
+    writeln(is_even(n))
+    writeln(is_odd(n))
+    writeln(many(n, 1, 2, 3, 4, 5))
+    return 0
