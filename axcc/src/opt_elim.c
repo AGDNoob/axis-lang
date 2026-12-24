@@ -115,149 +115,85 @@ void opt_rie(IRProgram *ir)
 /* ═════════════════════════════════════════════════════════════
  * Dead Store Elimination
  *
- * Removes STORE_VAR instructions to stack slots that are never
- * read by any LOAD_VAR in the same function.  Also eliminates
- * a STORE_VAR if the same slot is stored again before any
- * LOAD_VAR/branch within the same basic block.
+ * Removes STORE_VAR instructions
+ *   - to slots that nothing in the function reads
+ *   - whose slot is stored again in the same basic block before
+ *     anything reads it
  * ═════════════════════════════════════════════════════════════ */
+
+static bool ranges_overlap(int a, int a_size, int b, int b_size)
+{
+    return a < b + b_size && b < a + a_size;
+}
+
+/* Can ins read the slot? */
+static bool may_read_slot(const IRInstr *ins, int escape_base, int offset, int size)
+{
+    if (ins->op == IR_LOAD_VAR)
+        return ranges_overlap(ins->src1.stack_off, ins->src1.size, offset, size);
+    return offset + size > opt_read_base(ins, escape_base);
+}
+
+/* Is the store at index i overwritten before it is read? */
+static bool store_is_overwritten(const IRFunc *fn, int i, int escape_base)
+{
+    int offset = fn->instrs[i].dest.stack_off, size = fn->instrs[i].dest.size;
+
+    for (int j = i + 1; j < fn->instr_count; j++) {
+        const IRInstr *ins = &fn->instrs[j];
+        switch (ins->op) {
+        case IR_LABEL: case IR_JMP: case IR_JZ: case IR_JNZ:
+        case IR_RET: case IR_RET_VOID:
+            return false;
+        case IR_STORE_VAR:
+            if (ins->dest.stack_off <= offset &&
+                ins->dest.stack_off + ins->dest.size >= offset + size)
+                return true;
+            break;
+        default:
+            if (may_read_slot(ins, escape_base, offset, size)) return false;
+        }
+    }
+    return false;
+}
 
 static void dse_func(IRFunc *fn)
 {
-    if (fn->instr_count == 0) return;
+    int escape_base = opt_escape_base(fn);
 
-    /* Pass 1: collect the set of stack slots that are actually loaded */
-    int max_off = 0;
+    /* Collect what is read: single slots byte by byte, and the lowest base
+     * from which on anything may be read */
+    int read_base = escape_base, lowest = 0;
     for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_STORE_VAR || fn->instrs[i].op == IR_LOAD_VAR) {
-            int off = (fn->instrs[i].op == IR_STORE_VAR)
-                      ? fn->instrs[i].dest.stack_off
-                      : fn->instrs[i].src1.stack_off;
-            if (off < 0) off = -off;
-            if (off > max_off) max_off = off;
-        }
+        const IRInstr *ins = &fn->instrs[i];
+        read_base = AXIS_MIN(read_base, opt_read_base(ins, escape_base));
+        if (ins->op == IR_LOAD_VAR) lowest = AXIS_MIN(lowest, ins->src1.stack_off);
     }
-    if (max_off == 0) return;
-
-    int slot_count = max_off / 8 + 2;
-    bool *loaded = (bool *)xcalloc((size_t)slot_count, sizeof(bool));
-
+    bool *is_read = (bool *)xcalloc((size_t)-lowest + 1, sizeof(bool));
     for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_LOAD_VAR) {
-            int off = fn->instrs[i].src1.stack_off;
-            if (off < 0) off = -off;
-            int idx = off / 8;
-            if (idx < slot_count) loaded[idx] = true;
-            /* 8-byte load covers two 4-byte sub-slots */
-            if (fn->instrs[i].src1.size >= 8 && off >= 4) {
-                int idx2 = (off - 4) / 8;
-                if (idx2 < slot_count) loaded[idx2] = true;
-            }
-        }
-        /* LEA of a stack slot: address escapes to a temp, so any
-         * memory reachable through that pointer may be read later.
-         * Conservatively mark all slots as loaded. */
-        if (fn->instrs[i].op == IR_LEA &&
-            fn->instrs[i].src1.kind == OPER_STACK) {
-            for (int s = 0; s < slot_count; s++)
-                loaded[s] = true;
-        }
-        /* idx_load/idx_store access array elements via base + index*esz.
-         * Individual elements were stored via store_var to consecutive
-         * offsets; mark those slots as loaded so DSE doesn't kill them. */
-        if (fn->instrs[i].op == IR_INDEX_LOAD ||
-            fn->instrs[i].op == IR_FIELD_LOAD) {
-            if (fn->instrs[i].src1.kind == OPER_STACK) {
-                int off = fn->instrs[i].src1.stack_off;
-                if (off < 0) off = -off;
-                int top = off / 8;
-                for (int s = 0; s <= top && s < slot_count; s++)
-                    loaded[s] = true;
-            }
-        }
-        if (fn->instrs[i].op == IR_INDEX_STORE ||
-            fn->instrs[i].op == IR_FIELD_STORE) {
-            if (fn->instrs[i].dest.kind == OPER_STACK) {
-                int off = fn->instrs[i].dest.stack_off;
-                if (off < 0) off = -off;
-                int top = off / 8;
-                for (int s = 0; s <= top && s < slot_count; s++)
-                    loaded[s] = true;
-            }
-        }
-        if (fn->instrs[i].op == IR_STORE_IND ||
-            fn->instrs[i].op == IR_MEMCPY) {
-            for (int s = 0; s < slot_count; s++)
-                loaded[s] = true;
-        }
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op != IR_LOAD_VAR) continue;
+        for (int b = 0; b < ins->src1.size; b++)
+            if (ins->src1.stack_off + b < 0)
+                is_read[-(ins->src1.stack_off + b)] = true;
     }
 
-    /* Pass 2: kill STORE_VAR to never-loaded slots */
-    bool changed = false;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_STORE_VAR) {
-            int off = fn->instrs[i].dest.stack_off;
-            if (off < 0) off = -off;
-            int idx = off / 8;
-            if (idx < slot_count && !loaded[idx]) {
-                fn->instrs[i].op = IR_NOP;
-                changed = true;
-            }
-        }
-    }
-
-    free(loaded);
-
-    /* Pass 3: within each basic block, if the same slot is stored
-     * twice with no intervening load, the earlier store is dead. */
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op != IR_STORE_VAR) continue;
-        int off = fn->instrs[i].dest.stack_off;
-
-        for (int j = i + 1; j < fn->instr_count; j++) {
-            IROpcode op2 = fn->instrs[j].op;
-
-            /* Basic-block boundary — stop */
-            if (op2 == IR_LABEL || op2 == IR_JMP || op2 == IR_JZ ||
-                op2 == IR_JNZ  || op2 == IR_RET || op2 == IR_RET_VOID)
-                break;
-
-            /* Slot is read — the store is needed.
-             * Use range overlap: a load at loff with size lsz reads
-             * bytes [loff, loff+lsz), the store wrote [off, off+ssz). */
-            if (op2 == IR_LOAD_VAR) {
-                int loff = fn->instrs[j].src1.stack_off;
-                int lsz  = fn->instrs[j].src1.size;
-                int ssz  = fn->instrs[i].dest.size;
-                if (off < loff + lsz && loff < off + ssz)
-                    break;
-            }
-
-            /* Indexed/field/indirect memory ops may alias this slot */
-            if (op2 == IR_INDEX_LOAD  || op2 == IR_INDEX_STORE ||
-                op2 == IR_FIELD_LOAD  || op2 == IR_FIELD_STORE ||
-                op2 == IR_STORE_IND   || op2 == IR_MEMCPY)
-                break;
-
-            /* Same slot is stored again — first store is dead */
-            if (op2 == IR_STORE_VAR && fn->instrs[j].dest.stack_off == off) {
-                fn->instrs[i].op = IR_NOP;
-                changed = true;
-                break;
-            }
-        }
-    }
-
-    if (!changed) return;
-
-    /* Compact: remove NOPs */
     int w = 0;
     for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op != IR_NOP) {
-            if (w != i) fn->instrs[w] = fn->instrs[i];
-            w++;
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_STORE_VAR) {
+            int  offset = ins->dest.stack_off, size = ins->dest.size;
+            bool needed = offset + size > read_base || offset + size > 0;
+            for (int b = 0; b < size && !needed; b++)
+                needed = offset + b >= lowest && is_read[-(offset + b)];
+            /* Compacting moves instructions up, so everything after i is
+             * still in place */
+            if (!needed || store_is_overwritten(fn, i, escape_base)) continue;
         }
+        fn->instrs[w++] = fn->instrs[i];
     }
     fn->instr_count = w;
+    free(is_read);
 }
 
 void opt_dead_store(IRProgram *ir)
