@@ -182,7 +182,10 @@ typedef struct {
     IRInstr       *def;          /* temp → instruction, IR_NOP if none */
     const SSAPhi **phi;          /* temp → phi, NULL if none           */
     int            temp_cap;     /* temps the arrays have room for     */
+    bool          *compared;     /* temp → is there a comparison of it? */
     IRInstr       *branch;       /* block → its last instruction       */
+    int           *condition;    /* block → the closest one above it (or itself)
+                                  * that is only reached under a condition, or 0 */
 
     /* State of a running query */
     int            steps;

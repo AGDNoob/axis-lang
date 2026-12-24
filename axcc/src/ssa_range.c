@@ -10,7 +10,7 @@
 
 enum {
     MAX_STEPS = 200,        /* definitions looked at per question */
-    MAX_DOMINATORS = 50     /* conditions looked at per temp */
+    MAX_CONDITIONS = 50     /* conditions looked at per temp */
 };
 
 /* ═════════════════════════════════════════════════════════════
@@ -23,11 +23,56 @@ static void defs_reserve(SSADefs *d, int temps)
     int cap = AXIS_MAX(temps, d->temp_cap * 2);
     d->def = (IRInstr *)xrealloc(d->def, (size_t)cap * sizeof(IRInstr));
     d->phi = (const SSAPhi **)xrealloc(d->phi, (size_t)cap * sizeof(SSAPhi *));
+    d->compared = (bool *)xrealloc(d->compared, (size_t)cap * sizeof(bool));
     for (int t = d->temp_cap; t < cap; t++) {
         d->def[t] = (IRInstr){ .op = IR_NOP };
         d->phi[t] = NULL;
+        d->compared[t] = false;
     }
     d->temp_cap = cap;
+}
+
+static void note_comparison(SSADefs *d, const IRInstr *ins)
+{
+    if (!ir_is_cmp(ins->op)) return;
+    if (ins->src1.kind == OPER_TEMP) d->compared[ins->src1.temp_id] = true;
+    if (ins->src2.kind == OPER_TEMP) d->compared[ins->src2.temp_id] = true;
+}
+
+/* Does a conditional jump lead to block b, and nothing else? */
+static bool has_condition(const SSADefs *d, int b)
+{
+    const SSABlock *blk = &d->sf->blocks[b];
+    if (b == 0 || blk->pred_count != 1) return false;
+    IROpcode op = d->branch[blk->preds[0]].op;
+    return op == IR_JZ || op == IR_JNZ;
+}
+
+static int parent_condition(const SSADefs *d, int b)
+{
+    int above = d->sf->blocks[b].idom;
+    return above > 0 ? d->condition[above] : 0;
+}
+
+/* The condition of block b can only be about temps that are set above it */
+static bool can_mention(const SSADefs *d, int b, int def_block)
+{
+    return b > 0 && (def_block < 0 || !ssa_dominates(d->sf, b, def_block));
+}
+
+/* Conditions are few and blocks are many, so go from one to the next directly */
+static void find_conditions(SSADefs *d)
+{
+    int blocks = d->sf->block_count;
+    d->condition = (int *)xmalloc((size_t)(blocks + 1) * sizeof(int));
+    for (int b = 0; b < blocks; b++) d->condition[b] = has_condition(d, b) ? b : b == 0 ? 0 : -1;
+    for (int b = 0; b < blocks; b++) {
+        int at = b;
+        while (at > 0 && d->condition[at] < 0) at = d->sf->blocks[at].idom;
+        int found = at > 0 ? d->condition[at] : 0;
+        for (at = b; at > 0 && d->condition[at] < 0; at = d->sf->blocks[at].idom)
+            d->condition[at] = found;
+    }
 }
 
 void ssa_defs_init(SSADefs *d, const SSAFunc *sf)
@@ -45,6 +90,7 @@ void ssa_defs_init(SSADefs *d, const SSAFunc *sf)
                 d->phi[blk->phis[p].dest] = &blk->phis[p];
         for (int i = blk->instr_start; i < blk->instr_end; i++) {
             const IRInstr *ins = &fn->instrs[i];
+            note_comparison(d, ins);
             if (ins->op != IR_NOP && ins->dest.kind == OPER_TEMP &&
                 !ir_reads_dest(ins->op))
                 d->def[ins->dest.temp_id] = *ins;
@@ -57,19 +103,25 @@ void ssa_defs_init(SSADefs *d, const SSAFunc *sf)
     for (int i = 0; i < fn->instr_count; i++)
         if (fn->instrs[i].op == IR_CMOV && fn->instrs[i].dest.kind == OPER_TEMP)
             d->def[fn->instrs[i].dest.temp_id].op = IR_NOP;
+    find_conditions(d);
 }
 
 void ssa_defs_free(SSADefs *d)
 {
     free(d->def);
     free(d->phi);
+    free(d->compared);
     free(d->branch);
+    free(d->condition);
 }
 
 void ssa_defs_set(SSADefs *d, int temp, const IRInstr *ins)
 {
     defs_reserve(d, temp + 1);
+    defs_reserve(d, AXIS_MAX(ins->src1.kind == OPER_TEMP ? ins->src1.temp_id : 0,
+                             ins->src2.kind == OPER_TEMP ? ins->src2.temp_id : 0) + 1);
     d->def[temp] = *ins;
+    note_comparison(d, ins);
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -388,9 +440,11 @@ static void narrow(SSARange *r, int temp, bool wide, const IRInstr *cmp, bool is
 /* Narrow r down with the conditions that lead to block */
 static void apply_conditions(SSADefs *d, SSARange *r, int temp, bool wide, int block)
 {
+    if (temp >= d->temp_cap || !d->compared[temp]) return;
     int def_block = d->sf->def_block[temp];
-    for (int b = block, n = 0; b > 0 && b != def_block && n < MAX_DOMINATORS;
-         b = d->sf->blocks[b].idom, n++) {
+    for (int b = d->condition[block], n = 0;
+         n < MAX_CONDITIONS && can_mention(d, b, def_block);
+         b = parent_condition(d, b), n++) {
         IRInstr cmp;
         bool is_true;
         if (entry_condition(d, b, &cmp, &is_true)) narrow(r, temp, wide, &cmp, is_true);
@@ -465,8 +519,9 @@ bool ssa_is_multiple(SSADefs *d, const IROper *op, int64_t c, bool is_unsigned,
     }
 
     int def_block = d->sf->def_block[op->temp_id];
-    for (int b = block, n = 0; b > 0 && b != def_block && n < MAX_DOMINATORS;
-         b = d->sf->blocks[b].idom, n++) {
+    for (int b = d->condition[block], n = 0;
+         n < MAX_CONDITIONS && can_mention(d, b, def_block);
+         b = parent_condition(d, b), n++) {
         IRInstr cmp;
         bool is_true;
         if (entry_condition(d, b, &cmp, &is_true) &&
