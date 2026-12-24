@@ -1,0 +1,7 @@
+// ERROR: Range step must not be 0
+mode compile
+
+func main() -> i32:
+    for i in range(0, 5, 0):
+        writeln(i)
+    return 0
