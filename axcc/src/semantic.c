@@ -297,13 +297,27 @@ static bool is_int_literal(const ASTExpr *e)
             e->unary.operand->kind == EXPR_INT_LIT);
 }
 
-static const char *coerce_literal(ASTExpr *expr, const char *from,
-                                  const char *to)
+/* Can the type hold the value of the literal (see is_int_literal)? */
+static bool literal_fits(Semantic *s, const ASTExpr *e, const char *type)
+{
+    bool     negative = e->kind == EXPR_UNARY;
+    uint64_t digits   = (uint64_t)(negative ? e->unary.operand : e)->int_lit.value;
+    int      bits     = get_type_size(s, type) * 8;
+
+    if (negative)
+        return digits == 0 ||
+               (is_signed_type(type) && digits <= (uint64_t)1 << (bits - 1));
+    if (is_signed_type(type)) bits--;
+    return bits == 64 || digits >> bits == 0;
+}
+
+static const char *coerce_literal(Semantic *s, ASTExpr *expr,
+                                  const char *from, const char *to)
 {
     if (strcmp(from, to) == 0) return from;
 
     if (expr->kind == EXPR_COPY) {
-        const char *t = coerce_literal(expr->copy.expr, from, to);
+        const char *t = coerce_literal(s, expr->copy.expr, from, to);
         expr->inferred_type = t;
         return t;
     }
@@ -317,6 +331,10 @@ static const char *coerce_literal(ASTExpr *expr, const char *from,
     if (is_integer_type(from) && is_int_literal(expr)) {
         /* integer literal (or -N) → target integer type */
         if (is_integer_type(to)) {
+            if (!literal_fits(s, expr, to))
+                diag_report(DIAG_WARNING, s->filename, s->source,
+                            expr->loc.line, expr->loc.col,
+                            "number does not fit into '%s' and is cut off", to);
             expr->inferred_type = to;
             if (expr->kind == EXPR_UNARY)
                 expr->unary.operand->inferred_type = to;
@@ -390,10 +408,14 @@ static const char *analyze_binop(Semantic *s, ASTExpr *e)
 
     /* Literal coercion when types differ */
     if (strcmp(lt, rt) != 0) {
+        /* Two literals: the type of the one that needs more room */
+        if (is_int_literal(e->binary.left) && is_int_literal(e->binary.right) &&
+            !literal_fits(s, e->binary.right, lt))
+            lt = coerce_literal(s, e->binary.left, lt, rt);
         if (is_integer_type(lt))
-            rt = coerce_literal(e->binary.right, rt, lt);
+            rt = coerce_literal(s, e->binary.right, rt, lt);
         if (strcmp(lt, rt) != 0 && is_integer_type(rt))
-            lt = coerce_literal(e->binary.left, lt, rt);
+            lt = coerce_literal(s, e->binary.left, lt, rt);
         if (strcmp(lt, rt) != 0)
             sem_error(s, e->loc,
                       "Type mismatch in binary operation: '%s' vs '%s'", lt, rt);
@@ -698,7 +720,7 @@ static void analyze_init(Semantic *s, ASTExpr *v, ASTTypeNode *node,
     }
 
     const char *vt = analyze_expr(s, v);
-    vt = coerce_literal(v, vt, expected);
+    vt = coerce_literal(s, v, vt, expected);
     if (strcmp(vt, expected) != 0)
         sem_error(s, loc, "%s: expected %s, got %s", what, expected, vt);
 }
@@ -979,7 +1001,7 @@ static void analyze_assignment(Semantic *s, ASTStmt *a)
     }
 
     const char *vt = analyze_expr(s, a->assign.value);
-    vt = coerce_literal(a->assign.value, vt, target);
+    vt = coerce_literal(s, a->assign.value, vt, target);
     if (strcmp(vt, target) != 0)
         sem_error(s, a->loc,
                   "Type mismatch assigning to '%s': expected %s, got %s",
@@ -1022,7 +1044,7 @@ static void check_assigned_type(Semantic *s, ASTTypeNode *target, ASTExpr *value
     if (target->kind == TYPE_NODE_ARRAY && value->kind != EXPR_COPY)
         sem_error(s, loc, "Array assignment requires 'copy'");
     const char *vt = analyze_expr(s, value);
-    vt = coerce_literal(value, vt, expected);
+    vt = coerce_literal(s, value, vt, expected);
     if (strcmp(vt, expected) != 0)
         sem_error(s, loc, "Type mismatch in %s assignment: expected %s, got %s",
                   what, expected, vt);
@@ -1070,7 +1092,7 @@ static void analyze_compound_assignment(Semantic *s, ASTStmt *ca)
 
     /* A value of another integer type is converted to the target's type */
     const char *vt = analyze_expr(s, ca->compound_assign.value);
-    vt = coerce_literal(ca->compound_assign.value, vt, tt);
+    vt = coerce_literal(s, ca->compound_assign.value, vt, tt);
     if (!is_integer_type(vt))
         sem_error(s, ca->loc,
                   "Compound assignment requires numeric value, got %s", vt);
@@ -1091,7 +1113,7 @@ static void analyze_return(Semantic *s, ASTStmt *r)
         if (!fs->return_type)
             sem_error(s, r->loc,
                       "Function has no return type but returns a value");
-        vt = coerce_literal(r->return_stmt.value, vt, fs->return_type);
+        vt = coerce_literal(s, r->return_stmt.value, vt, fs->return_type);
         if (strcmp(vt, fs->return_type) != 0)
             sem_error(s, r->loc,
                       "Return type mismatch: expected %s, got %s",
@@ -1188,12 +1210,15 @@ static void analyze_for(Semantic *s, ASTStmt *f)
             sem_error(s, f->loc, "Range start must be integer, got '%s'", vt);
         if (!is_integer_type(et))
             sem_error(s, f->loc, "Range end must be integer, got '%s'", et);
-        coerce_literal(it->range.end, et, vt);
+        if (is_int_literal(it->range.start) && is_int_literal(it->range.end) &&
+            !literal_fits(s, it->range.end, vt))
+            vt = coerce_literal(s, it->range.start, vt, et);
+        coerce_literal(s, it->range.end, et, vt);
         if (it->range.step) {
             const char *pt = analyze_expr(s, it->range.step);
             if (!is_integer_type(pt))
                 sem_error(s, f->loc, "Range step must be integer, got '%s'", pt);
-            coerce_literal(it->range.step, pt, vt);
+            coerce_literal(s, it->range.step, pt, vt);
         }
         var = define_symbol(s, f->for_loop.var_name, vt,
                             false, false, false, NULL, f->loc);
@@ -1237,7 +1262,7 @@ static void analyze_match(Semantic *s, ASTStmt *m)
         if (!arm->is_wildcard && arm->pattern) {
             const char *pt = analyze_expr(s, arm->pattern);
             if (is_integer_type(vt))
-                pt = coerce_literal(arm->pattern, pt, vt);
+                pt = coerce_literal(s, arm->pattern, pt, vt);
             if (strcmp(pt, vt) != 0) {
                 sem_error(s, arm->loc,
                           "Match pattern type '%s' != value type '%s'", pt, vt);
