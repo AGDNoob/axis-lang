@@ -23,7 +23,8 @@ static const char *analyze_expr(Semantic *s, ASTExpr *e);
 static void        analyze_stmt(Semantic *s, ASTStmt *st);
 static void        analyze_function(Semantic *s, ASTFunction *func);
 static void        check_block_dead_code(Semantic *s, ASTStmt **stmts, int count);
-static int         calc_field_size(Semantic *s, ASTFieldDef *fd);
+static void        analyze_init(Semantic *s, ASTExpr *v, ASTTypeNode *node,
+                                const char *what, SrcLoc loc);
 static bool        block_always_returns(ASTStmt **stmts, int count);
 
 /* ═════════════════════════════════════════════════════════════
@@ -53,20 +54,9 @@ static void sem_error(Semantic *s, SrcLoc loc,
  * Type helpers
  * ═════════════════════════════════════════════════════════════ */
 
-static const struct { const char *name; int size; } type_size_tab[] = {
-    {"i8",  1}, {"i16", 2}, {"i32", 4}, {"i64",  8},
-    {"u8",  1}, {"u16", 2}, {"u32", 4}, {"u64",  8},
-    {"bool", 1},
-    {"str",  8},
-};
-
 static bool is_integer_type(const char *t)
 {
-    if (!t) return false;
-    return strcmp(t,"i8")==0  || strcmp(t,"i16")==0 ||
-           strcmp(t,"i32")==0 || strcmp(t,"i64")==0 ||
-           strcmp(t,"u8")==0  || strcmp(t,"u16")==0 ||
-           strcmp(t,"u32")==0 || strcmp(t,"u64")==0;
+    return type_is_integer(t);
 }
 
 static bool is_signed_type(const char *t)
@@ -78,17 +68,12 @@ static bool is_signed_type(const char *t)
 
 static bool is_scalar_type(const char *t)
 {
-    return is_integer_type(t) ||
-           (t && (strcmp(t,"bool")==0 || strcmp(t,"str")==0));
+    return type_is_builtin(t);
 }
 
-static int get_type_size(const char *t)
+static int get_type_size(Semantic *s, const char *t)
 {
-    if (!t) return 8;
-    for (size_t i = 0; i < AXIS_ARRAY_LEN(type_size_tab); i++)
-        if (strcmp(type_size_tab[i].name, t) == 0)
-            return type_size_tab[i].size;
-    return 8;
+    return type_size_of(&s->types, t);
 }
 
 static int align_up(int offset, int alignment)
@@ -99,10 +84,38 @@ static int align_up(int offset, int alignment)
 
 static const char *type_name_of_node(ASTTypeNode *tn)
 {
-    if (!tn) return "void";
-    if (tn->kind == TYPE_NODE_SIMPLE) return tn->simple.name;
-    if (tn->kind == TYPE_NODE_ARRAY)  return "array";
-    return "unknown";
+    return type_node_name(tn);
+}
+
+static bool same_type_node(const ASTTypeNode *a, const ASTTypeNode *b)
+{
+    if (!a || !b || a->kind != b->kind) return a == b;
+    if (a->kind == TYPE_NODE_ARRAY)
+        return a->array.size == b->array.size &&
+               same_type_node(a->array.elem, b->array.elem);
+    return strcmp(a->simple.name, b->simple.name) == 0;
+}
+
+/* An array can be copied or passed when the element types agree and the
+ * source has at least as many elements as the destination reads. */
+static void check_array_source(Semantic *s, const ASTTypeNode *dst,
+                               const ASTTypeNode *src, const char *what,
+                               SrcLoc loc)
+{
+    if (!src || src->kind != TYPE_NODE_ARRAY ||
+        !same_type_node(dst->array.elem, src->array.elem))
+        sem_error(s, loc, "%s: array element types do not match", what);
+    if (src->array.size < dst->array.size)
+        sem_error(s, loc, "%s: needs %d array elements, got %d",
+                  what, dst->array.size, src->array.size);
+}
+
+/* Reserve stack space and return the slot's (negative) frame offset. */
+static int alloc_slot(Semantic *s, int size)
+{
+    int alignment = size < 8 ? (size > 0 ? size : 1) : 8;
+    s->stack_offset = align_up(s->stack_offset, alignment) + size;
+    return -s->stack_offset;
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -166,18 +179,25 @@ static Symbol *scope_lookup(Scope *sc, const char *name)
 
 static ASTFieldDef *find_field_def(Semantic *s, const char *name)
 {
-    for (int i = 0; i < s->field_count; i++)
-        if (strcmp(s->field_defs[i].name, name) == 0)
-            return &s->field_defs[i];
-    return NULL;
+    return type_find_field(&s->types, name);
 }
 
 static ASTEnumDef *find_enum_def(Semantic *s, const char *name)
 {
-    for (int i = 0; i < s->enum_count; i++)
-        if (strcmp(s->enum_defs[i].name, name) == 0)
-            return &s->enum_defs[i];
-    return NULL;
+    return type_find_enum(&s->types, name);
+}
+
+/* Reject type names that do not exist, also inside array types. */
+static void check_type_node(Semantic *s, const ASTTypeNode *node, SrcLoc loc)
+{
+    if (!node) return;
+    if (node->kind == TYPE_NODE_ARRAY) {
+        check_type_node(s, node->array.elem, loc);
+        return;
+    }
+    const char *t = node->simple.name;
+    if (!is_scalar_type(t) && !find_field_def(s, t) && !find_enum_def(s, t))
+        sem_error(s, loc, "Unknown type: %s", t);
 }
 
 static FuncSig *find_func_sig(Semantic *s, const char *name)
@@ -202,54 +222,6 @@ static FuncSig *lookup_func(Semantic *s, const char *name, SrcLoc loc)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Field size calculation
- * ═════════════════════════════════════════════════════════════ */
-
-static int field_size(Semantic *s, const char *name)
-{
-    ASTFieldDef *fd = find_field_def(s, name);
-    if (!fd) return 8;
-    return calc_field_size(s, fd);
-}
-
-static int calc_field_size(Semantic *s, ASTFieldDef *fd)
-{
-    int total = 0;
-    for (int i = 0; i < fd->member_count; i++) {
-        ASTFieldMember *m = &fd->members[i];
-
-        if (m->inline_members && m->inline_count > 0) {
-            /* Inline nested field */
-            ASTFieldDef tmp;
-            tmp.name = "";
-            tmp.members = m->inline_members;
-            tmp.member_count = m->inline_count;
-            int sub = calc_field_size(s, &tmp);
-            if (m->type_node && m->type_node->kind == TYPE_NODE_ARRAY) {
-                /* Array of inline fields */
-                int cnt = m->type_node->array.size;
-                total += sub * (cnt > 0 ? cnt : 1);
-            } else {
-                total += sub;
-            }
-        } else if (m->type_node && m->type_node->kind == TYPE_NODE_ARRAY) {
-            /* Array member */
-            const char *et = type_name_of_node(m->type_node->array.elem);
-            ASTFieldDef *efd = find_field_def(s, et);
-            int elem_sz = efd ? calc_field_size(s, efd) : get_type_size(et);
-            int cnt = m->type_node->array.size;
-            total += elem_sz * (cnt > 0 ? cnt : 1);
-        } else {
-            /* Scalar / named type member */
-            const char *tn = type_name_of_node(m->type_node);
-            ASTFieldDef *fdf = find_field_def(s, tn);
-            total += fdf ? calc_field_size(s, fdf) : get_type_size(tn);
-        }
-    }
-    return total;
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Symbol definition
  * ═════════════════════════════════════════════════════════════ */
 
@@ -267,26 +239,9 @@ static Symbol *define_symbol(Semantic *s, const char *name,
         sem_error(s, loc, "Unknown type: %s", type_name);
     }
 
-    /* Determine size */
-    int type_size;
-    ASTFieldDef *fd = find_field_def(s, type_name);
-    ASTEnumDef  *ed = find_enum_def(s, type_name);
-    if (fd) {
-        type_size = calc_field_size(s, fd);
-    } else if (ed) {
-        type_size = get_type_size(ed->underlying_type);
-    } else {
-        type_size = get_type_size(type_name);
-    }
-
     int offset = 0;
-    if (!is_param) {
-        int alignment = type_size < 8 ? type_size : 8;
-        if (alignment < 1) alignment = 1;
-        s->stack_offset = align_up(s->stack_offset, alignment);
-        s->stack_offset += type_size;
-        offset = -s->stack_offset;
-    }
+    if (!is_param)
+        offset = alloc_slot(s, get_type_size(s, type_name));
 
     Symbol *sym = ARENA_NEW(s->arena, Symbol);
     sym->name        = name;
@@ -299,7 +254,7 @@ static Symbol *define_symbol(Semantic *s, const char *name,
     sym->next             = NULL;
     sym->used             = false;
     sym->is_input         = false;
-    sym->input_flag_offset = 0;
+    sym->input_flag_offset = NULL;
     sym->def_loc          = loc;
 
     scope_define(s, sym, loc);
@@ -324,7 +279,7 @@ static Symbol *define_array_symbol(Semantic *s, const char *name,
     sym->next             = NULL;
     sym->used             = false;
     sym->is_input         = false;
-    sym->input_flag_offset = 0;
+    sym->input_flag_offset = NULL;
     sym->def_loc          = loc;
 
     scope_define(s, sym, loc);
@@ -335,36 +290,44 @@ static Symbol *define_array_symbol(Semantic *s, const char *name,
  * Literal coercion
  * ═════════════════════════════════════════════════════════════ */
 
+static bool is_int_literal(const ASTExpr *e)
+{
+    return e->kind == EXPR_INT_LIT ||
+           (e->kind == EXPR_UNARY && e->unary.op == TOK_MINUS &&
+            e->unary.operand->kind == EXPR_INT_LIT);
+}
+
 static const char *coerce_literal(ASTExpr *expr, const char *from,
                                   const char *to)
 {
     if (strcmp(from, to) == 0) return from;
 
-    /* i32 integer literal → target integer type */
-    if (strcmp(from, "i32") == 0 && expr->kind == EXPR_INT_LIT) {
+    if (expr->kind == EXPR_COPY) {
+        const char *t = coerce_literal(expr->copy.expr, from, to);
+        expr->inferred_type = t;
+        return t;
+    }
+
+    /* input() reads whatever scalar type its target has */
+    if (expr->kind == EXPR_INPUT && is_scalar_type(to)) {
+        expr->inferred_type = to;
+        return to;
+    }
+
+    if (is_integer_type(from) && is_int_literal(expr)) {
+        /* integer literal (or -N) → target integer type */
         if (is_integer_type(to)) {
             expr->inferred_type = to;
+            if (expr->kind == EXPR_UNARY)
+                expr->unary.operand->inferred_type = to;
             return to;
         }
-        /* i32 literal 0/1 → bool */
-        if (strcmp(to, "bool") == 0 &&
+        /* literal 0/1 → bool */
+        if (strcmp(to, "bool") == 0 && expr->kind == EXPR_INT_LIT &&
             (expr->int_lit.value == 0 || expr->int_lit.value == 1))
         {
             expr->inferred_type = "bool";
             return "bool";
-        }
-    }
-
-    /* negated i32 integer literal (-N) → target integer type */
-    if (strcmp(from, "i32") == 0 &&
-        expr->kind == EXPR_UNARY &&
-        expr->unary.op == TOK_MINUS &&
-        expr->unary.operand->kind == EXPR_INT_LIT)
-    {
-        if (is_integer_type(to)) {
-            expr->inferred_type = to;
-            expr->unary.operand->inferred_type = to;
-            return to;
         }
     }
 
@@ -413,6 +376,7 @@ static const char *analyze_identifier(Semantic *s, ASTExpr *e)
 {
     Symbol *sym = lookup_var(s, e->ident.name, e->loc);
     e->inferred_type = sym->type_name;
+    e->type_node     = sym->array_type;
     return sym->type_name;
 }
 
@@ -426,20 +390,13 @@ static const char *analyze_binop(Semantic *s, ASTExpr *e)
 
     /* Literal coercion when types differ */
     if (strcmp(lt, rt) != 0) {
-        if (strcmp(lt, "i32") == 0 &&
-            e->binary.left->kind == EXPR_INT_LIT && is_integer_type(rt))
-        {
-            e->binary.left->inferred_type = rt;
-            lt = rt;
-        } else if (strcmp(rt, "i32") == 0 &&
-                   e->binary.right->kind == EXPR_INT_LIT && is_integer_type(lt))
-        {
-            e->binary.right->inferred_type = lt;
-            rt = lt;
-        } else {
+        if (is_integer_type(lt))
+            rt = coerce_literal(e->binary.right, rt, lt);
+        if (strcmp(lt, rt) != 0 && is_integer_type(rt))
+            lt = coerce_literal(e->binary.left, lt, rt);
+        if (strcmp(lt, rt) != 0)
             sem_error(s, e->loc,
                       "Type mismatch in binary operation: '%s' vs '%s'", lt, rt);
-        }
     }
 
     /* ── String operations ───────────────────────────────── */
@@ -457,6 +414,8 @@ static const char *analyze_binop(Semantic *s, ASTExpr *e)
     }
 
     if (is_comparison_op(op)) {
+        if (!is_scalar_type(lt) && !find_enum_def(s, lt))
+            sem_error(s, e->loc, "Cannot compare values of type '%s'", lt);
         e->inferred_type = "bool";
         return "bool";
     }
@@ -498,6 +457,10 @@ static const char *analyze_unary(Semantic *s, ASTExpr *e)
     const char *ot = analyze_expr(s, e->unary.operand);
 
     if (e->unary.op == TOK_MINUS) {
+        /* -9223372036854775808: the digits alone only fit u64 */
+        if (e->unary.operand->kind == EXPR_INT_LIT &&
+            e->unary.operand->int_lit.value == INT64_MIN)
+            e->unary.operand->inferred_type = ot = "i64";
         if (!is_signed_type(ot))
             sem_error(s, e->loc, "Unary minus requires signed integer, got '%s'", ot);
         e->inferred_type = ot;
@@ -527,13 +490,9 @@ static const char *analyze_call(Semantic *s, ASTExpr *e)
                   name, fs->param_count, e->call.arg_count);
 
     for (int i = 0; i < e->call.arg_count; i++) {
-        const char *at = analyze_expr(s, e->call.args[i]);
-        const char *pt = type_name_of_node(fs->params[i].type_node);
-        at = coerce_literal(e->call.args[i], at, pt);
-        if (strcmp(at, pt) != 0)
-            sem_error(s, e->loc,
-                      "Arg %d to '%s': expected %s, got %s",
-                      i + 1, name, pt, at);
+        char what[160];
+        snprintf(what, sizeof(what), "Arg %d to '%s'", i + 1, name);
+        analyze_init(s, e->call.args[i], fs->params[i].type_node, what, e->loc);
 
         /* Track update args (flag already in AST from parser) */
         if (e->call.update_flags && fs->params[i].is_update) {
@@ -562,83 +521,53 @@ static const char *analyze_call(Semantic *s, ASTExpr *e)
 
 /* ── Index access  (shared helper) ──────────────────────── */
 
-static const char *analyze_index_access_node(Semantic *s,
+static ASTTypeNode *analyze_index_access_node(Semantic *s,
                                              ASTExpr *arr_expr,
                                              ASTExpr *idx_expr,
                                              SrcLoc loc)
 {
     const char *at = analyze_expr(s, arr_expr);
-
-    /* Resolve identifier that should be array */
-    if (strcmp(at, "array") != 0 && arr_expr->kind == EXPR_IDENT) {
-        Symbol *sym = lookup_var(s, arr_expr->ident.name, loc);
-        if (strcmp(sym->type_name, "array") != 0)
-            sem_error(s, loc, "Cannot index non-array: %s", sym->type_name);
-        at = "array";
-    } else if (strcmp(at, "array") != 0) {
+    if (strcmp(at, "array") != 0 || !arr_expr->type_node)
         sem_error(s, loc, "Cannot index non-array: %s", at);
-    }
 
     const char *it = analyze_expr(s, idx_expr);
     if (!is_integer_type(it))
         sem_error(s, loc, "Array index must be integer, got %s", it);
 
-    /* Determine element type */
-    if (arr_expr->kind == EXPR_IDENT) {
-        Symbol *sym = scope_lookup(s->current_scope, arr_expr->ident.name);
-        if (sym && sym->array_type &&
-            sym->array_type->kind == TYPE_NODE_ARRAY &&
-            sym->array_type->array.elem &&
-            sym->array_type->array.elem->kind == TYPE_NODE_SIMPLE)
-        {
-            return sym->array_type->array.elem->simple.name;
-        }
-    }
-    return "i32";  /* fallback */
+    return arr_expr->type_node->array.elem;
+}
+
+/* Record the type of an expression that designates an element or member. */
+static const char *set_expr_type(ASTExpr *e, ASTTypeNode *node)
+{
+    e->inferred_type = type_name_of_node(node);
+    e->type_node     = node->kind == TYPE_NODE_ARRAY ? node : NULL;
+    return e->inferred_type;
 }
 
 static const char *analyze_index_access(Semantic *s, ASTExpr *e)
 {
-    const char *et = analyze_index_access_node(s, e->index.array,
-                                               e->index.index, e->loc);
-    e->inferred_type = et;
-    return et;
+    return set_expr_type(e, analyze_index_access_node(s, e->index.array,
+                                                      e->index.index, e->loc));
 }
 
-/* ── Field access (shared helper) ───────────────────────── */
+/* ── Field access (shared helper) ─────────────────────────── */
 
 static const char *analyze_enum_access(Semantic *s, ASTExpr *e);
 
-static const char *analyze_field_access_on(Semantic *s, ASTExpr *obj,
-                                           const char *member, SrcLoc loc)
+static ASTTypeNode *analyze_member_type(Semantic *s, ASTExpr *obj,
+                                        const char *member, SrcLoc loc)
 {
-    /* Check enum-style dot access first */
-    if (obj->kind == EXPR_IDENT) {
-        ASTEnumDef *ed = find_enum_def(s, obj->ident.name);
-        if (ed) {
-            for (int v = 0; v < ed->variant_count; v++)
-                if (strcmp(ed->variants[v].name, member) == 0)
-                    return ed->name;
-            sem_error(s, loc, "Enum '%s' has no variant '%s'",
-                      ed->name, member);
-        }
-    }
-
     const char *ot = analyze_expr(s, obj);
 
-    /* Look up field definition */
     ASTFieldDef *fd = find_field_def(s, ot);
-    if (!fd) {
-        if (strcmp(ot, "field") == 0) return "i32";  /* inline fallback */
+    if (!fd)
         sem_error(s, loc, "Cannot access member of non-field type '%s'", ot);
-    }
 
-    for (int i = 0; i < fd->member_count; i++)
-        if (strcmp(fd->members[i].name, member) == 0)
-            return type_name_of_node(fd->members[i].type_node);
-
-    sem_error(s, loc, "Field '%s' has no member '%s'", ot, member);
-    return NULL; /* unreachable */
+    ASTFieldMember *m = type_find_member(fd, member);
+    if (!m)
+        sem_error(s, loc, "Field '%s' has no member '%s'", ot, member);
+    return m->type_node;
 }
 
 static const char *analyze_field_access(Semantic *s, ASTExpr *e)
@@ -657,10 +586,9 @@ static const char *analyze_field_access(Semantic *s, ASTExpr *e)
             return analyze_enum_access(s, e);
         }
     }
-    const char *mt = analyze_field_access_on(s, e->field_access.object,
-                                             e->field_access.member, e->loc);
-    e->inferred_type = mt;
-    return mt;
+    return set_expr_type(e, analyze_member_type(s, e->field_access.object,
+                                                e->field_access.member,
+                                                e->loc));
 }
 
 /* ── Enum access  (EnumName::Variant) ───────────────────── */
@@ -684,47 +612,104 @@ static const char *analyze_enum_access(Semantic *s, ASTExpr *e)
 
 /* ── Array literal ──────────────────────────────────────── */
 
-static const char *analyze_array_literal(Semantic *s, ASTExpr *e,
-                                         const char *expected)
+/* Array literal without a declared type: the first element decides. */
+static const char *analyze_array_literal(Semantic *s, ASTExpr *e)
 {
     if (e->array_lit.count == 0)
         sem_error(s, e->loc, "Empty array literal");
 
-    const char *first = analyze_expr(s, e->array_lit.elements[0]);
+    ASTExpr *first = e->array_lit.elements[0];
+    analyze_expr(s, first);
 
-    /* Coerce first element if expected type known */
-    if (expected && is_integer_type(first) && is_integer_type(expected)) {
-        if (e->array_lit.elements[0]->kind == EXPR_INT_LIT) {
-            e->array_lit.elements[0]->inferred_type = expected;
-            first = expected;
-        }
+    ASTTypeNode *elem = first->type_node;
+    if (!elem) {
+        elem = ARENA_NEW(s->arena, ASTTypeNode);
+        elem->kind        = TYPE_NODE_SIMPLE;
+        elem->loc         = first->loc;
+        elem->simple.name = first->inferred_type;
     }
+    ASTTypeNode *arr = ARENA_NEW(s->arena, ASTTypeNode);
+    arr->kind       = TYPE_NODE_ARRAY;
+    arr->loc        = e->loc;
+    arr->array.elem = elem;
+    arr->array.size = e->array_lit.count;
 
-    for (int i = 1; i < e->array_lit.count; i++) {
-        const char *et = analyze_expr(s, e->array_lit.elements[i]);
-        if (strcmp(et, first) != 0) {
-            if (strcmp(et, "i32") == 0 &&
-                e->array_lit.elements[i]->kind == EXPR_INT_LIT &&
-                is_integer_type(first))
-            {
-                e->array_lit.elements[i]->inferred_type = first;
-            } else {
-                sem_error(s, e->loc,
-                          "Array element %d: type mismatch, expected '%s', got '%s'", i, first, et);
-            }
-        }
-    }
-
-    e->inferred_type = "array";
+    analyze_init(s, e, arr, "Array literal", e->loc);
     return "array";
 }
 
-/* ── Copy ───────────────────────────────────────────────── */
+/* ── Values stored into a typed location ──────────────────────
+ *
+ * Checks (and coerces) the value of a declaration, constructor argument,
+ * member default, call argument or array element against the type of the
+ * place it goes to.  `what` names that place in diagnostics. */
+
+static void analyze_init(Semantic *s, ASTExpr *v, ASTTypeNode *node,
+                         const char *what, SrcLoc loc)
+{
+    if (node->kind == TYPE_NODE_ARRAY) {
+        if (v->kind == EXPR_ARRAY_LIT) {
+            if (v->array_lit.count == 0)
+                sem_error(s, v->loc, "Empty array literal");
+            if (node->array.size == 0)
+                node->array.size = v->array_lit.count;
+            if (v->array_lit.count != node->array.size)
+                sem_error(s, loc, "%s: size %d but %d elements",
+                          what, node->array.size, v->array_lit.count);
+            for (int i = 0; i < v->array_lit.count; i++) {
+                char elem[64];
+                snprintf(elem, sizeof(elem), "Array element %d", i);
+                analyze_init(s, v->array_lit.elements[i], node->array.elem,
+                             elem, v->loc);
+            }
+            v->inferred_type = "array";
+            v->type_node     = node;
+            return;
+        }
+        const char *vt = analyze_expr(s, v);
+        if (strcmp(vt, "array") != 0)
+            sem_error(s, loc, "%s: expected array, got %s", what, vt);
+        if (node->array.size == 0)
+            node->array.size = v->type_node->array.size;
+        check_array_source(s, node, v->type_node, what, loc);
+        return;
+    }
+
+    const char *expected = node->simple.name;
+
+    /* Field constructor: Point(1, 2) fills the members in order, members
+     * without an argument keep their default. */
+    ASTFieldDef *fd = find_field_def(s, expected);
+    if (fd && v->kind == EXPR_CALL && strcmp(v->call.name, fd->name) == 0 &&
+        !find_func_sig(s, fd->name))
+    {
+        if (v->call.arg_count > fd->member_count)
+            sem_error(s, v->loc, "'%s' has %d members, got %d values",
+                      fd->name, fd->member_count, v->call.arg_count);
+        for (int i = 0; i < v->call.arg_count; i++) {
+            char member[160];
+            snprintf(member, sizeof(member), "Member '%s' of '%s'",
+                     fd->members[i].name, fd->name);
+            analyze_init(s, v->call.args[i], fd->members[i].type_node,
+                         member, v->loc);
+        }
+        v->inferred_type = fd->name;
+        return;
+    }
+
+    const char *vt = analyze_expr(s, v);
+    vt = coerce_literal(v, vt, expected);
+    if (strcmp(vt, expected) != 0)
+        sem_error(s, loc, "%s: expected %s, got %s", what, expected, vt);
+}
+
+/* ── Copy ─────────────────────────────────────────────────── */
 
 static const char *analyze_copy(Semantic *s, ASTExpr *e)
 {
     const char *t = analyze_expr(s, e->copy.expr);
     e->inferred_type = t;
+    e->type_node     = e->copy.expr->type_node;
     return t;
 }
 
@@ -746,8 +731,8 @@ static const char *analyze_copy_cast(Semantic *s, ASTExpr *e)
         sem_error(s, e->loc,
                   "copy...as target must be integer type, got '%s'", tgt);
 
-    int old_sz = get_type_size(src_type);
-    int new_sz = get_type_size(tgt);
+    int old_sz = get_type_size(s, src_type);
+    int new_sz = get_type_size(s, tgt);
 
     if (strcmp(src_type, tgt) == 0)
         diag_report(DIAG_WARNING, s->filename, s->source,
@@ -775,8 +760,11 @@ static const char *analyze_expr(Semantic *s, ASTExpr *e)
 {
     switch (e->kind) {
     case EXPR_INT_LIT:
-        e->inferred_type = "i32";
-        return "i32";
+        /* i32 unless the value needs more room.  The lexer keeps values
+         * above INT64_MAX as their two's complement bit pattern. */
+        e->inferred_type = e->int_lit.value < 0         ? "u64" :
+                           e->int_lit.value > INT32_MAX ? "i64" : "i32";
+        return e->inferred_type;
 
     case EXPR_STRING_LIT:
         e->inferred_type = "str";
@@ -808,7 +796,7 @@ static const char *analyze_expr(Semantic *s, ASTExpr *e)
         return analyze_enum_access(s, e);
 
     case EXPR_ARRAY_LIT:
-        return analyze_array_literal(s, e, NULL);
+        return analyze_array_literal(s, e);
 
     case EXPR_COPY:
         return analyze_copy(s, e);
@@ -821,18 +809,23 @@ static const char *analyze_expr(Semantic *s, ASTExpr *e)
         return "range";
 
     case EXPR_INPUT:
-        /* Type determined during analyze_vardecl from the target type */
-        return e->inferred_type ? e->inferred_type : "i32";
+        /* Reads an i32 unless coerce_literal() finds a typed target */
+        if (e->input.prompt &&
+            strcmp(analyze_expr(s, e->input.prompt), "str") != 0)
+            sem_error(s, e->loc, "input() prompt must be 'str', got '%s'",
+                      e->input.prompt->inferred_type);
+        e->inferred_type = "i32";
+        return "i32";
 
     case EXPR_INPUT_FAILED: {
         const char *var_name = e->input_failed.var_name;
         Symbol *sym = lookup_var(s, var_name, e->loc);
         if (!sym->is_input)
             sem_error(s, e->loc,
-                      "%s_input_failed() used but '%s' was not declared with input()",
+                      "%s_input_failed() used but '%s' was not assigned from input()",
                       var_name, var_name);
         sym->used = true;
-        e->input_failed.input_flag_offset = sym->input_flag_offset;
+        e->input_failed.input_flag_offset = *sym->input_flag_offset;
         e->inferred_type = "bool";
         return "bool";
     }
@@ -846,36 +839,31 @@ static const char *analyze_expr(Semantic *s, ASTExpr *e)
  * Statement analysis
  * ═════════════════════════════════════════════════════════════ */
 
-/* ── VarDecl ────────────────────────────────────────────── */
+/* Give a variable that receives input() a slot for its failed flag. */
+static int mark_input(Semantic *s, Symbol *sym)
+{
+    sym->is_input = true;
+    if (*sym->input_flag_offset == 0)
+        *sym->input_flag_offset = alloc_slot(s, 8);
+    return *sym->input_flag_offset;
+}
+
+/* ── VarDecl ──────────────────────────────────────────────── */
 
 static void analyze_array_vardecl(Semantic *s, ASTStmt *vd)
 {
     ASTTypeNode *arr = vd->var_decl.type_node;
     assert(arr && arr->kind == TYPE_NODE_ARRAY);
 
-    const char *elem_tn = (arr->array.elem &&
-                           arr->array.elem->kind == TYPE_NODE_SIMPLE)
-                          ? arr->array.elem->simple.name
-                          : "unknown";
-
     if (vd->var_decl.value) {
         ASTExpr *val = vd->var_decl.value;
-        if (val->kind == EXPR_COPY) {
-            analyze_expr(s, val);
-        } else if (val->kind == EXPR_ARRAY_LIT) {
-            analyze_array_literal(s, val, elem_tn);
-            int actual = val->array_lit.count;
-            if (arr->array.size > 0 && actual != arr->array.size)
-                sem_error(s, vd->loc,
-                          "Array '%s' size %d but %d elements",
-                          vd->var_decl.name, arr->array.size, actual);
-            if (arr->array.size == 0)
-                arr->array.size = actual;
-        } else {
+        if (val->kind != EXPR_COPY && val->kind != EXPR_ARRAY_LIT)
             sem_error(s, vd->loc,
                       "Array '%s' must be initialised with array literal or copy",
                       vd->var_decl.name);
-        }
+        char what[160];
+        snprintf(what, sizeof(what), "Array '%s'", vd->var_decl.name);
+        analyze_init(s, val, arr, what, vd->loc);
     } else {
         if (arr->array.size <= 0)
             sem_error(s, vd->loc,
@@ -883,16 +871,7 @@ static void analyze_array_vardecl(Semantic *s, ASTStmt *vd)
                       vd->var_decl.name);
     }
 
-    /* Compute total size */
-    bool is_field_elem = find_field_def(s, elem_tn) != NULL;
-    int elem_sz;
-    if (is_field_elem) {
-        elem_sz = field_size(s, elem_tn);
-    } else {
-        elem_sz = get_type_size(elem_tn);
-    }
-    int total = elem_sz * (arr->array.size > 0 ? arr->array.size : 1);
-
+    int total = type_node_size(&s->types, arr);
     Symbol *sym = define_array_symbol(s, vd->var_decl.name, arr,
                                       !vd->var_decl.is_const,
                                       total, vd->loc);
@@ -903,10 +882,13 @@ static void analyze_array_vardecl(Semantic *s, ASTStmt *vd)
 static void analyze_vardecl(Semantic *s, ASTStmt *vd)
 {
     const char *decl_type = type_name_of_node(vd->var_decl.type_node);
+    ASTExpr    *value     = vd->var_decl.value;
     bool is_mutable = !vd->var_decl.is_const;
 
+    check_type_node(s, vd->var_decl.type_node, vd->loc);
+
     /* const requires initializer (fields/enums have implicit defaults) */
-    if (vd->var_decl.is_const && !vd->var_decl.value
+    if (vd->var_decl.is_const && !value
         && !find_field_def(s, decl_type) && !find_enum_def(s, decl_type))
         sem_error(s, vd->loc,
                   "const variable '%s' must have an initialiser",
@@ -920,113 +902,58 @@ static void analyze_vardecl(Semantic *s, ASTStmt *vd)
         return;
     }
 
-    /* Field type */
-    if (find_field_def(s, decl_type)) {
-        Symbol *sym = define_symbol(s, vd->var_decl.name, decl_type,
-                                    is_mutable, false, false, NULL, vd->loc);
-        vd->var_decl.stack_offset = sym->stack_offset;
-        return;
-    }
-
-    /* Enum type */
-    if (find_enum_def(s, decl_type)) {
-        if (vd->var_decl.value) {
-            const char *vt = analyze_expr(s, vd->var_decl.value);
-            if (strcmp(vt, decl_type) != 0)
-                sem_error(s, vd->loc,
-                          "Type mismatch in '%s': expected %s, got %s",
-                          vd->var_decl.name, decl_type, vt);
-        }
-        Symbol *sym = define_symbol(s, vd->var_decl.name, decl_type,
-                                    is_mutable, false, false, NULL, vd->loc);
-        vd->var_decl.stack_offset = sym->stack_offset;
-        return;
-    }
-
-    /* Scalar */
-    if (vd->var_decl.value) {
-        /* input() expression: type comes from declared type */
-        if (vd->var_decl.value->kind == EXPR_INPUT) {
-            if (vd->var_decl.is_const)
-                sem_error(s, vd->loc,
-                          "const variable '%s' cannot use input()",
-                          vd->var_decl.name);
-            vd->var_decl.value->inferred_type = decl_type;
-            if (vd->var_decl.value->input.prompt)
-                analyze_expr(s, vd->var_decl.value->input.prompt);
-
-            Symbol *sym = define_symbol(s, vd->var_decl.name, decl_type,
-                                        is_mutable, false, false, NULL, vd->loc);
-            sym->is_input = true;
-
-            /* Allocate 8 bytes for per-variable input flag */
-            s->stack_offset = align_up(s->stack_offset, 8);
-            s->stack_offset += 8;
-            sym->input_flag_offset = -s->stack_offset;
-            vd->var_decl.input_flag_offset = sym->input_flag_offset;
-            vd->var_decl.stack_offset = sym->stack_offset;
-            return;
-        }
-
-        s->in_vardecl_init = true;
-        const char *vt = analyze_expr(s, vd->var_decl.value);
-        s->in_vardecl_init = false;
+    if (value) {
+        if (value->kind == EXPR_INPUT && vd->var_decl.is_const)
+            sem_error(s, vd->loc,
+                      "const variable '%s' cannot use input()",
+                      vd->var_decl.name);
 
         /* Array index access requires explicit copy */
-        if (vd->var_decl.value->kind == EXPR_INDEX) {
+        if (value->kind == EXPR_INDEX)
             sem_error(s, vd->loc,
                       "Array index access requires 'copy': %s = copy ...",
                       vd->var_decl.name);
-        }
 
-        /* Automatic alias: plain variable reference shares stack slot.
-         * Only valid when the new variable is const; a mutable alias
-         * would share the slot and corrupt the source on reassignment. */
-        if (vd->var_decl.value->kind == EXPR_IDENT && !is_mutable) {
-            const char *src_name = vd->var_decl.value->ident.name;
-            Symbol *src = lookup_var(s, src_name, vd->loc);
+        char what[160];
+        snprintf(what, sizeof(what), "Type mismatch in '%s'",
+                 vd->var_decl.name);
+        s->in_vardecl_init = true;
+        analyze_init(s, value, vd->var_decl.type_node, what, vd->loc);
+        s->in_vardecl_init = false;
 
-            if (strcmp(vt, decl_type) != 0)
-                sem_error(s, vd->loc,
-                          "Type mismatch in alias '%s': expected %s, got %s",
-                          vd->var_decl.name, decl_type, vt);
-
-            if (vd->var_decl.is_const && src->is_mutable)
+        /* Automatic alias: a const initialised from a plain variable shares
+         * its stack slot.  Only valid when both are const; otherwise a
+         * reassignment of the source would change the const. */
+        if (value->kind == EXPR_IDENT && !is_mutable) {
+            Symbol *src = lookup_var(s, value->ident.name, vd->loc);
+            if (src->is_mutable)
                 sem_error(s, vd->loc,
                           "Cannot declare const alias of mutable variable '%s'",
-                          src_name);
+                          src->name);
 
             Symbol *sym = ARENA_NEW(s->arena, Symbol);
             sym->name         = vd->var_decl.name;
             sym->type_name    = decl_type;
             sym->is_mutable   = false; /* alias is always const here */
             sym->stack_offset = src->stack_offset;
-            sym->is_param     = false;
-            sym->is_update    = false;
             sym->array_type   = src->array_type;
-            sym->next         = NULL;
-            sym->used         = false;
-            sym->is_input     = false;
-            sym->input_flag_offset = 0;
             sym->def_loc      = vd->loc;
             scope_define(s, sym, vd->loc);
             vd->var_decl.stack_offset = sym->stack_offset;
+            vd->var_decl.is_alias     = true;
             return;
         }
-
-        vt = coerce_literal(vd->var_decl.value, vt, decl_type);
-        if (strcmp(vt, decl_type) != 0)
-            sem_error(s, vd->loc,
-                      "Type mismatch in '%s': expected %s, got %s",
-                      vd->var_decl.name, decl_type, vt);
     }
 
     Symbol *sym = define_symbol(s, vd->var_decl.name, decl_type,
                                 is_mutable, false, false, NULL, vd->loc);
+    sym->input_flag_offset    = &vd->var_decl.input_flag_offset;
     vd->var_decl.stack_offset = sym->stack_offset;
+    if (value && value->kind == EXPR_INPUT)
+        mark_input(s, sym);
 }
 
-/* ── Assignment ─────────────────────────────────────────── */
+/* ── Assignment ───────────────────────────────────────────── */
 
 static void analyze_assignment(Semantic *s, ASTStmt *a)
 {
@@ -1057,84 +984,96 @@ static void analyze_assignment(Semantic *s, ASTStmt *a)
         sem_error(s, a->loc,
                   "Type mismatch assigning to '%s': expected %s, got %s",
                   a->assign.name, target, vt);
+    if (sym->array_type)
+        check_array_source(s, sym->array_type, a->assign.value->type_node,
+                           a->assign.name, a->loc);
+    if (a->assign.value->kind == EXPR_INPUT)
+        a->assign.input_flag_offset = mark_input(s, sym);
+}
+
+/* The variable that an element or member expression belongs to */
+static ASTExpr *root_object(ASTExpr *e)
+{
+    for (;;) {
+        if (e->kind == EXPR_FIELD_ACCESS)  e = e->field_access.object;
+        else if (e->kind == EXPR_INDEX)    e = e->index.array;
+        else return e;
+    }
+}
+
+static void check_modifiable(Semantic *s, ASTExpr *obj, const char *what,
+                             SrcLoc loc)
+{
+    ASTExpr *root = root_object(obj);
+    if (root->kind != EXPR_IDENT)
+        sem_error(s, loc, "Cannot assign to a temporary value");
+    Symbol *sym = lookup_var(s, root->ident.name, loc);
+    /* Nested writes into a plain parameter have always been accepted;
+     * they change the function's own copy. */
+    if (!sym->is_mutable && (root == obj || !sym->is_param))
+        sem_error(s, loc, "Cannot modify %s of immutable variable: %s",
+                  what, sym->name);
+}
+
+static void check_assigned_type(Semantic *s, ASTTypeNode *target, ASTExpr *value,
+                                const char *what, SrcLoc loc)
+{
+    const char *expected = type_name_of_node(target);
+    if (target->kind == TYPE_NODE_ARRAY && value->kind != EXPR_COPY)
+        sem_error(s, loc, "Array assignment requires 'copy'");
+    const char *vt = analyze_expr(s, value);
+    vt = coerce_literal(value, vt, expected);
+    if (strcmp(vt, expected) != 0)
+        sem_error(s, loc, "Type mismatch in %s assignment: expected %s, got %s",
+                  what, expected, vt);
+    if (target->kind == TYPE_NODE_ARRAY)
+        check_array_source(s, target, value->type_node, what, loc);
 }
 
 static void analyze_index_assignment(Semantic *s, ASTStmt *a)
 {
-    if (a->index_assign.array->kind == EXPR_IDENT) {
-        Symbol *sym = lookup_var(s, a->index_assign.array->ident.name, a->loc);
-        if (!sym->is_mutable)
-            sem_error(s, a->loc,
-                      "Cannot modify elements of immutable array: %s",
-                      sym->name);
-    }
-    const char *elem = analyze_index_access_node(
+    check_modifiable(s, a->index_assign.array, "elements", a->loc);
+    ASTTypeNode *elem = analyze_index_access_node(
         s, a->index_assign.array, a->index_assign.index, a->loc);
-    const char *vt = analyze_expr(s, a->index_assign.value);
-    vt = coerce_literal(a->index_assign.value, vt, elem);
-    if (strcmp(vt, elem) != 0)
-        sem_error(s, a->loc,
-                  "Type mismatch in array element assignment: expected %s, got %s",
-                  elem, vt);
+    check_assigned_type(s, elem, a->index_assign.value, "array element", a->loc);
 }
 
 static void analyze_field_assignment(Semantic *s, ASTStmt *a)
 {
-    if (a->field_assign.object->kind == EXPR_IDENT) {
-        Symbol *sym = lookup_var(s, a->field_assign.object->ident.name, a->loc);
-        if (!sym->is_mutable)
-            sem_error(s, a->loc,
-                      "Cannot modify fields of immutable variable: %s",
-                      sym->name);
-    }
-    const char *mt = analyze_field_access_on(
+    check_modifiable(s, a->field_assign.object, "fields", a->loc);
+    ASTTypeNode *mt = analyze_member_type(
         s, a->field_assign.object, a->field_assign.member, a->loc);
-    const char *vt = analyze_expr(s, a->field_assign.value);
-    vt = coerce_literal(a->field_assign.value, vt, mt);
-    if (strcmp(vt, mt) != 0)
-        sem_error(s, a->loc,
-                  "Type mismatch in field assignment: expected %s, got %s",
-                  mt, vt);
+    check_assigned_type(s, mt, a->field_assign.value, "field", a->loc);
 }
 
 static void analyze_compound_assignment(Semantic *s, ASTStmt *ca)
 {
-    const char *tt = analyze_expr(s, ca->compound_assign.target);
+    ASTExpr    *target = ca->compound_assign.target;
+    const char *tt     = analyze_expr(s, target);
 
-    if (ca->compound_assign.target->kind == EXPR_IDENT) {
-        Symbol *sym = lookup_var(s, ca->compound_assign.target->ident.name,
-                                 ca->loc);
+    if (target->kind == EXPR_IDENT) {
+        Symbol *sym = lookup_var(s, target->ident.name, ca->loc);
         if (!sym->is_mutable)
             sem_error(s, ca->loc,
                       "Cannot assign to immutable variable: %s", sym->name);
-    }
-    if (ca->compound_assign.target->kind == EXPR_FIELD_ACCESS) {
-        ASTExpr *obj = ca->compound_assign.target->field_access.object;
-        if (obj->kind == EXPR_IDENT) {
-            Symbol *sym = lookup_var(s, obj->ident.name, ca->loc);
-            if (!sym->is_mutable)
-                sem_error(s, ca->loc,
-                          "Cannot modify fields of immutable variable: %s",
-                          sym->name);
-        }
-    }
-    if (ca->compound_assign.target->kind == EXPR_INDEX) {
-        ASTExpr *arr = ca->compound_assign.target->index.array;
-        if (arr->kind == EXPR_IDENT) {
-            Symbol *sym = lookup_var(s, arr->ident.name, ca->loc);
-            if (!sym->is_mutable)
-                sem_error(s, ca->loc,
-                          "Cannot modify elements of immutable variable: %s",
-                          sym->name);
-        }
+    } else if (target->kind == EXPR_FIELD_ACCESS) {
+        check_modifiable(s, target->field_access.object, "fields", ca->loc);
+    } else if (target->kind == EXPR_INDEX) {
+        check_modifiable(s, target->index.array, "elements", ca->loc);
+    } else {
+        sem_error(s, ca->loc, "Cannot assign to a temporary value");
     }
 
     if (!is_integer_type(tt))
         sem_error(s, ca->loc,
                   "Compound assignment requires numeric type, got %s", tt);
 
+    /* A value of another integer type is converted to the target's type */
     const char *vt = analyze_expr(s, ca->compound_assign.value);
-    coerce_literal(ca->compound_assign.value, vt, tt);
+    vt = coerce_literal(ca->compound_assign.value, vt, tt);
+    if (!is_integer_type(vt))
+        sem_error(s, ca->loc,
+                  "Compound assignment requires numeric value, got %s", vt);
 }
 
 /* ── Control flow ───────────────────────────────────────── */
@@ -1238,41 +1177,41 @@ static void analyze_for(Semantic *s, ASTStmt *f)
 {
     enter_scope(s);
 
-    const char *var_type = "i32";
+    ASTExpr *it = f->for_loop.iterable;
+    Symbol  *var;
 
-    if (f->for_loop.iterable && f->for_loop.iterable->kind == EXPR_RANGE) {
-        ASTExpr *rng = f->for_loop.iterable;
-        const char *st = analyze_expr(s, rng->range.start);
-        const char *et = analyze_expr(s, rng->range.end);
-        if (!is_integer_type(st))
-            sem_error(s, f->loc, "Range start must be integer, got '%s'", st);
+    if (it->kind == EXPR_RANGE) {
+        /* The start value decides the type of the loop variable */
+        const char *vt = analyze_expr(s, it->range.start);
+        const char *et = analyze_expr(s, it->range.end);
+        if (!is_integer_type(vt))
+            sem_error(s, f->loc, "Range start must be integer, got '%s'", vt);
         if (!is_integer_type(et))
             sem_error(s, f->loc, "Range end must be integer, got '%s'", et);
-        var_type = is_integer_type(st) ? st : "i32";
-        if (rng->range.step)
-            analyze_expr(s, rng->range.step);
-    } else if (f->for_loop.iterable &&
-               f->for_loop.iterable->kind == EXPR_IDENT)
-    {
-        Symbol *sym = lookup_var(s, f->for_loop.iterable->ident.name, f->loc);
-        if (strcmp(sym->type_name, "array") != 0 || !sym->array_type)
-            sem_error(s, f->loc,
-                      "Cannot iterate over non-array: %s", sym->type_name);
-        if (sym->array_type->kind == TYPE_NODE_ARRAY &&
-            sym->array_type->array.elem &&
-            sym->array_type->array.elem->kind == TYPE_NODE_SIMPLE)
-        {
-            var_type = sym->array_type->array.elem->simple.name;
-            f->for_loop.array_elem_size = get_type_size(var_type);
-            f->for_loop.array_count     = sym->array_type->array.size;
+        coerce_literal(it->range.end, et, vt);
+        if (it->range.step) {
+            const char *pt = analyze_expr(s, it->range.step);
+            if (!is_integer_type(pt))
+                sem_error(s, f->loc, "Range step must be integer, got '%s'", pt);
+            coerce_literal(it->range.step, pt, vt);
         }
-    } else if (f->for_loop.iterable) {
-        analyze_expr(s, f->for_loop.iterable);
-        var_type = "i32";
+        var = define_symbol(s, f->for_loop.var_name, vt,
+                            false, false, false, NULL, f->loc);
+    } else {
+        const char *t = analyze_expr(s, it);
+        if (strcmp(t, "array") != 0 || !it->type_node)
+            sem_error(s, f->loc, "Cannot iterate over non-array: %s", t);
+        ASTTypeNode *elem = it->type_node->array.elem;
+        f->for_loop.elem_type   = elem;
+        f->for_loop.array_count = it->type_node->array.size;
+        var = elem->kind == TYPE_NODE_ARRAY
+            ? define_array_symbol(s, f->for_loop.var_name, elem, false,
+                                  type_node_size(&s->types, elem), f->loc)
+            : define_symbol(s, f->for_loop.var_name, elem->simple.name,
+                            false, false, false, NULL, f->loc);
     }
-
-    define_symbol(s, f->for_loop.var_name, var_type,
-                  false, false, false, NULL, f->loc);
+    f->for_loop.var_type   = var->type_name;
+    f->for_loop.var_offset = var->stack_offset;
 
     push_flag(s, f->for_loop.flag, f->loc);
     s->loop_depth++;
@@ -1288,6 +1227,8 @@ static void analyze_for(Semantic *s, ASTStmt *f)
 static void analyze_match(Semantic *s, ASTStmt *m)
 {
     const char *vt = analyze_expr(s, m->match.expr);
+    if (!is_scalar_type(vt) && !find_enum_def(s, vt))
+        sem_error(s, m->loc, "Cannot match on a value of type '%s'", vt);
 
     bool has_wildcard = false;
     for (int a = 0; a < m->match.arm_count; a++) {
@@ -1295,9 +1236,9 @@ static void analyze_match(Semantic *s, ASTStmt *m)
         if (arm->is_wildcard) { has_wildcard = true; }
         if (!arm->is_wildcard && arm->pattern) {
             const char *pt = analyze_expr(s, arm->pattern);
-            if (strcmp(pt, vt) != 0 &&
-                !(strcmp(pt, "i32") == 0 && is_integer_type(vt)))
-            {
+            if (is_integer_type(vt))
+                pt = coerce_literal(arm->pattern, pt, vt);
+            if (strcmp(pt, vt) != 0) {
                 sem_error(s, arm->loc,
                           "Match pattern type '%s' != value type '%s'", pt, vt);
             }
@@ -1342,8 +1283,9 @@ static void analyze_match(Semantic *s, ASTStmt *m)
 
 static void analyze_write(Semantic *s, ASTStmt *w)
 {
-    analyze_expr(s, w->write.value);
-    /* any printable type is fine */
+    const char *t = analyze_expr(s, w->write.value);
+    if (!is_scalar_type(t) && !find_enum_def(s, t))
+        sem_error(s, w->loc, "Cannot write a value of type '%s'", t);
 }
 
 
@@ -1438,8 +1380,8 @@ static void analyze_update_cast(Semantic *s, ASTStmt *st)
                     "cast from '%s' to '%s' has no effect",
                     old_type, new_type);
 
-    int old_sz = get_type_size(old_type);
-    int new_sz = get_type_size(new_type);
+    int old_sz = get_type_size(s, old_type);
+    int new_sz = get_type_size(s, new_type);
 
     /* Narrowing warning */
     if (new_sz < old_sz)
@@ -1456,10 +1398,7 @@ static void analyze_update_cast(Semantic *s, ASTStmt *st)
 
     if (new_sz > old_sz) {
         /* Widening: allocate a new, larger stack slot */
-        int alignment = new_sz < 8 ? new_sz : 8;
-        s->stack_offset = align_up(s->stack_offset, alignment);
-        s->stack_offset += new_sz;
-        int new_off = -s->stack_offset;
+        int new_off = alloc_slot(s, new_sz);
         st->update_cast.new_offset = new_off;
         sym->stack_offset = new_off;
     } else {
@@ -1542,45 +1481,29 @@ static void analyze_function(Semantic *s, ASTFunction *func)
         bool is_mut = p->is_update || p->is_copy;
         const char *ptype = type_name_of_node(p->type_node);
 
-        /* Determine size */
-        int ts;
-        ASTFieldDef *fd = find_field_def(s, ptype);
-        if (fd) {
-            ts = calc_field_size(s, fd);
-        } else if (p->type_node && p->type_node->kind == TYPE_NODE_ARRAY) {
-            /* Array parameter: elem_size * count */
-            const char *et = type_name_of_node(p->type_node->array.elem);
-            ASTFieldDef *efd = find_field_def(s, et);
-            int elem_sz = efd ? calc_field_size(s, efd) : get_type_size(et);
-            int cnt = p->type_node->array.size;
-            ts = elem_sz * (cnt > 0 ? cnt : 1);
-        } else {
-            ts = get_type_size(ptype);
-        }
-
-        int alignment = ts < 8 ? ts : 8;
-        if (alignment < 1) alignment = 1;
-        s->stack_offset = align_up(s->stack_offset, alignment);
-        s->stack_offset += ts;
-        int offset = -s->stack_offset;
+        check_type_node(s, p->type_node, p->loc);
+        int offset = alloc_slot(s, p->type_node->kind == TYPE_NODE_ARRAY ||
+                                   find_field_def(s, ptype)
+                                   ? type_param_slot_size(&s->types, p->type_node)
+                                   : get_type_size(s, ptype));
 
         Symbol *sym = ARENA_NEW(s->arena, Symbol);
-        sym->name        = p->name;
-        sym->type_name   = ptype;
-        sym->is_mutable     = is_mut;
+        sym->name         = p->name;
+        sym->type_name    = ptype;
+        sym->is_mutable   = is_mut;
         sym->stack_offset = offset;
-        sym->is_param    = true;
-        sym->is_update   = p->is_update;
-        sym->array_type  = NULL;
-        sym->next        = NULL;
+        sym->is_param     = true;
+        sym->is_update    = p->is_update;
+        sym->array_type   = p->type_node->kind == TYPE_NODE_ARRAY
+                            ? p->type_node : NULL;
+        sym->input_flag_offset = &p->input_flag_offset;
+        sym->def_loc      = p->loc;
         scope_define(s, sym, p->loc);
         p->stack_offset = offset;
 
         /* update params need extra slot for caller address */
-        if (p->is_update) {
-            s->stack_offset = align_up(s->stack_offset, 8);
-            s->stack_offset += 8;
-        }
+        if (p->is_update)
+            p->wb_offset = alloc_slot(s, 8);
     }
 
     /* Body */
@@ -1615,14 +1538,82 @@ void semantic_init(Semantic *s, Arena *arena, const char *filename,
     s->source   = source;
 }
 
-int semantic_analyze(Semantic *s, ASTProgram *prog)
+/* Back to file level after an error unwound out of nested scopes */
+static void reset_context(Semantic *s)
 {
-    s->global_scope  = new_scope(s, NULL);
-    s->current_scope = s->global_scope;
+    s->current_scope   = s->global_scope;
+    s->loop_depth      = 0;
+    s->flag_count      = 0;
+    s->in_vardecl_init = false;
+}
 
-    /* Pass 0a – collect field definitions */
-    s->field_defs  = prog->field_defs;
-    s->field_count = prog->field_count;
+/* ── Field definitions ────────────────────────────────────── */
+
+typedef struct {
+    ASTFieldDef *defs;
+    int          count, cap;
+} FieldDefVec;
+
+static void push_field_def(Semantic *s, FieldDefVec *v, ASTFieldDef def)
+{
+    if (v->count == v->cap) {
+        int cap = v->cap ? v->cap * 2 : 16;
+        ASTFieldDef *d = arena_alloc(s->arena, (size_t)cap * sizeof(ASTFieldDef));
+        if (v->count > 0)
+            memcpy(d, v->defs, (size_t)v->count * sizeof(ASTFieldDef));
+        v->defs = d;
+        v->cap  = cap;
+    }
+    v->defs[v->count++] = def;
+}
+
+/* Turn anonymous inline fields into named types ("Game.home"), so that the
+ * rest of the compiler only has to deal with one kind of nested field. */
+static void name_inline_fields(Semantic *s, FieldDefVec *out, ASTFieldDef def)
+{
+    for (int i = 0; i < def.member_count; i++) {
+        ASTFieldMember *m = &def.members[i];
+        if (m->inline_count == 0) continue;
+
+        size_t len  = strlen(def.name) + strlen(m->name) + 2;
+        char  *name = arena_alloc(s->arena, len);
+        snprintf(name, len, "%s.%s", def.name, m->name);
+
+        ASTTypeNode *node = m->type_node->kind == TYPE_NODE_ARRAY
+                            ? m->type_node->array.elem : m->type_node;
+        node->simple.name = name;
+
+        ASTFieldDef sub = { name, m->inline_members, m->inline_count, m->loc };
+        name_inline_fields(s, out, sub);
+    }
+    push_field_def(s, out, def);
+}
+
+/* A field that contains itself would be infinitely large. */
+static void check_field_cycle(Semantic *s, const ASTFieldDef *fd, int depth,
+                              const ASTFieldDef *origin)
+{
+    if (depth > s->types.field_count)
+        sem_error(s, origin->loc, "Field '%s' contains itself", origin->name);
+    for (int i = 0; i < fd->member_count; i++) {
+        const ASTTypeNode *n = fd->members[i].type_node;
+        while (n->kind == TYPE_NODE_ARRAY) n = n->array.elem;
+        ASTFieldDef *sub = find_field_def(s, n->simple.name);
+        if (sub) check_field_cycle(s, sub, depth + 1, origin);
+    }
+}
+
+static void collect_definitions(Semantic *s, ASTProgram *prog)
+{
+    /* Pass 0a – field definitions */
+    FieldDefVec defs = {0};
+    for (int i = 0; i < prog->field_count; i++)
+        name_inline_fields(s, &defs, prog->field_defs[i]);
+    prog->field_defs  = defs.defs;
+    prog->field_count = defs.count;
+    s->types = (TypeEnv){ prog->field_defs, prog->field_count,
+                          prog->enum_defs, prog->enum_count };
+
     for (int i = 0; i < prog->field_count; i++) {
         for (int j = 0; j < i; j++) {
             if (strcmp(prog->field_defs[i].name,
@@ -1632,9 +1623,7 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
         }
     }
 
-    /* Pass 0b – collect enum definitions */
-    s->enum_defs  = prog->enum_defs;
-    s->enum_count = prog->enum_count;
+    /* Pass 0b – enum definitions */
     for (int i = 0; i < prog->enum_count; i++) {
         for (int j = 0; j < i; j++) {
             if (strcmp(prog->enum_defs[i].name,
@@ -1646,7 +1635,43 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
             sem_error(s, prog->enum_defs[i].loc,
                       "Enum name conflicts with field type: %s",
                       prog->enum_defs[i].name);
+        if (!is_integer_type(prog->enum_defs[i].underlying_type))
+            sem_error(s, prog->enum_defs[i].loc,
+                      "Enum '%s' needs an integer type, got '%s'",
+                      prog->enum_defs[i].name,
+                      prog->enum_defs[i].underlying_type);
     }
+
+    /* Member types and defaults may refer to any field or enum */
+    for (int i = 0; i < prog->field_count; i++) {
+        ASTFieldDef *fd = &prog->field_defs[i];
+        for (int m = 0; m < fd->member_count; m++)
+            check_type_node(s, fd->members[m].type_node, fd->members[m].loc);
+    }
+    for (int i = 0; i < prog->field_count; i++) {
+        ASTFieldDef *fd = &prog->field_defs[i];
+        check_field_cycle(s, fd, 0, fd);
+        for (int m = 0; m < fd->member_count; m++) {
+            ASTFieldMember *mem = &fd->members[m];
+            if (!mem->default_value) continue;
+            char what[160];
+            snprintf(what, sizeof(what), "Default of '%s.%s'",
+                     fd->name, mem->name);
+            analyze_init(s, mem->default_value, mem->type_node, what, mem->loc);
+        }
+    }
+}
+
+int semantic_analyze(Semantic *s, ASTProgram *prog)
+{
+    s->global_scope  = new_scope(s, NULL);
+    s->current_scope = s->global_scope;
+
+    /* Errors in the definitions leave nothing sensible to check further */
+    if (s->check_mode && setjmp(s->err_jmp))
+        return s->error_count;
+
+    collect_definitions(s, prog);
 
     /* Pass 1 – collect function signatures */
     for (int i = 0; i < prog->func_count; i++) {
@@ -1663,14 +1688,23 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
         /* Treat explicit "void" the same as omitted return type */
         if (fs->return_type && strcmp(fs->return_type, "void") == 0)
             fs->return_type = NULL;
+        if (fs->return_type) {
+            check_type_node(s, fn->return_type, fn->loc);
+            if (!is_scalar_type(fs->return_type) &&
+                !find_enum_def(s, fs->return_type))
+                sem_error(s, fn->loc,
+                          "Function '%s' cannot return an array or field; "
+                          "use an 'update' parameter instead", fn->name);
+        }
         fs->next       = s->func_sigs;
         s->func_sigs   = fs;
     }
 
     /* Pass 2 – analyse function bodies */
-    for (int i = 0; i < prog->func_count; i++) {
+    for (volatile int i = 0; i < prog->func_count; i++) {
         if (s->check_mode && setjmp(s->err_jmp)) {
             /* Recovery: skip this function, continue with next */
+            reset_context(s);
             continue;
         }
         analyze_function(s, &prog->functions[i]);
@@ -1682,10 +1716,12 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
         s->stack_offset = 0;
         for (volatile int i = 0; i < prog->stmt_count; i++) {
             if (s->check_mode && setjmp(s->err_jmp)) {
+                reset_context(s);
                 continue;
             }
             analyze_stmt(s, prog->statements[i]);
         }
+        prog->top_stack_size = align_up(s->stack_offset, 16);
     }
 
     return s->error_count;

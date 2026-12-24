@@ -103,6 +103,7 @@ typedef struct {
     /* Register allocation for current function */
     RegAlloc cur_ra;         /* maps temp_id → physical register or REG_SPILLED */
     int     *spill_map;      /* temp_id → compact spill slot index, or -1 if in register */
+    int          *temp_uses;       /* how often each temp is read (per-function) */
 
     /* Callee-saved register save/restore info for current function */
     int callee_save_regs[16]; /* which phys regs to push/pop */
