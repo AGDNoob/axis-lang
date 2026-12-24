@@ -332,7 +332,6 @@ void opt_regalloc(RegAlloc *ra, const IRFunc *fn, Arena *arena)
 
                 ra->temp_reg[stolen_temp] = REG_SPILLED;
                 ra->temp_reg[cur->temp_id] = stolen_phys;
-                ra->spill_count++;
 
                 /* Replace in active list */
                 active[spill_idx].temp_id = cur->temp_id;
@@ -341,7 +340,6 @@ void opt_regalloc(RegAlloc *ra, const IRFunc *fn, Arena *arena)
             } else {
                 /* No register to steal – spill current */
                 ra->temp_reg[cur->temp_id] = REG_SPILLED;
-                ra->spill_count++;
             }
         }
     }
