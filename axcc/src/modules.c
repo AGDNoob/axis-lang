@@ -126,7 +126,8 @@ static Module *load_file(Modules *ms, const char *path, const char *name,
 
     Parser parser;
     parser_init(&parser, tokens, token_count, ms->arena, &m->file);
-    parser.check_mode = ms->check_mode;
+    parser.check_mode  = ms->check_mode;
+    parser.is_imported = ms->first != NULL;
     m->ast = parser_parse(&parser);
     ms->error_count += parser.error_count;
     if (parser.error_count > 0) ms->failed = true;

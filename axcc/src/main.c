@@ -669,6 +669,8 @@ static ProgramMode detect_mode_quick(const char *path) {
         if (*p == '\0' || *p == '\n' || *p == '\r') continue;
         if (*p == '/' && *(p+1) == '/') continue;
         if (*p == '#') continue;
+        /* Imports belong below the mode, the parser reports the mistake */
+        if (strncmp(p, "import ", 7) == 0) continue;
 
         /* Check for mode declaration */
         if (strncmp(p, "mode ", 5) == 0) {

@@ -133,7 +133,8 @@ static bool at_import(Parser *p)
     if (next->type == TOK_DOT)  return peek(p, 2)->type == TOK_SLASH;
     if (next->type == TOK_STAR) return at_name(p, 2, "from");
     return is_word(next) || next->type == TOK_DOTDOT ||
-           next->type == TOK_STRING_LIT || next->type == TOK_INT_LIT;
+           next->type == TOK_SLASH || next->type == TOK_STRING_LIT ||
+           next->type == TOK_INT_LIT;
 }
 
 static bool at_export(Parser *p)
@@ -1663,8 +1664,9 @@ ASTProgram *parser_parse(Parser *p)
         if (is_exported)
             parse_error(p, "only functions, fields and enums can be exported");
 
-        /* Script mode: top-level statements */
-        if (prog->mode == MODE_SCRIPT) {
+        /* Script mode: top-level statements.  Whoever loads an imported file
+         * has to reject them. */
+        if (prog->mode == MODE_SCRIPT || p->is_imported) {
             ptrvec_push(&stmts, parse_statement(p), p->arena);
             skip_newlines(p);
             continue;
