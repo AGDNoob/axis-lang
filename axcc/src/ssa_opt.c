@@ -1,16 +1,13 @@
 /*
  * ssa_opt.c – SSA-based Optimization Passes for the AXIS compiler.
  *
- * Implements the full SSA optimization pipeline (Tiers 2–6):
+ *   Tier 2 – Scalar:   SCCP, Copy Prop, GVN, Phi Elim, ADCE, Inlining
+ *   Tier 3 – Loop:     LICM
+ *   Tier 4 – Lowering: Instruction Scheduling
+ *   Tier 6 – Final:    Peephole, Branch Relax, Scheduling
  *
- *   Tier 2 – Scalar:   SCCP, Copy Prop, ADCE, GVN, Phi Elim, Inlining
- *   Tier 3 – Loop:     LICM, Unrolling, IV Simplify, Strength Reduce, Rotate
- *   Tier 4 – Lowering: Address Mode Selection, Instruction Scheduling
- *   Tier 5 – RegAlloc: Live Range Splitting (SSA-aware)
- *   Tier 6 – Post-RA:  Peephole, Branch Relax, NOP Align, Scheduling
- *
- * All SSA passes operate on SSAFunc (basic blocks + phis + dominator tree).
- * Post-RA passes (Tier 6) operate on flat IRFunc after SSA destruction.
+ * SSA passes operate on SSAFunc (basic blocks + phis + dominator tree).
+ * The final passes operate on the flat IRFunc after SSA destruction.
  */
 
 #include "axis_ssa.h"
@@ -1124,306 +1121,6 @@ void ssa_licm(SSAFunc *sf)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 3 – SSA Loop Unrolling (2×)
- *
- * For small loops (< 32 instrs), duplicate the loop body once
- * to reduce branch overhead. Operates on SSA form — creates
- * new SSA temps for the duplicated body.
- * ═════════════════════════════════════════════════════════════ */
-
-#define SSA_UNROLL_MAX_BODY 96
-
-void ssa_unroll(SSAFunc *sf)
-{
-    if (sf->block_count == 0) return;
-
-    for (int h = 0; h < sf->block_count; h++) {
-        if (!sf->blocks[h].is_loop_header) continue;
-
-        /* Count instructions in loop body */
-        int body_instrs = 0;
-        for (int b = 0; b < sf->block_count; b++) {
-            if (sf->blocks[b].loop_header == h || b == h) {
-                body_instrs += sf->blocks[b].instr_end - sf->blocks[b].instr_start;
-            }
-        }
-
-        if (body_instrs > SSA_UNROLL_MAX_BODY || body_instrs == 0)
-            continue;
-
-        /* For SSA unrolling, we use the existing flat-IR unroller
-         * via opt_unroll() which will be called after SSA destruction.
-         * In SSA form we just mark the loop as a candidate. */
-        /* No-op in SSA phase — unrolling is deferred to post-SSA */
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 3 – Induction Variable Simplification
- *
- * Detect linear induction variables (phi + ADD/SUB constant)
- * and simplify derived expressions.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_iv_simplify(SSAFunc *sf)
-{
-    IRFunc *fn = sf->ir_func;
-    int tc = sf->ssa_temp_count;
-    if (tc <= 0 || sf->block_count == 0) return;
-
-    /* For each loop header phi, check if it's an IV:
-     * phi(init, iv_next) where iv_next = phi + const */
-    for (int h = 0; h < sf->block_count; h++) {
-        if (!sf->blocks[h].is_loop_header) continue;
-        SSABlock *header = &sf->blocks[h];
-
-        for (int p = 0; p < header->phi_count; p++) {
-            SSAPhi *phi = &header->phis[p];
-            if (phi->eliminated) continue;
-            if (phi->arg_count != 2) continue;
-
-            /* One arg should come from outside loop (init),
-             * one from inside (back-edge = iv_next) */
-            int init = -1, back = -1;
-            for (int a = 0; a < phi->arg_count; a++) {
-                int pred = phi->arg_blocks[a];
-                if (sf->blocks[pred].loop_header == h || pred == h)
-                    back = phi->args[a];
-                else
-                    init = phi->args[a];
-            }
-
-            if (init < 0 || back < 0 || back >= tc) continue;
-
-            /* Check if back-edge value is phi + const */
-            bool found_add = false;
-            int64_t stride = 0;
-            for (int b = 0; b < sf->block_count; b++) {
-                if (sf->blocks[b].loop_header != h && b != h) continue;
-                SSABlock *blk = &sf->blocks[b];
-                for (int i = blk->instr_start; i < blk->instr_end; i++) {
-                    IRInstr *ins = &fn->instrs[i];
-                    if (ins->dest.kind != OPER_TEMP) continue;
-                    if (ins->dest.temp_id != back) continue;
-
-                    if (ins->op == IR_ADD &&
-                        ins->src1.kind == OPER_TEMP &&
-                        ins->src1.temp_id == phi->dest &&
-                        ins->src2.kind == OPER_IMM) {
-                        stride = ins->src2.imm;
-                        found_add = true;
-                    } else if (ins->op == IR_ADD &&
-                               ins->src2.kind == OPER_TEMP &&
-                               ins->src2.temp_id == phi->dest &&
-                               ins->src1.kind == OPER_IMM) {
-                        stride = ins->src1.imm;
-                        found_add = true;
-                    } else if (ins->op == IR_SUB &&
-                               ins->src1.kind == OPER_TEMP &&
-                               ins->src1.temp_id == phi->dest &&
-                               ins->src2.kind == OPER_IMM) {
-                        stride = -(ins->src2.imm);
-                        found_add = true;
-                    }
-                }
-            }
-
-            if (!found_add) continue;
-
-            /* Found IV: phi->dest with init and stride.
-             * Look for MUL(iv, const) patterns and convert
-             * to a derived IV using ADD chain (strength reduce). */
-            for (int b = 0; b < sf->block_count; b++) {
-                if (sf->blocks[b].loop_header != h && b != h) continue;
-                SSABlock *blk = &sf->blocks[b];
-                for (int i = blk->instr_start; i < blk->instr_end; i++) {
-                    IRInstr *ins = &fn->instrs[i];
-                    if (ins->op != IR_MUL) continue;
-
-                    int64_t factor = 0;
-                    bool uses_iv = false;
-
-                    if (ins->src1.kind == OPER_TEMP &&
-                        ins->src1.temp_id == phi->dest &&
-                        ins->src2.kind == OPER_IMM) {
-                        factor = ins->src2.imm;
-                        uses_iv = true;
-                    } else if (ins->src2.kind == OPER_TEMP &&
-                               ins->src2.temp_id == phi->dest &&
-                               ins->src1.kind == OPER_IMM) {
-                        factor = ins->src1.imm;
-                        uses_iv = true;
-                    }
-
-                    if (!uses_iv) continue;
-
-                    /* Replace MUL(iv, factor) with ADD-based IV:
-                     * derived_next = derived + stride*factor
-                     * This is profitable when stride*factor is a constant.
-                     * For simplicity, we replace the MUL with an
-                     * ADD of (stride * factor) to a running sum,
-                     * but that requires creating a new phi — which
-                     * is complex in the current framework. Instead,
-                     * we do strength reduction: if factor is power of 2,
-                     * replace MUL with SHL. */
-                    int64_t log2f = -1;
-                    {
-                        int64_t v = factor;
-                        if (v > 0 && (v & (v - 1)) == 0) {
-                            log2f = 0;
-                            while ((v >> log2f) != 1) log2f++;
-                        }
-                    }
-                    if (log2f >= 0) {
-                        ins->op = IR_SHL;
-                        if (ins->src1.kind == OPER_IMM) {
-                            /* swap so IV is src1 */
-                            ins->src1 = ins->src2;
-                        }
-                        ins->src2.kind = OPER_IMM;
-                        ins->src2.imm = log2f;
-                    }
-                    (void)stride;
-                }
-            }
-        }
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 3 – Loop Strength Reduction
- *
- * Convert expensive operations (MUL) with induction variables
- * into cheaper ADD chains. Builds on IV detection from iv_simplify.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_loop_strength_reduce(SSAFunc *sf)
-{
-    IRFunc *fn = sf->ir_func;
-    int tc = sf->ssa_temp_count;
-    if (tc <= 0) return;
-
-    /* Power-of-2 strength reduction for any MUL/DIV/MOD in loops */
-    for (int b = 0; b < sf->block_count; b++) {
-        if (sf->blocks[b].loop_depth == 0) continue;
-        SSABlock *blk = &sf->blocks[b];
-
-        for (int i = blk->instr_start; i < blk->instr_end; i++) {
-            IRInstr *ins = &fn->instrs[i];
-
-            if (ins->op == IR_MUL) {
-                int64_t val = 0;
-                bool has_imm = false;
-                if (ins->src2.kind == OPER_IMM) {
-                    val = ins->src2.imm; has_imm = true;
-                } else if (ins->src1.kind == OPER_IMM) {
-                    val = ins->src1.imm; has_imm = true;
-                    /* Swap so imm is in src2 */
-                    IROper tmp = ins->src1;
-                    ins->src1 = ins->src2;
-                    ins->src2 = tmp;
-                }
-
-                if (has_imm && val > 0 && (val & (val - 1)) == 0) {
-                    int64_t shift = 0;
-                    while ((val >> shift) != 1) shift++;
-                    ins->op = IR_SHL;
-                    ins->src2.imm = shift;
-                }
-            }
-
-            /* DIV by power-of-2 → SHR (unsigned only — AXIS is i32) */
-            if (ins->op == IR_DIV && ins->src2.kind == OPER_IMM) {
-                int64_t val = ins->src2.imm;
-                if (val > 0 && (val & (val - 1)) == 0) {
-                    int64_t shift = 0;
-                    while ((val >> shift) != 1) shift++;
-                    ins->op = IR_SHR;
-                    ins->src2.imm = shift;
-                }
-            }
-
-            /* MOD by power-of-2 → AND (unsigned only) */
-            if (ins->op == IR_MOD && ins->src2.kind == OPER_IMM) {
-                int64_t val = ins->src2.imm;
-                if (val > 0 && (val & (val - 1)) == 0) {
-                    ins->op = IR_BIT_AND;
-                    ins->src2.imm = val - 1;
-                }
-            }
-        }
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 3 – Loop Rotation (while → do-while)
- *
- * Transforms:
- *   while (cond) { body }
- * Into:
- *   if (cond) { do { body } while (cond) }
- *
- * This eliminates one branch per iteration and enables better
- * optimization of the loop body. In SSA form, this means
- * duplicating the loop header (condition test) before the loop.
- *
- * Currently a placeholder: the transformation is complex in
- * SSA form and the LICM + unrolling already capture most gains.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_loop_rotate(SSAFunc *sf)
-{
-    (void)sf;
-    /* Loop rotation alters CFG structure significantly.
-     * For now, we rely on existing LICM + unrolling to capture
-     * the performance gains. Full loop rotation will be
-     * implemented when the SSA framework supports CFG mutation. */
-}
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 4 – Address Mode Selection
- *
- * Fold patterns like:
- *   t1 = ADD base, offset    (where offset is IMM)
- *   t2 = INDEX_LOAD t1, ...
- * Into direct [base + offset] addressing modes via LEA.
- *
- * Also recognizes:
- *   t1 = MUL idx, scale       (scale = 1,2,4,8)
- *   t2 = ADD base, t1
- * As [base + idx*scale] patterns for x64 addressing.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_addr_mode_select(SSAFunc *sf)
-{
-    IRFunc *fn = sf->ir_func;
-    int tc = sf->ssa_temp_count;
-    if (tc <= 0) return;
-
-    /* Build single-def map: temp → instruction index */
-    int *def_idx = (int *)xmalloc((size_t)tc * sizeof(int));
-    for (int i = 0; i < tc; i++) def_idx[i] = -1;
-
-    for (int b = 0; b < sf->block_count; b++) {
-        SSABlock *blk = &sf->blocks[b];
-        for (int i = blk->instr_start; i < blk->instr_end; i++) {
-            IRInstr *ins = &fn->instrs[i];
-            if (ins->dest.kind == OPER_TEMP && !instr_dest_is_use(ins->op)) {
-                def_idx[ins->dest.temp_id] = i;
-            }
-        }
-    }
-
-    /* NOTE: The ADD(temp, imm) → LEA conversion was removed because:
-     * 1. It incorrectly converted value computations (e.g. x + 1) to LEA
-     *    when the result was stored via FIELD_STORE, not just used as an address.
-     * 2. The x64 codegen for IR_LEA only handles LEA from stack slots,
-     *    not the temp+imm form, so the immediate was silently dropped. */
-
-    free(def_idx);
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Tier 4 – Instruction Scheduling
  *
  * Basic list scheduling within basic blocks to reduce pipeline
@@ -1515,70 +1212,6 @@ void ssa_insn_schedule(SSAFunc *sf)
                 break;
             }
         }
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
- * Tier 5 – SSA Live Range Splitting
- *
- * Split long-lived temporaries at loop boundaries to reduce
- * register pressure. Inserts copies at loop entry/exit points
- * to create shorter live ranges.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_live_range_split(SSAFunc *sf)
-{
-    IRFunc *fn = sf->ir_func;
-    int tc = sf->ssa_temp_count;
-    if (tc <= 0 || sf->block_count == 0) return;
-
-    /* Find temps that are live across loop boundaries:
-     * defined outside a loop but used inside it,
-     * or defined inside a loop but used outside it. */
-    for (int h = 0; h < sf->block_count; h++) {
-        if (!sf->blocks[h].is_loop_header) continue;
-
-        bool *in_loop = (bool *)xcalloc((size_t)sf->block_count, sizeof(bool));
-        for (int b = 0; b < sf->block_count; b++) {
-            if (sf->blocks[b].loop_header == h || b == h)
-                in_loop[b] = true;
-        }
-
-        /* Collect defs in/out of loop and uses in/out of loop */
-        bool *def_inside = (bool *)xcalloc((size_t)tc, sizeof(bool));
-        bool *used_outside = (bool *)xcalloc((size_t)tc, sizeof(bool));
-
-        for (int b = 0; b < sf->block_count; b++) {
-            SSABlock *blk = &sf->blocks[b];
-            bool is_in = in_loop[b];
-
-            for (int i = blk->instr_start; i < blk->instr_end; i++) {
-                IRInstr *ins = &fn->instrs[i];
-                if (ins->dest.kind == OPER_TEMP && is_in) {
-                    int t = ins->dest.temp_id;
-                    if (t >= 0 && t < tc) def_inside[t] = true;
-                }
-                if (!is_in) {
-                    if (ins->src1.kind == OPER_TEMP) {
-                        int t = ins->src1.temp_id;
-                        if (t >= 0 && t < tc) used_outside[t] = true;
-                    }
-                    if (ins->src2.kind == OPER_TEMP) {
-                        int t = ins->src2.temp_id;
-                        if (t >= 0 && t < tc) used_outside[t] = true;
-                    }
-                }
-            }
-        }
-
-        /* Temps defined inside loop and used outside are candidates
-         * for live range splitting. For now, we just note them —
-         * the actual splitting is handled by the register allocator
-         * which respects loop boundaries via interval extension. */
-
-        free(in_loop);
-        free(def_inside);
-        free(used_outside);
     }
 }
 
@@ -1753,87 +1386,6 @@ void ssa_branch_relax(IRFunc *fn)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 6 – NOP Alignment
- *
- * Insert NOP instructions before hot loop headers to align them
- * to 16-byte boundaries. Reduces instruction fetch penalties
- * on modern x86 processors.
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_nop_align(IRFunc *fn)
-{
-    if (!fn || fn->instr_count == 0) return;
-
-    /* Count back-edge targets to find hot loop headers */
-    int max_label = 0;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_LABEL) {
-            int lid = fn->instrs[i].dest.label_id;
-            if (lid > max_label) max_label = lid;
-        }
-    }
-
-    int *label_pos = (int *)xcalloc((size_t)(max_label + 2), sizeof(int));
-    bool *is_loop_header = (bool *)xcalloc((size_t)(max_label + 2), sizeof(bool));
-
-    for (int i = 0; i <= max_label; i++) label_pos[i] = -1;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_LABEL)
-            label_pos[fn->instrs[i].dest.label_id] = i;
-    }
-
-    /* Detect back-edges: jump targeting earlier label */
-    for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ) {
-            int lid = ins->dest.label_id;
-            if (lid >= 0 && lid <= max_label && label_pos[lid] >= 0 &&
-                label_pos[lid] <= i) {
-                is_loop_header[lid] = true;
-            }
-        }
-    }
-
-    /* Insert NOP padding before loop header labels.
-     * We use a simple approach: for each loop header label,
-     * add up to 3 NOPs before it (simulating alignment).
-     * The actual byte-level alignment is handled by x64 codegen. */
-    int new_count = fn->instr_count;
-    for (int i = 0; i <= max_label; i++) {
-        if (is_loop_header[i]) new_count += 3; /* up to 3 alignment NOPs */
-    }
-
-    if (new_count > fn->instr_count) {
-        IRInstr *new_instrs = (IRInstr *)xmalloc((size_t)new_count * sizeof(IRInstr));
-        int w = 0;
-        for (int i = 0; i < fn->instr_count; i++) {
-            if (fn->instrs[i].op == IR_LABEL) {
-                int lid = fn->instrs[i].dest.label_id;
-                if (lid >= 0 && lid <= max_label && is_loop_header[lid]) {
-                    /* Insert alignment NOPs */
-                    for (int n = 0; n < 3; n++) {
-                        memset(&new_instrs[w], 0, sizeof(IRInstr));
-                        new_instrs[w].op = IR_NOP;
-                        w++;
-                    }
-                }
-            }
-            new_instrs[w++] = fn->instrs[i];
-        }
-
-        /* Replace instruction array.
-         * Note: original array is arena-allocated, we leak it
-         * but that's fine since it'll be freed with the arena. */
-        fn->instrs = new_instrs;
-        fn->instr_count = w;
-        fn->instr_cap = new_count;
-    }
-
-    free(label_pos);
-    free(is_loop_header);
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Tier 6 – Post-RA Scheduling
  *
  * Final instruction reordering after register allocation to
@@ -1925,176 +1477,56 @@ void ssa_post_schedule(IRFunc *fn)
 /* ═════════════════════════════════════════════════════════════
  * Top-level Pipeline – ssa_optimize()
  *
- * Orchestrates all SSA and post-RA optimization passes based
- * on the selected optimization level. Pass tiers aligned with
- * LLVM; thresholds tuned aggressively since AXCC targets only
- * AXIS (not C/C++ like GCC/LLVM).
- *
- * 32 unique optimization passes total (14 SSA + 14 flat-IR + 4 post-RA):
- *
- * O0:  opt_constfold, opt_dce
- *
- * O1 adds:
- *   SSA:     ssa_sccp, ssa_copyprop, ssa_phi_elim, ssa_adce
- *   Flat-IR: opt_constfold, opt_strength_reduce, opt_peephole,
- *            opt_loadstore_elim, opt_copyprop, opt_rie, opt_dead_store,
- *            opt_inline (via ssa_inline, 3 passes)
- *   Post-RA: ssa_post_peephole, ssa_branch_relax
- *
- * O2 adds:
- *   SSA:     ssa_gvn, ssa_licm, ssa_iv_simplify,
- *            ssa_loop_strength_reduce, ssa_loop_rotate,
- *            ssa_unroll, ssa_insn_schedule,
- *            ssa_addr_mode_select, ssa_live_range_split
- *   Flat-IR: opt_inline (5 passes), opt_loop_invert, opt_licm,
- *            opt_unroll, opt_regpromote, opt_ivsr
- *   Post-RA: ssa_nop_align, ssa_post_schedule
- *
- * O3: Same passes as O2, more aggressive thresholds
- *   opt_inline: 7 passes
- *
- * Os: Same as O2 (no unroll, nop-align)
+ * O0:  opt_dce only (main.c does not call this)
+ * O1, O2, Os:  everything below, 5 inlining passes
+ * O3:  the same with 7 inlining passes
  * ═════════════════════════════════════════════════════════════ */
+
+static void ssa_optimize_func(IRFunc *fn, Arena *arena, bool verbose)
+{
+    if (fn->instr_count == 0) return;
+    if (verbose)
+        fprintf(stderr, "[ssa] optimizing '%s' (%d instrs)...\n",
+                fn->name ? fn->name : "<top level>", fn->instr_count);
+
+    SSAFunc sf;
+    ssa_construct(&sf, fn, arena);
+    if (verbose)
+        fprintf(stderr, "[ssa]   constructed: %d blocks, %d SSA temps\n",
+                sf.block_count, sf.ssa_temp_count);
+
+    ssa_sccp(&sf);
+    ssa_copyprop(&sf);
+    ssa_gvn(&sf);
+    ssa_phi_elim(&sf);
+    ssa_adce(&sf);
+
+    ssa_licm(&sf);
+    ssa_insn_schedule(&sf);
+
+    ssa_destruct(&sf);
+    ssa_func_free(&sf);
+    if (verbose)
+        fprintf(stderr, "[ssa]   done: %d instrs after SSA\n", fn->instr_count);
+}
 
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
 {
-    if (level == OPT_O0) {
-        /* O0: No SSA, just basic flat-IR cleanup */
-        opt_constfold(ir);
-        opt_dce(ir);
-        return;
-    }
-
     /* ── Pre-SSA flat-IR passes ────────────────────────── */
     opt_dce(ir);
 
-    /* Inlining operates on flat IR before SSA construction (O1+) */
-    if (level >= OPT_O1) {
-        if (verbose) fprintf(stderr, "[ssa] inlining (pre-SSA)...\n");
-        int passes = (level >= OPT_O3) ? 7 : 5;
-        ssa_inline(ir, passes);
-        opt_dce(ir);
-    }
+    /* Inlining operates on flat IR before SSA construction */
+    if (verbose) fprintf(stderr, "[ssa] inlining (pre-SSA)...\n");
+    ssa_inline(ir, level == OPT_O3 ? 7 : 5);
+    opt_dce(ir);
 
-    /* Tail-call optimization: convert self-recursive calls to loops (O1+) */
-    if (level >= OPT_O1) {
-        if (verbose) fprintf(stderr, "[ssa] tail-call optimization...\n");
-        opt_tail_call(ir);
-    }
+    /* Convert self-recursive calls to loops */
+    if (verbose) fprintf(stderr, "[ssa] tail-call optimization...\n");
+    opt_tail_call(ir);
 
-    /* ── SSA Construction + Scalar + Loop passes per function ── */
-    for (int fi = 0; fi < ir->func_count; fi++) {
-        IRFunc *fn = &ir->funcs[fi];
-        if (fn->instr_count == 0) continue;
-
-        if (verbose)
-            fprintf(stderr, "[ssa] optimizing '%s' (%d instrs)...\n",
-                    fn->name, fn->instr_count);
-
-        /* ── Tier 1: SSA Construction ────────────────────── */
-        SSAFunc sf;
-        ssa_construct(&sf, fn, arena);
-
-        if (verbose)
-            fprintf(stderr, "[ssa]   constructed: %d blocks, %d SSA temps\n",
-                    sf.block_count, sf.ssa_temp_count);
-
-        /* ── Tier 2: Scalar Optimizations ────────────────── */
-
-        /* SCCP: always at O1+ */
-        if (verbose) fprintf(stderr, "[ssa]   SCCP...\n");
-        ssa_sccp(&sf);
-
-        /* Copy propagation: always at O1+ */
-        if (verbose) fprintf(stderr, "[ssa]   copy propagation...\n");
-        ssa_copyprop(&sf);
-
-        /* GVN: O1+ */
-        if (verbose) fprintf(stderr, "[ssa]   GVN...\n");
-        ssa_gvn(&sf);
-
-        /* Phi elimination: always at O1+ */
-        if (verbose) fprintf(stderr, "[ssa]   phi elimination...\n");
-        ssa_phi_elim(&sf);
-
-        /* ADCE: always at O1+ */
-        if (verbose) fprintf(stderr, "[ssa]   ADCE...\n");
-        ssa_adce(&sf);
-
-        /* ── Tier 3: Loop Optimizations (O1+) ────────────── */
-        if (verbose) fprintf(stderr, "[ssa]   LICM...\n");
-        ssa_licm(&sf);
-
-        if (verbose) fprintf(stderr, "[ssa]   IV simplify...\n");
-        ssa_iv_simplify(&sf);
-
-        if (verbose) fprintf(stderr, "[ssa]   loop strength reduce...\n");
-        ssa_loop_strength_reduce(&sf);
-
-        if (verbose) fprintf(stderr, "[ssa]   loop rotate...\n");
-        ssa_loop_rotate(&sf);
-
-        /* Loop unrolling: O1+ (not Os) */
-        if (level >= OPT_O1 && level != OPT_Os) {
-            if (verbose) fprintf(stderr, "[ssa]   loop unroll...\n");
-            ssa_unroll(&sf);
-        }
-
-        /* ── Tier 4: Lowering (O2+) ─────────────────────── */
-        if (level >= OPT_O1) {
-            if (verbose) fprintf(stderr, "[ssa]   address mode select...\n");
-            ssa_addr_mode_select(&sf);
-        }
-
-        /* Instruction scheduling: O1+ */
-        if (level >= OPT_O1) {
-            if (verbose) fprintf(stderr, "[ssa]   instruction scheduling...\n");
-            ssa_insn_schedule(&sf);
-        }
-
-        /* ── Tier 5: Live Range Splitting (O2+) ──────────── */
-        if (level >= OPT_O1) {
-            if (verbose) fprintf(stderr, "[ssa]   live range split...\n");
-            ssa_live_range_split(&sf);
-        }
-
-        /* Second pass of scalar opts to clean up after loop opts */
-        ssa_copyprop(&sf);
-        ssa_phi_elim(&sf);
-        ssa_adce(&sf);
-
-        /* ── SSA Destruction ─────────────────────────────── */
-        if (verbose) fprintf(stderr, "[ssa]   destructing SSA...\n");
-        ssa_destruct(&sf);
-        ssa_func_free(&sf);
-
-        if (verbose)
-            fprintf(stderr, "[ssa]   done: %d instrs after SSA\n",
-                    fn->instr_count);
-    }
-
-    /* ── Top-level code (non-function) ────────────────── */
-    if (ir->top_level.instr_count > 0) {
-        SSAFunc sf;
-        ssa_construct(&sf, &ir->top_level, arena);
-
-        ssa_sccp(&sf);
-        ssa_copyprop(&sf);
-        ssa_gvn(&sf);
-        ssa_phi_elim(&sf);
-        ssa_adce(&sf);
-
-        ssa_licm(&sf);
-        ssa_iv_simplify(&sf);
-        ssa_loop_strength_reduce(&sf);
-
-        ssa_copyprop(&sf);
-        ssa_phi_elim(&sf);
-        ssa_adce(&sf);
-
-        ssa_destruct(&sf);
-        ssa_func_free(&sf);
-    }
+    for (int fi = 0; fi < ir->func_count; fi++)
+        ssa_optimize_func(&ir->funcs[fi], arena, verbose);
+    ssa_optimize_func(&ir->top_level, arena, verbose);
 
     /* ── Post-SSA flat-IR passes ──────────────────────── */
     if (verbose) fprintf(stderr, "[ssa] post-SSA flat-IR passes...\n");
@@ -2132,28 +1564,13 @@ void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
     opt_simplify_cfg(ir);
     opt_dce(ir);
 
-    /* ── Tier 6: Post-RA optimization ─────────────────── */
-    if (verbose) fprintf(stderr, "[ssa] post-RA passes...\n");
-
+    if (verbose) fprintf(stderr, "[ssa] final passes...\n");
     for (int fi = 0; fi < ir->func_count; fi++) {
         IRFunc *fn = &ir->funcs[fi];
-
-        /* Post-RA peephole: always at O1+ */
         ssa_post_peephole(fn);
-
-        /* Branch relaxation: always at O1+ */
         ssa_branch_relax(fn);
-
-        /* NOP alignment: O1+ */
-        if (level >= OPT_O1)
-            ssa_nop_align(fn);
-
-        /* Post-RA scheduling: O1+ */
-        if (level >= OPT_O1)
-            ssa_post_schedule(fn);
+        ssa_post_schedule(fn);
     }
-
-    /* Same for top-level */
     if (ir->top_level.instr_count > 0) {
         ssa_post_peephole(&ir->top_level);
         ssa_branch_relax(&ir->top_level);
