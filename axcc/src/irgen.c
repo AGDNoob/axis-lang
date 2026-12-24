@@ -1737,6 +1737,7 @@ static const char *opcode_names[] = {
     [IR_BIT_XOR]     = "bit_xor",
     [IR_SHL]         = "shl",
     [IR_SHR]         = "shr",
+    [IR_ROL]         = "rol",
     [IR_CMP_EQ]      = "cmp_eq",
     [IR_CMP_NE]      = "cmp_ne",
     [IR_CMP_LT]      = "cmp_lt",

@@ -43,6 +43,7 @@ typedef enum {
     IR_BIT_XOR,         /* dest = src1 ^ src2                */
     IR_SHL,             /* dest = src1 << src2               */
     IR_SHR,             /* dest = src1 >> src2 (arithmetic)  */
+    IR_ROL,             /* dest = src1 rotated left by the constant src2 */
 
     /* ── Comparison (result → 0 / 1) ────────────────────── */
     IR_CMP_EQ,          /* dest = (src1 == src2)             */

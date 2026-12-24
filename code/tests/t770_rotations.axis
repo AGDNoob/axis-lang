@@ -1,0 +1,95 @@
+// INPUT: 305419896
+// INPUT: 13
+// OUTPUT: 439041033
+// OUTPUT: 1255084885
+// OUTPUT: 9592306917674689553
+// OUTPUT: 4814920583334340834
+// OUTPUT: 439041042
+// OUTPUT: 439041033
+// OUTPUT: 439041081
+// OUTPUT: 195
+// OUTPUT: 61612
+// OUTPUT: 2901414452
+// OUTPUT: 1799388275
+// OUTPUT: 3373227153
+// OUTPUT: 5958448953185250136
+// OUTPUT: 8346766777976676473
+// OUTPUT: 1799388390
+// OUTPUT: -13
+// OUTPUT: 1799388195
+// OUTPUT: 199
+// OUTPUT: 61697
+// OUTPUT: 32564950
+// OUTPUT: 1177664601
+// OUTPUT: 2852346637
+// OUTPUT: 5118243065202717198
+// OUTPUT: 13968203568383228319
+// OUTPUT: 1177664690
+// OUTPUT: -39
+// OUTPUT: 1177664521
+// OUTPUT: 195
+// OUTPUT: 61638
+// OUTPUT: 3337663116
+mode compile
+
+// Two shifts that are a rotation together, and some that only look like one
+func left(x: u32, unused: i32) -> u32:
+    return (x << 7) | (x >> 25)
+
+func mixed(x: u32) -> u32:
+    a: u32 = (x >> 5) ^ (x << 27)
+    b: u32 = (x << 31) + (x >> 1)
+    return a * 3 + b
+
+func wide(x: u64) -> u64:
+    return (x >> 63) | (x << 1)
+
+func wide_high(x: u64) -> u64:
+    return (x << 40) | (x >> 24)
+
+func not_enough(x: u32) -> u32:
+    return (x << 7) | (x >> 24)
+
+func with_sign(x: i32) -> i32:
+    return (x << 7) | (x >> 25)
+
+func two_values(x: u32, y: u32) -> u32:
+    return (x << 7) | (y >> 25)
+
+func small(x: u8) -> u8:
+    return (x << 3) | (x >> 5)
+
+func small_16(x: u16) -> u16:
+    return (x << 9) | (x >> 7)
+
+func half(x: u32) -> u32:
+    r: u32 = (x << 16) | (x >> 16)
+    r += (x << 16)
+    return r
+
+func main() -> i32:
+    n: i32 = input()
+    k: i32 = input()
+    x: u32 = copy n as u32
+    big: u64 = copy n as u64
+    big = big * 81985529216486895
+    i: i32 = 0
+    while i < 3:
+        writeln(left(x, k))
+        writeln(mixed(x))
+        writeln(wide(big))
+        writeln(wide_high(big))
+        writeln(not_enough(x))
+        y: i32 = copy x as i32
+        writeln(with_sign(y))
+        writeln(two_values(x, x + 1610612736))
+        b: u8 = copy x as u8
+        writeln(small(b))
+        c: u16 = copy x as u16
+        writeln(small_16(c))
+        writeln(half(x))
+        x = x * 2654435761 + 4026531840
+        big = big ^ (big << 13)
+        big = big ^ (big >> 7)
+        i += 1
+    return 0

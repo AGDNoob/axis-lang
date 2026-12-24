@@ -69,7 +69,7 @@ typedef enum {
     ALU_ADD, ALU_OR, ALU_ADC, ALU_SBB, ALU_AND, ALU_SUB, ALU_XOR, ALU_CMP
 } AluOp;
 
-typedef enum { SHIFT_LEFT = 4, SHIFT_RIGHT = 5, SHIFT_ARITH = 7 } ShiftOp;
+typedef enum { ROTATE_LEFT = 0, SHIFT_LEFT = 4, SHIFT_RIGHT = 5, SHIFT_ARITH = 7 } ShiftOp;
 
 /* Operations with one operand; the last four use RDX:RAX */
 typedef enum {

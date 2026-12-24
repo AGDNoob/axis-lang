@@ -259,6 +259,21 @@ static uint64_t inverse(uint64_t d)
  * changed it.
  * ═════════════════════════════════════════════════════════════ */
 
+/* (v << k) + (v >> (bits - k)), the same with | or ^ */
+static bool simplify_rotation(Arith *a, IRInstr *ins)
+{
+    bool    wide = is_wide(&ins->dest);
+    IRInstr left = def_of(a, &ins->src1), right = def_of(a, &ins->src2);
+    if (left.op == IR_SHR) { IRInstr t = left; left = right; right = t; }
+    if (left.op != IR_SHL || right.op != IR_SHR || !right.extra ||
+        !is_imm(&left.src2) || !is_imm(&right.src2) ||
+        !same_temp(&left.src1, &right.src1) || is_wide(&left.dest) != wide ||
+        is_wide(&right.dest) != wide || left.src2.imm <= 0 || right.src2.imm <= 0 ||
+        left.src2.imm + right.src2.imm != width(wide))
+        return false;
+    return become(ins, IR_ROL, left.src1, left.src2, 0);
+}
+
 static bool simplify_add(Arith *a, IRInstr *ins)
 {
     IROper *x = &ins->src1, *y = &ins->src2;
@@ -280,6 +295,7 @@ static bool simplify_add(Arith *a, IRInstr *ins)
     }
 
     if (same_temp(x, y)) return become(ins, IR_SHL, *x, imm(1, wide), 0);
+    if (simplify_rotation(a, ins)) return true;
     dx = def_of(a, x);
     dy = def_of(a, y);
     if (dy.op == IR_NEG) return become(ins, IR_SUB, *x, dy.src1, 0);
@@ -416,6 +432,7 @@ static bool simplify_bits(Arith *a, IRInstr *ins)
 
     if (same_temp(x, y))
         return ins->op == IR_BIT_XOR ? constant(ins, 0) : copy_of(ins, *x);
+    if (ins->op != IR_BIT_AND && simplify_rotation(a, ins)) return true;
     if (!is_imm(y)) return false;
     int64_t c = y->imm;
 

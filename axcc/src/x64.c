@@ -1113,7 +1113,8 @@ static void gen_shift(Gen *g, const IRInstr *ins)
     CodeBuf *cb = g->cb;
     bool     wide = ins->dest.size == 8;
     ShiftOp  op = ins->op == IR_SHL ? SHIFT_LEFT
-                : ins->extra ? SHIFT_RIGHT : SHIFT_ARITH;
+                : ins->op == IR_ROL ? ROTATE_LEFT
+                : ins->extra        ? SHIFT_RIGHT : SHIFT_ARITH;
 
     if (ins->src2.kind == OPER_IMM) {
         int count = (int)(ins->src2.imm & (wide ? 63 : 31));
@@ -1649,7 +1650,8 @@ static void gen_instr(Gen *g, int i)
     case IR_MULHI:   gen_mulhi(g, ins); break;
     case IR_NEG:     gen_neg(g, ins);   break;
     case IR_SHL:
-    case IR_SHR:     gen_shift(g, ins); break;
+    case IR_SHR:
+    case IR_ROL:     gen_shift(g, ins); break;
 
     case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT: case IR_CMP_LE:
     case IR_CMP_GT: case IR_CMP_GE: case IR_LOG_NOT:

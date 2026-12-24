@@ -568,7 +568,7 @@ static void collect_hints(RegAlloc *ra, const Flow *flow)
             hint_same(ra, &ins->dest, &ins->src2, f / 2);
             hint_same(ra, &ins->dest, &ins->src1, f);
             break;
-        case IR_MOV: case IR_SUB: case IR_NEG: case IR_SEXT: case IR_ZEXT:
+        case IR_MOV: case IR_SUB: case IR_NEG: case IR_ROL: case IR_SEXT: case IR_ZEXT:
         case IR_TRUNC:
             hint_same(ra, &ins->dest, &ins->src1, f);
             break;

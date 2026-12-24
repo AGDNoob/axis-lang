@@ -174,7 +174,7 @@ static bool is_worth_moving(const IRInstr *ins)
     switch (ins->op) {
     case IR_ADD: case IR_SUB: case IR_MUL: case IR_MULHI: case IR_DIV: case IR_MOD:
     case IR_NEG: case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR:
-    case IR_SHL: case IR_SHR: case IR_SEXT: case IR_ZEXT: case IR_TRUNC:
+    case IR_SHL: case IR_SHR: case IR_ROL: case IR_SEXT: case IR_ZEXT: case IR_TRUNC:
         return !ir_can_trap(ins);
     case IR_LEA:
         return ins->src2.kind == OPER_TEMP;

@@ -62,6 +62,10 @@ bool ir_fold_binary(IROpcode op, int64_t a, int64_t b, int size,
     case IR_BIT_XOR: r = (int64_t)(ua ^ ub); break;
     case IR_SHL:     r = (int64_t)(ua << count); break;
     case IR_SHR:     r = is_unsigned ? (int64_t)(ua >> count) : sa >> count; break;
+    case IR_ROL:
+        r = count == 0 ? (int64_t)ua
+                       : (int64_t)(ua << count | ua >> ((wide ? 64 : 32) - count));
+        break;
 
     case IR_DIV:
     case IR_MOD:

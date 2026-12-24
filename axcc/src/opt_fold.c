@@ -10,7 +10,7 @@ bool is_pure_op(IROpcode op)
     case IR_ADD: case IR_SUB: case IR_MUL: case IR_MULHI:
     case IR_DIV: case IR_MOD:
     case IR_NEG: case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR:
-    case IR_SHL: case IR_SHR:
+    case IR_SHL: case IR_SHR: case IR_ROL:
     case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT: case IR_CMP_LE:
     case IR_CMP_GT: case IR_CMP_GE:
     case IR_LOG_NOT: case IR_LEA: case IR_CMOV:
