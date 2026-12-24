@@ -461,7 +461,7 @@ static void compute_smagic32(int32_t d, int32_t *M, int *s)
         if (r1 >= nc) { q1++; r1 -= nc; }
         q2 = 2 * q2;  r2 = 2 * r2;
         if (r2 >= ad) { q2++; r2 -= ad; }
-        delta = ad - r2 - 1;
+        delta = ad - r2;
     } while (q1 < delta || (q1 == delta && r1 == 0));
 
     *M = (int32_t)(q2 + 1);
@@ -500,6 +500,7 @@ static void magic_div_func(IRFunc *fn)
             int64_t d = is_unsigned ? unsigned_value(ins, &ins->src2) : ins->src2.imm;
             int is_mod = (ins->op == IR_MOD);
             int sz = ins->dest.size;
+            int bits = sz * 8;
             SrcLoc loc = ins->loc;
             IROper n_op = ins->src1;
             IROper final_dest = ins->dest;
@@ -524,8 +525,8 @@ static void magic_div_func(IRFunc *fn)
                 int t1 = fn->temp_count++, t2 = fn->temp_count++;
                 int t3 = fn->temp_count++;
                 t_q = fn->temp_count++;
-                EMIT_I(IR_SHR, MK_T(t1), n_op, MK_I(63), 0);
-                EMIT_I(IR_SHR, MK_T(t2), MK_T(t1), MK_I(64 - k), 1);
+                EMIT_I(IR_SHR, MK_T(t1), n_op, MK_I(bits - 1), 0);
+                EMIT_I(IR_SHR, MK_T(t2), MK_T(t1), MK_I(bits - k), 1);
                 EMIT_I(IR_ADD, MK_T(t3), n_op, MK_T(t2), 0);
                 EMIT_I(IR_SHR, MK_T(t_q), MK_T(t3), MK_I(k), 0);
             }
@@ -536,8 +537,8 @@ static void magic_div_func(IRFunc *fn)
                 int t1 = fn->temp_count++, t2 = fn->temp_count++;
                 int t3 = fn->temp_count++, t4 = fn->temp_count++;
                 t_q = fn->temp_count++;
-                EMIT_I(IR_SHR, MK_T(t1), n_op, MK_I(63), 0);
-                EMIT_I(IR_SHR, MK_T(t2), MK_T(t1), MK_I(64 - k), 1);
+                EMIT_I(IR_SHR, MK_T(t1), n_op, MK_I(bits - 1), 0);
+                EMIT_I(IR_SHR, MK_T(t2), MK_T(t1), MK_I(bits - k), 1);
                 EMIT_I(IR_ADD, MK_T(t3), n_op, MK_T(t2), 0);
                 EMIT_I(IR_SHR, MK_T(t4), MK_T(t3), MK_I(k), 0);
                 EMIT_I(IR_NEG, MK_T(t_q), MK_T(t4), MK_NONE, 0);
@@ -608,7 +609,7 @@ static void magic_div_func(IRFunc *fn)
                 }
                 int t_sign = fn->temp_count++;
                 t_q = fn->temp_count++;
-                EMIT_I(IR_SHR, MK_T(t_sign), MK_T(cur), MK_I(63), 1);
+                EMIT_I(IR_SHR, MK_T(t_sign), MK_T(cur), MK_I(bits - 1), 1);
                 EMIT_I(IR_ADD, MK_T(t_q), MK_T(cur), MK_T(t_sign), 0);
 
                 if (d < 0) {
