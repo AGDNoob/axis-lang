@@ -19,7 +19,7 @@ jobs:
       matrix:
         cc: [gcc, clang]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install toolchain
         run: |
@@ -49,7 +49,7 @@ jobs:
     env:
       ASAN_OPTIONS: detect_leaks=0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build axcc
         working-directory: axcc
@@ -65,7 +65,7 @@ jobs:
     name: Windows build & test (MinGW)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install MinGW
         shell: pwsh
@@ -98,11 +98,11 @@ jobs:
     name: VS Code extension build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: axis-vscode/package-lock.json
 
@@ -125,7 +125,7 @@ jobs:
           npx vsce package --no-dependencies
 
       - name: Upload .vsix artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: axis-vscode-extension
           path: axis-vscode/*.vsix

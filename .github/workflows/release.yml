@@ -21,7 +21,7 @@ jobs:
     name: Build Linux binary
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build axcc
         working-directory: axcc
@@ -36,7 +36,7 @@ jobs:
           cp axcc/axis dist/axis-linux-x86_64
           chmod +x dist/axis-linux-x86_64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: axis-linux
           path: dist/axis-linux-x86_64
@@ -49,7 +49,7 @@ jobs:
     name: Build Windows binary
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install MinGW
         shell: pwsh
@@ -72,7 +72,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item axcc/axis.exe dist/axis-windows-x86_64.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: axis-windows
           path: dist/axis-windows-x86_64.exe
@@ -86,10 +86,10 @@ jobs:
     needs: build-windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download axis.exe
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: axis-windows
           path: artifacts
@@ -111,7 +111,7 @@ jobs:
           & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 axis-installer.nsi
           Get-Item axis-installer.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: axis-installer
           path: installer/axis-installer.exe
@@ -124,11 +124,11 @@ jobs:
     name: Build VS Code extension
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: axis-vscode/package-lock.json
 
@@ -146,7 +146,7 @@ jobs:
           npm install --no-save @vscode/vsce
           npx vsce package --no-dependencies
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: axis-vsix
           path: axis-vscode/*.vsix
@@ -160,10 +160,10 @@ jobs:
     needs: [build-linux, build-windows, build-installer, build-extension]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
 
@@ -188,7 +188,7 @@ jobs:
           fi
 
       - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           files: |
