@@ -138,7 +138,8 @@ static bool at_import(Parser *p)
         while (peek(p, i) && peek(p, i)->type != TOK_RPAREN &&
                peek(p, i)->type != TOK_NEWLINE)
             i++;
-        return at_name(p, i + 1, "from");
+        return at_name(p, i + 1, "from") &&
+               (is_word(peek(p, i + 2)) || peek(p, i + 2)->type == TOK_DOTDOT);
     }
     return is_word(next) || next->type == TOK_DOTDOT ||
            next->type == TOK_SLASH || next->type == TOK_STRING_LIT ||

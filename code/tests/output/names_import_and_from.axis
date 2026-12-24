@@ -1,0 +1,17 @@
+// OUTPUT: 1
+// OUTPUT: 3
+// OUTPUT: 2
+// OUTPUT: 5
+mode script
+
+// Two statements in one line, this is not an import with brackets
+from: i32 = 0
+
+func import(n: i32) -> i32:
+    writeln(n)
+    return n
+
+import(1) from = 3
+writeln(from)
+import(2) from += 2
+writeln(from)
