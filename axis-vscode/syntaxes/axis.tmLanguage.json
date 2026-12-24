@@ -6,6 +6,8 @@
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#mode-declaration" },
+    { "include": "#import-declaration" },
+    { "include": "#export-modifier" },
     { "include": "#function-definition" },
     { "include": "#field-definition" },
     { "include": "#enum-definition" },
@@ -18,6 +20,7 @@
     { "include": "#keywords" },
     { "include": "#types" },
     { "include": "#builtins" },
+    { "include": "#imported-access" },
     { "include": "#enum-access-doublecolon" },
     { "include": "#enum-access-dot" },
     { "include": "#member-access" },
@@ -75,6 +78,79 @@
       ]
     },
 
+    "import-declaration": {
+      "patterns": [
+        {
+          "comment": "import path/to/file, import a, b as c from file — only a keyword in front of a name at the start of a line, a variable may also be called import",
+          "begin": "^\\s*(import)\\s+(?!(?:and|or|as)\\b)(?=\\.\\./|[a-zA-Z_])",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.import.axis" }
+          },
+          "end": "$",
+          "patterns": [
+            { "include": "#comments" },
+            {
+              "comment": "from — the last one in the line, a file or a name may also be called from",
+              "begin": "\\b(from)\\s+(?=(?:\\.\\./)*[a-zA-Z_][a-zA-Z0-9_/]*\\s*(?:$|//|#))",
+              "beginCaptures": {
+                "1": { "name": "keyword.control.import.axis" }
+              },
+              "end": "$",
+              "patterns": [
+                { "include": "#comments" },
+                { "include": "#import-path" }
+              ]
+            },
+            {
+              "comment": "name as other_name",
+              "match": "\\b(as)\\s+(?=[a-zA-Z_])",
+              "captures": {
+                "1": { "name": "keyword.control.import.axis" }
+              }
+            },
+            {
+              "comment": "names in front of from",
+              "match": "\\b(?:([A-Z][a-zA-Z0-9_]*)|([a-zA-Z_][a-zA-Z0-9_]*))\\b(?=[a-zA-Z0-9_\\s,]*\\sfrom\\s+(?:\\.\\./)*[a-zA-Z_])",
+              "captures": {
+                "1": { "name": "entity.name.type.axis" },
+                "2": { "name": "entity.name.function.axis" }
+              }
+            },
+            {
+              "match": ",",
+              "name": "punctuation.separator.comma.axis"
+            },
+            { "include": "#import-path" }
+          ]
+        }
+      ]
+    },
+
+    "import-path": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.path.axis",
+          "match": "\\.\\./|/"
+        },
+        {
+          "name": "entity.name.namespace.axis",
+          "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+
+    "export-modifier": {
+      "patterns": [
+        {
+          "comment": "export in front of func, const, Name: field, Name: enum — a variable may also be called export",
+          "match": "^\\s*(export)\\s+(?=(?:func|const)\\b|[a-zA-Z_][a-zA-Z0-9_]*\\s*:\\s*(?:field|enum)\\b)",
+          "captures": {
+            "1": { "name": "keyword.control.export.axis" }
+          }
+        }
+      ]
+    },
+
     "function-definition": {
       "patterns": [
         {
@@ -113,13 +189,15 @@
           }
         },
         {
-          "comment": "update/copy modifier + param: UserType",
-          "match": "\\b(update|copy)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*([A-Z][a-zA-Z0-9_]*)\\b",
+          "comment": "update/copy modifier + param: UserType or file.UserType",
+          "match": "\\b(update|copy)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)(\\.))?([A-Z][a-zA-Z0-9_]*)\\b",
           "captures": {
             "1": { "name": "keyword.modifier.axis" },
             "2": { "name": "variable.parameter.axis" },
             "3": { "name": "punctuation.separator.type.axis" },
-            "4": { "name": "entity.name.type.axis" }
+            "4": { "name": "entity.name.namespace.axis" },
+            "5": { "name": "punctuation.accessor.axis" },
+            "6": { "name": "entity.name.type.axis" }
           }
         },
         {
@@ -132,12 +210,14 @@
           }
         },
         {
-          "comment": "param: UserType",
-          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*([A-Z][a-zA-Z0-9_]*)\\b",
+          "comment": "param: UserType or param: file.UserType",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)(\\.))?([A-Z][a-zA-Z0-9_]*)\\b",
           "captures": {
             "1": { "name": "variable.parameter.axis" },
             "2": { "name": "punctuation.separator.type.axis" },
-            "3": { "name": "entity.name.type.axis" }
+            "3": { "name": "entity.name.namespace.axis" },
+            "4": { "name": "punctuation.accessor.axis" },
+            "5": { "name": "entity.name.type.axis" }
           }
         },
         {
@@ -154,16 +234,18 @@
           }
         },
         {
-          "comment": "param: (UserType; size) — array of user type",
-          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*(\\()\\s*([A-Z][a-zA-Z0-9_]*)\\s*(;)\\s*(\\d+)\\s*(\\))",
+          "comment": "param: (UserType; size) — array of user type, also (file.UserType; size)",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*(\\()\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)(\\.))?([A-Z][a-zA-Z0-9_]*)\\s*(;)\\s*(\\d+)\\s*(\\))",
           "captures": {
             "1": { "name": "variable.parameter.axis" },
             "2": { "name": "punctuation.separator.type.axis" },
             "3": { "name": "punctuation.definition.type.begin.axis" },
-            "4": { "name": "entity.name.type.axis" },
-            "5": { "name": "punctuation.separator.semicolon.axis" },
-            "6": { "name": "constant.numeric.decimal.axis" },
-            "7": { "name": "punctuation.definition.type.end.axis" }
+            "4": { "name": "entity.name.namespace.axis" },
+            "5": { "name": "punctuation.accessor.axis" },
+            "6": { "name": "entity.name.type.axis" },
+            "7": { "name": "punctuation.separator.semicolon.axis" },
+            "8": { "name": "constant.numeric.decimal.axis" },
+            "9": { "name": "punctuation.definition.type.end.axis" }
           }
         }
       ]
@@ -209,11 +291,13 @@
           }
         },
         {
-          "comment": "-> UserType",
-          "match": "(->)\\s*([A-Z][a-zA-Z0-9_]*)\\b",
+          "comment": "-> UserType or -> file.UserType",
+          "match": "(->)\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)(\\.))?([A-Z][a-zA-Z0-9_]*)\\b",
           "captures": {
             "1": { "name": "keyword.operator.arrow.axis" },
-            "2": { "name": "entity.name.type.axis" }
+            "2": { "name": "entity.name.namespace.axis" },
+            "3": { "name": "punctuation.accessor.axis" },
+            "4": { "name": "entity.name.type.axis" }
           }
         }
       ]
@@ -262,16 +346,18 @@
           }
         },
         {
-          "comment": "name: (UserType; size) — array of user type",
-          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*(\\()\\s*([A-Z][a-zA-Z0-9_]*)\\s*(;)\\s*(\\d+)\\s*(\\))",
+          "comment": "name: (UserType; size) — array of user type, also (file.UserType; size)",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*(\\()\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)(\\.))?([A-Z][a-zA-Z0-9_]*)\\s*(;)\\s*(\\d+)\\s*(\\))",
           "captures": {
             "1": { "name": "variable.other.declaration.axis" },
             "2": { "name": "punctuation.separator.type.axis" },
             "3": { "name": "punctuation.definition.type.begin.axis" },
-            "4": { "name": "entity.name.type.axis" },
-            "5": { "name": "punctuation.separator.semicolon.axis" },
-            "6": { "name": "constant.numeric.decimal.axis" },
-            "7": { "name": "punctuation.definition.type.end.axis" }
+            "4": { "name": "entity.name.namespace.axis" },
+            "5": { "name": "punctuation.accessor.axis" },
+            "6": { "name": "entity.name.type.axis" },
+            "7": { "name": "punctuation.separator.semicolon.axis" },
+            "8": { "name": "constant.numeric.decimal.axis" },
+            "9": { "name": "punctuation.definition.type.end.axis" }
           }
         },
         {
@@ -289,12 +375,14 @@
     "variable-declaration-usertype": {
       "patterns": [
         {
-          "comment": "name: UserType = ... (capitalized type names)",
-          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*([A-Z][a-zA-Z0-9_]*)\\b(?!\\s*:)",
+          "comment": "name: UserType = ... or name: file.UserType = ... (capitalized type names)",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(:)\\s*(?:([a-zA-Z_][a-zA-Z0-9_]*)(\\.))?([A-Z][a-zA-Z0-9_]*)\\b(?!\\s*:)",
           "captures": {
             "1": { "name": "variable.other.declaration.axis" },
             "2": { "name": "punctuation.separator.type.axis" },
-            "3": { "name": "entity.name.type.axis" }
+            "3": { "name": "entity.name.namespace.axis" },
+            "4": { "name": "punctuation.accessor.axis" },
+            "5": { "name": "entity.name.type.axis" }
           }
         }
       ]
@@ -391,6 +479,33 @@
         {
           "name": "support.function.input-check.axis",
           "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)_input_failed\\s*(?=\\()"
+        }
+      ]
+    },
+
+    "imported-access": {
+      "patterns": [
+        {
+          "comment": "file.function(...) and file.Type(...)",
+          "match": "(?<![a-zA-Z0-9_.])([a-zA-Z_][a-zA-Z0-9_]*)(\\.)([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.namespace.axis" },
+            "2": { "name": "punctuation.accessor.axis" },
+            "3": { "name": "entity.name.function.call.axis" }
+          }
+        },
+        {
+          "comment": "file.Enum.Variant and file.Enum::Variant",
+          "match": "(?<![a-zA-Z0-9_.])([a-zA-Z_][a-zA-Z0-9_]*)(\\.)([A-Z][a-zA-Z0-9_]*)(?:(\\.)([A-Z][a-zA-Z0-9_]*)|(::)([a-zA-Z_][a-zA-Z0-9_]*))\\b",
+          "captures": {
+            "1": { "name": "entity.name.namespace.axis" },
+            "2": { "name": "punctuation.accessor.axis" },
+            "3": { "name": "entity.name.type.enum.axis" },
+            "4": { "name": "punctuation.accessor.axis" },
+            "5": { "name": "variable.other.enummember.axis" },
+            "6": { "name": "punctuation.accessor.double-colon.axis" },
+            "7": { "name": "variable.other.enummember.axis" }
+          }
         }
       ]
     },

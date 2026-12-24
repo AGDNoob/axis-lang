@@ -4,6 +4,24 @@
     "body": ["mode ${1|script,compile|}"],
     "description": "Program mode declaration"
   },
+  "Import File": {
+    "prefix": "import",
+    "body": ["import ${1:file}"],
+    "description": "Import a file, used as file.name"
+  },
+  "Import Names": {
+    "prefix": "importn",
+    "body": ["import ${2:name} from ${1:file}"],
+    "description": "Import single names from a file"
+  },
+  "Export Function": {
+    "prefix": "export",
+    "body": [
+      "export func ${1:name}(${2:})${3: -> ${4:i32}}:",
+      "    ${0}"
+    ],
+    "description": "Define a function that other files can import"
+  },
   "Function Definition": {
     "prefix": "func",
     "body": [

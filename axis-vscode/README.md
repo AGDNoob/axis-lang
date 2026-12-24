@@ -14,6 +14,8 @@ Syntax highlighting, snippets, IntelliSense and a built-in linter for the
 - **Labels** — `@label` on loops, plus `stop @label` / `skip @label`
 - **Type definitions** — `field`, `enum` with type name + underlying type coloring
 - **Modifiers** — `update`, `copy`, `const`, and `alias` in `y: i32 = alias x`
+- **Imports** — `import geometry`, `import Vec2 as V from shapes/circle`, `export` in front of `func`, `field` and `enum`
+- **Names from other files** — `geometry.length2(v)`, `geometry.Vec2`, `geometry.Axis.X`
 - **Cast operator** — `as` (e.g. `x as i64`)
 - **Logical operators** — `and`, `or`, `not`
 - **Built-in types** — `i8`–`i64`, `u8`–`u64`, `bool`, `str`, `ptr`, `void`
@@ -41,7 +43,8 @@ Type a prefix and press `Tab`:
 
 | Prefix | Expands to |
 | ------ | ---------- |
-| `func` | Function definition |
+| `import` / `importn` | Import a file / single names from a file |
+| `func` / `export` | Function definition / one that other files can import |
 | `main` | `func main() -> i32:` template |
 | `var` | Variable declaration with type |
 | `when` / `whene` | Conditional / if-else block |
@@ -58,7 +61,7 @@ Type a prefix and press `Tab`:
 
 Runs `axis check` in the background and surfaces errors inline, in the
 **Problems** panel, and as squiggles. Triggers on open, save, and (debounced)
-while typing.
+while typing. Errors in an imported file are also shown at its `import` line.
 
 Commands: **AXIS: Check current file**, **AXIS: Clear all diagnostics**.
 

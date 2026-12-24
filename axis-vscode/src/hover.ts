@@ -1,6 +1,31 @@
 import * as vscode from 'vscode';
 import { AXIS_SYMBOLS, KEYWORD_DOCS } from './symbols';
 
+// These are only keywords with the right text in front of and behind them, a
+// variable may also have these names.
+const CONTEXTUAL = new Map<string, { before: RegExp; after: RegExp }>([
+    // name: type = alias other
+    ['alias', {
+        before: /=\s*$/,
+        after: /^\s+(?!(?:and|or|as)\b)[A-Za-z_]/,
+    }],
+    // import file
+    ['import', {
+        before: /^\s*$/,
+        after: /^\s+(?!(?:and|or|as)\b)(?:\.\.\/|[A-Za-z_])/,
+    }],
+    // import name from file
+    ['from', {
+        before: /^\s*import\s+\w[\w\s,]*\s$/,
+        after: /^\s+(?:\.\.\/)*[A-Za-z_][\w/]*\s*(?:$|\/\/|#)/,
+    }],
+    // export func, export const Name: enum, export Name: field
+    ['export', {
+        before: /^\s*$/,
+        after: /^\s+(?:(?:func|const)\b|[A-Za-z_]\w*\s*:\s*(?:field|enum)\b)/,
+    }],
+]);
+
 export function registerHover(context: vscode.ExtensionContext): void {
     const provider: vscode.HoverProvider = {
         provideHover(document, position) {
@@ -25,14 +50,12 @@ export function registerHover(context: vscode.ExtensionContext): void {
                 return new vscode.Hover(md, range);
             }
 
-            // "alias" is only a keyword in "= alias other", a variable may also
-            // be called alias.
-            if (word === 'alias') {
+            const place = CONTEXTUAL.get(word);
+            if (place) {
                 const line = document.lineAt(range.start.line).text;
                 const before = line.slice(0, range.start.character);
                 const after = line.slice(range.end.character);
-                if (!/=\s*$/.test(before) ||
-                    !/^\s+(?!(?:and|or|as)\b)[A-Za-z_]/.test(after)) {
+                if (!place.before.test(before) || !place.after.test(after)) {
                     return undefined;
                 }
             }

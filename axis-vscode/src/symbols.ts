@@ -165,7 +165,19 @@ export const KEYWORD_DOCS: Record<string, string> = {
         'that it can change.',
     alias: 'Second name for the same variable, both share its storage. Only in a ' +
         'declaration.\n\n```axis\ny: i32 = alias x\n```',
-    as: 'Type cast expression. `x as i64` converts `x` to an `i64`.',
+    import: 'Use the exported functions, fields and enums of another file. Imports ' +
+        'stand at the top of the file, paths are relative to the folder of the file ' +
+        'and written without `.axis`.\n\n' +
+        '```axis\nimport geometry                  // used as geometry.name\n' +
+        'import ../common/text as t       // used as t.name\n' +
+        'import Vec2, area from geometry  // only these names, used as they are\n```',
+    from: 'The file that the imported names come from.\n\n' +
+        '```axis\nimport Vec2, area from geometry\n```',
+    export: 'Let other files import this function, field or enum. Everything else is ' +
+        'private to its file.\n\n' +
+        '```axis\nexport func area(w: i32, h: i32) -> i32:\n    return w * h\n```',
+    as: 'Type cast expression. `x as i64` converts `x` to an `i64`.\n\n' +
+        'In an `import` line: another name for the file or the imported name.',
     and: 'Short-circuiting logical AND.',
     or: 'Short-circuiting logical OR.',
     not: 'Logical NOT.',
