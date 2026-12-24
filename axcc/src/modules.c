@@ -101,7 +101,8 @@ static Module *load_file(Modules *ms, const char *path, const char *name,
 {
     if (ms->verbose) fprintf(stderr, "[axis] reading '%s'...\n", path);
 
-    FILE *f = fopen(path, "rb");
+    bool  from_stdin = ms->main_from_stdin && !ms->first;
+    FILE *f = from_stdin ? file_stdin() : fopen(path, "rb");
     if (!f) {
         *error = strerror(errno);
         return NULL;
@@ -109,7 +110,7 @@ static Module *load_file(Modules *ms, const char *path, const char *name,
     Module *m = ARENA_NEW(ms->arena, Module);
     m->file.path = path;
     m->file.text = file_read(ms->arena, f, &m->text_len, error);
-    fclose(f);
+    if (!from_stdin) fclose(f);
     if (!m->file.text) return NULL;
     m->name   = name;
     m->has_id = file_id(path, &m->id);

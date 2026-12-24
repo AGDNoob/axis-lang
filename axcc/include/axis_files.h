@@ -16,6 +16,9 @@
  * or NULL, then *error says why. */
 char *file_read(Arena *arena, FILE *f, size_t *len, const char **error);
 
+/* Standard input without any conversion of line breaks */
+FILE  *file_stdin(void);
+
 /* Length of the folder in front of the file name, with the separator */
 size_t path_folder_len(const char *path);
 

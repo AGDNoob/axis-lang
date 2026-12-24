@@ -35,6 +35,7 @@ typedef struct {
     Arena  *arena;
     bool    check_mode;         /* report all errors, not only the first */
     bool    check_unused;       /* report unused imports */
+    bool    main_from_stdin;    /* read the text of the main file from there */
     bool    dump_tokens;
     bool    dump_ast;
     bool    verbose;

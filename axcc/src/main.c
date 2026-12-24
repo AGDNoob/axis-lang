@@ -76,6 +76,7 @@ typedef struct {
     bool         check_dead;
     bool         check_unused;
     bool         check_all;
+    bool         check_stdin;
 } Options;
 
 /* ═════════════════════════════════════════════════════════════
@@ -113,6 +114,7 @@ static void print_usage(const char *prog) {
         "  --unused        Warn about unused variables and imports\n"
         "  --dead          Warn about dead code\n"
         "  --all           Enable all check warnings\n"
+        "  --stdin         Read the text of the file from standard input\n"
         "\n"
         "Examples:\n"
         "  %s hello.axis                    # auto-detect and run/compile\n"
@@ -189,6 +191,7 @@ static int parse_args(int argc, char **argv, Options *opts) {
         if (strcmp(arg, "--unused") == 0)      { opts->check_unused = true; continue; }
         if (strcmp(arg, "--dead") == 0)        { opts->check_dead = true; continue; }
         if (strcmp(arg, "--all") == 0)         { opts->check_all = true; continue; }
+        if (strcmp(arg, "--stdin") == 0)       { opts->check_stdin = true; continue; }
         if (strcmp(arg, "--dump-tokens") == 0) { opts->dump_tokens = true; continue; }
         if (strcmp(arg, "--dump-ast") == 0)    { opts->dump_ast = true; continue; }
         if (strcmp(arg, "--dump-ir") == 0)     { opts->dump_ir = true; continue; }
@@ -218,6 +221,10 @@ static int parse_args(int argc, char **argv, Options *opts) {
     if (opts->command != CMD_HELP && opts->command != CMD_VERSION
         && !opts->input_file) {
         fprintf(stderr, "error: no input file\n");
+        return 1;
+    }
+    if (opts->check_stdin && opts->command != CMD_CHECK) {
+        fprintf(stderr, "error: --stdin only works with 'axis check'\n");
         return 1;
     }
 
@@ -727,10 +734,11 @@ static int check_file(const char *input_path, const Options *opts) {
     /* ── Lexer, parser and imports ──────────────────────── */
     Modules modules;
     modules_init(&modules, &arena);
-    modules.check_mode   = true;
-    modules.check_unused = opts->check_unused || opts->check_all;
-    modules.dump_tokens  = opts->dump_tokens;
-    modules.dump_ast     = opts->dump_ast;
+    modules.check_mode      = true;
+    modules.main_from_stdin = opts->check_stdin;
+    modules.check_unused    = opts->check_unused || opts->check_all;
+    modules.dump_tokens     = opts->dump_tokens;
+    modules.dump_ast        = opts->dump_ast;
 
     ASTProgram *ast = modules_load(&modules, input_path);
     if (!modules.first) {

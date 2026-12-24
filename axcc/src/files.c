@@ -15,6 +15,8 @@
 
 #ifdef _WIN32
 #  include <windows.h>
+#  include <fcntl.h>
+#  include <io.h>
 #else
 #  include <dirent.h>
 #  include <sys/stat.h>
@@ -42,6 +44,14 @@ char *file_read(Arena *arena, FILE *f, size_t *len, const char **error)
     }
     free(buf);
     return text;
+}
+
+FILE *file_stdin(void)
+{
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+#endif
+    return stdin;
 }
 
 size_t path_folder_len(const char *path)
