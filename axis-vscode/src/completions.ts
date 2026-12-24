@@ -45,6 +45,8 @@ const KEYWORDS: CompletionSpec[] = [
     { label: 'compile', kind: vscode.CompletionItemKind.Value, detail: 'mode: compile' },
 ];
 
+const FILE_ENDING_RE =
+    /^\s*import\s+(?:\w[\w\s,]*\sfrom\s+)?(?:\.\.\/)*\w+(?:\/\w+)*\.\w*$/;
 const FILE_ENDING: CompletionSpec = {
     label: 'axis',
     kind: vscode.CompletionItemKind.File,
@@ -148,7 +150,7 @@ export function registerCompletions(context: vscode.ExtensionContext): void {
             }
 
             // import geometry.axis: nothing else can follow the dot
-            if (/^\s*import\s.*\w\.\w*$/.test(linePrefix)) {
+            if (FILE_ENDING_RE.test(linePrefix)) {
                 return [toItem(FILE_ENDING)];
             }
 
