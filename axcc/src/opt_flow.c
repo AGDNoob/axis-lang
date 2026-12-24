@@ -222,14 +222,14 @@ static bool is_simple_assign(IROpcode op)
     return op == IR_MOV || op == IR_LOAD_IMM;
 }
 
+static bool oper_is_temp(const IROper *op, int temp)
+{
+    return op->kind == OPER_TEMP && op->temp_id == temp;
+}
+
 static bool same_dest(const IRInstr *a, const IRInstr *b)
 {
-    if (a->dest.kind != b->dest.kind) return false;
-    switch (a->dest.kind) {
-    case OPER_TEMP:  return a->dest.temp_id == b->dest.temp_id;
-    case OPER_STACK: return a->dest.stack_off == b->dest.stack_off;
-    default: return false;
-    }
+    return a->dest.kind == OPER_TEMP && oper_is_temp(&b->dest, a->dest.temp_id);
 }
 
 static bool is_cmp_op(IROpcode op)
@@ -276,6 +276,13 @@ static void ifconv_func(IRFunc *fn)
         if (lbl2->dest.label_id != jmp->dest.label_id) continue;
         if (!same_dest(then_mov, else_mov)) continue;
 
+        /* The default is written first, so it must not overwrite the
+         * condition or the other value. */
+        if (oper_is_temp(&cmp->dest, then_mov->dest.temp_id) ||
+            oper_is_temp(&then_mov->src1, then_mov->dest.temp_id) ||
+            oper_is_temp(&else_mov->src1, then_mov->dest.temp_id))
+            continue;
+
         /* Safety: else-label must only be targeted by the jcc we're replacing.
          * If other instructions also jump to lbl1, the diamond is not isolated. */
         if (count_label_refs(fn, lbl1->dest.label_id) > 1) continue;
@@ -311,8 +318,7 @@ static void ifconv_func(IRFunc *fn)
         then_mov->op = IR_CMOV;
         then_mov->dest = default_mov.dest;
         then_mov->src1 = cmov_src_instr.src1;       /* value to move */
-        then_mov->src2.kind = OPER_TEMP;
-        then_mov->src2.temp_id = cmp->dest.temp_id; /* condition */
+        then_mov->src2 = cmp->dest;                 /* condition */
 
         /* NOP out the rest */
         jmp->op = IR_NOP;
