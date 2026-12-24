@@ -1,0 +1,6 @@
+// EXPECT: 0
+mode script
+
+Color: enum:
+    Red
+    Green

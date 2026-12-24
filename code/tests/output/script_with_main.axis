@@ -1,0 +1,11 @@
+// OUTPUT: start
+// OUTPUT: in main
+// OUTPUT: 7
+mode script
+
+func main() -> i32:
+    writeln("in main")
+    return 7
+
+writeln("start")
+writeln(main())
