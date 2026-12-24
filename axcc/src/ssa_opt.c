@@ -1322,84 +1322,6 @@ void ssa_post_peephole(IRFunc *fn)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 6 – Branch Relaxation
- *
- * Shorten or eliminate branches:
- * - JMP to the immediately following label → NOP
- * - JZ/JNZ with fallthrough to target → NOP
- * - Chain of JMP → direct target
- * ═════════════════════════════════════════════════════════════ */
-
-void ssa_branch_relax(IRFunc *fn)
-{
-    if (!fn || fn->instr_count == 0) return;
-
-    /* Build label → instruction index map */
-    int max_label = 0;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_LABEL) {
-            int lid = fn->instrs[i].dest.label_id;
-            if (lid > max_label) max_label = lid;
-        }
-    }
-
-    int *label_pos = (int *)xcalloc((size_t)(max_label + 2), sizeof(int));
-    for (int i = 0; i <= max_label; i++) label_pos[i] = -1;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_LABEL)
-            label_pos[fn->instrs[i].dest.label_id] = i;
-    }
-
-    for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
-
-        if (ins->op == IR_JMP) {
-            int target = ins->dest.label_id;
-            if (target >= 0 && target <= max_label) {
-                /* JMP to next instruction → NOP */
-                int tpos = label_pos[target];
-                if (tpos == i + 1) {
-                    ins->op = IR_NOP;
-                    continue;
-                }
-
-                /* Chain following: JMP → target is another JMP */
-                if (tpos >= 0 && tpos < fn->instr_count) {
-                    /* Look past the label for a JMP */
-                    int next = tpos + 1;
-                    if (next < fn->instr_count &&
-                        fn->instrs[next].op == IR_JMP) {
-                        ins->dest = fn->instrs[next].dest;
-                    }
-                }
-            }
-        }
-
-        /* JZ/JNZ to fallthrough → NOP */
-        if ((ins->op == IR_JZ || ins->op == IR_JNZ) &&
-            ins->dest.kind == OPER_LABEL) {
-            int target = ins->dest.label_id;
-            if (target >= 0 && target <= max_label &&
-                label_pos[target] == i + 1) {
-                ins->op = IR_NOP;
-            }
-        }
-    }
-
-    free(label_pos);
-
-    /* Compact NOPs */
-    int w = 0;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op != IR_NOP) {
-            if (w != i) fn->instrs[w] = fn->instrs[i];
-            w++;
-        }
-    }
-    fn->instr_count = w;
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Tier 6 – Post-RA Scheduling
  *
  * Final instruction reordering after register allocation to
@@ -1491,17 +1413,20 @@ void ssa_post_schedule(IRFunc *fn)
 /* ═════════════════════════════════════════════════════════════
  * Top-level Pipeline – ssa_optimize()
  *
- * O0:  opt_dce only (main.c does not call this)
+ * O0:  opt_clean_jumps only (main.c does not call this)
  * O1, O2, O3, Os:  everything below; they differ in how much is inlined
  * ═════════════════════════════════════════════════════════════ */
 
-static void ssa_optimize_func(IRFunc *fn, Arena *arena, bool verbose)
+static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
+                              bool verbose)
 {
     if (fn->instr_count == 0) return;
     if (verbose)
         fprintf(stderr, "[ssa] optimizing '%s' (%d instrs)...\n",
                 fn->name ? fn->name : "<top level>", fn->instr_count);
 
+    opt_clean_jumps(fn, true);
+    opt_invert_loops(fn, level);
     opt_vars_to_temps(fn);
 
     SSAFunc sf;
@@ -1527,23 +1452,23 @@ static void ssa_optimize_func(IRFunc *fn, Arena *arena, bool verbose)
         fprintf(stderr, "[ssa]   done: %d instrs after SSA\n", fn->instr_count);
 }
 
+static void clean_jumps(IRProgram *ir)
+{
+    for (int fi = 0; fi < ir->func_count; fi++)
+        opt_clean_jumps(&ir->funcs[fi], false);
+}
+
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
 {
-    /* ── Pre-SSA flat-IR passes ────────────────────────── */
-    opt_dce(ir);
-
-    /* Inlining operates on flat IR before SSA construction */
+    /* Inlining and tail calls work on flat IR before SSA construction */
+    clean_jumps(ir);
     if (verbose) fprintf(stderr, "[ssa] inlining (pre-SSA)...\n");
     opt_inline(ir, level);
-    opt_dce(ir);
-
-    /* Convert self-recursive calls to loops */
     if (verbose) fprintf(stderr, "[ssa] tail-call optimization...\n");
     opt_tail_call(ir);
 
     for (int fi = 0; fi < ir->func_count; fi++)
-        ssa_optimize_func(&ir->funcs[fi], arena, verbose);
-    ssa_optimize_func(&ir->top_level, arena, verbose);
+        ssa_optimize_func(&ir->funcs[fi], level, arena, verbose);
 
     /* ── Post-SSA flat-IR passes ──────────────────────── */
     if (verbose) fprintf(stderr, "[ssa] post-SSA flat-IR passes...\n");
@@ -1557,44 +1482,28 @@ void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
     opt_loadstore_elim(ir);
     opt_copyprop(ir);
 
-    opt_jump_thread(ir);
-    opt_simplify_cfg(ir);
+    clean_jumps(ir);
     opt_if_convert(ir);
-    opt_dce(ir);
-    opt_vrp(ir);
-    opt_loadstore_elim(ir);
-    opt_copyprop(ir);
-
-    opt_loop_invert(ir);
     opt_loadstore_elim(ir);
     opt_copyprop(ir);
 
     opt_rie(ir);
     opt_dead_store(ir);
     opt_sink(ir);
-    opt_dce(ir);
 
     /* Second round: catch cascading optimization opportunities */
     opt_constfold(ir);
     opt_copyprop(ir);
     opt_peephole(ir);
-    opt_simplify_cfg(ir);
-    opt_dce(ir);
 
     if (verbose) fprintf(stderr, "[ssa] final passes...\n");
     for (int fi = 0; fi < ir->func_count; fi++) {
-        IRFunc *fn = &ir->funcs[fi];
-        ssa_post_peephole(fn);
-        ssa_branch_relax(fn);
-        ssa_post_schedule(fn);
-    }
-    if (ir->top_level.instr_count > 0) {
-        ssa_post_peephole(&ir->top_level);
-        ssa_branch_relax(&ir->top_level);
+        ssa_post_peephole(&ir->funcs[fi]);
+        ssa_post_schedule(&ir->funcs[fi]);
     }
 
     /* Final cleanup */
-    opt_dce(ir);
+    clean_jumps(ir);
 
     if (verbose) fprintf(stderr, "[ssa] optimization complete\n");
 }

@@ -2,7 +2,7 @@
  * axis_opt.h – Flat-IR optimization passes for the AXIS compiler.
  *
  * These complement the SSA-level passes declared in axis_ssa.h.
- * opt_dce always runs, everything else from -O1 on.
+ * opt_clean_jumps always runs, everything else from -O1 on.
  */
 #ifndef AXIS_OPT_H
 #define AXIS_OPT_H
@@ -10,17 +10,12 @@
 #include "axis_ir.h"
 
 /* ═════════════════════════════════════════════════════════════
- * Dead Code Elimination
+ * Jumps (opt_jumps.c)
  * ═════════════════════════════════════════════════════════════ */
 
-/*
- * opt_dce – Remove unreachable instructions from every function.
- *
- * Instructions following an unconditional IR_JMP, IR_RET, or
- * IR_RET_VOID are eliminated until the next IR_LABEL is reached
- * (since a label may be a jump target from elsewhere).
- */
-void opt_dce(IRProgram *ir);
+/* Remove needless jumps and code that is never reached.  keep_loops: jumps to
+ * the "jmp top" of a loop stay, so that every loop keeps its own end. */
+void opt_clean_jumps(IRFunc *fn, bool keep_loops);
 
 /* ═════════════════════════════════════════════════════════════
  * Constant Folding & Propagation
@@ -90,20 +85,6 @@ void opt_peephole(IRProgram *ir);
 void opt_copyprop(IRProgram *ir);
 
 /* ═════════════════════════════════════════════════════════════
- * Loop Inversion
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_loop_invert – Convert top-test loops to bottom-test form.
- *
- * Transforms: LABEL top → [cond] → JZ/JNZ exit → [body] → JMP top
- * Into:       [guard_cond] → JZ/JNZ exit → LABEL top → [body] → [cond] → inv_branch top
- *
- * Eliminates the unconditional JMP from the hot loop path.
- */
-void opt_loop_invert(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
  * Redundant Instruction Elimination
  * ═════════════════════════════════════════════════════════════ */
 
@@ -141,18 +122,6 @@ void opt_dead_store(IRProgram *ir);
 void opt_tail_call(IRProgram *ir);
 
 /* ═════════════════════════════════════════════════════════════
- * Jump Threading
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_jump_thread – Thread jumps through intermediate blocks.
- *
- * When a JMP/JZ/JNZ targets a label followed only by another JMP,
- * redirect to the final target. Follows chains up to 8 hops.
- */
-void opt_jump_thread(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
  * If-Conversion (CMOV)
  * ═════════════════════════════════════════════════════════════ */
 
@@ -163,18 +132,6 @@ void opt_jump_thread(IRProgram *ir);
  * Converted to: CMP → MOV default → CMOV alternate, cond
  */
 void opt_if_convert(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * CFG Simplification
- * ═════════════════════════════════════════════════════════════ */
-
-/*
- * opt_simplify_cfg – Simplify the control-flow graph.
- *
- * Removes redundant JMP-to-next-label, merges consecutive labels,
- * and eliminates empty basic blocks.
- */
-void opt_simplify_cfg(IRProgram *ir);
 
 /* ═════════════════════════════════════════════════════════════
  * Reassociation
@@ -192,7 +149,6 @@ void opt_reassociate(IRProgram *ir);
 /* ── New GCC -O1 equivalent passes ────────────────────────── */
 void opt_fwdprop(IRProgram *ir);
 void opt_sink(IRProgram *ir);
-void opt_vrp(IRProgram *ir);
 
 /* ═════════════════════════════════════════════════════════════
  * Memory accesses (opt_alias.c)

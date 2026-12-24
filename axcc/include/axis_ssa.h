@@ -26,7 +26,7 @@
  * ═════════════════════════════════════════════════════════════ */
 
 typedef enum {
-    OPT_O0,    /* No SSA, only opt_dce                            */
+    OPT_O0,    /* No SSA, only opt_clean_jumps                    */
     OPT_O1,    /* SSA, inlining and flat-IR passes                */
     OPT_O2,    /* Same as O1 with more inlining                   */
     OPT_O3,    /* Same as O1 with even more inlining              */
@@ -246,7 +246,6 @@ void ssa_insn_schedule(SSAFunc *sf);
 void ssa_post_peephole(IRFunc *fn);
 
 /* Branch Relaxation: shorten branches where possible */
-void ssa_branch_relax(IRFunc *fn);
 
 /* Post-RA Scheduling: reduce stalls after register assignment */
 void ssa_post_schedule(IRFunc *fn);
@@ -259,6 +258,10 @@ void ssa_post_schedule(IRFunc *fn);
  * level allows, and drop the functions that main does not need.  Works on the
  * flat IR (opt_inline.c). */
 void opt_inline(IRProgram *ir, OptLevel level);
+
+/* Loops test their condition at the end, and once before the first iteration
+ * (opt_loop.c).  Works before SSA construction only. */
+void opt_invert_loops(IRFunc *fn, OptLevel level);
 
 /* Run the complete SSA optimization pipeline on an IRProgram.
  * OptLevel decides how much is inlined. */

@@ -2,14 +2,24 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* ═════════════════════════════════════════════════════════════
- * Dead Code Elimination
- *
- * Walk each function's instruction list.  When we encounter an
- * unconditional terminator (IR_JMP, IR_RET, IR_RET_VOID), mark
- * all subsequent instructions as dead until we see an IR_LABEL
- * (which could be a branch target).  Then compact the array.
- * ═════════════════════════════════════════════════════════════ */
+/* Does the opcode only compute a value from its operands? */
+bool is_pure_op(IROpcode op)
+{
+    switch (op) {
+    case IR_MOV: case IR_LOAD_IMM: case IR_LOAD_STR:
+    case IR_ADD: case IR_SUB: case IR_MUL: case IR_MULHI:
+    case IR_DIV: case IR_MOD:
+    case IR_NEG: case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR:
+    case IR_SHL: case IR_SHR:
+    case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT: case IR_CMP_LE:
+    case IR_CMP_GT: case IR_CMP_GE:
+    case IR_LOG_NOT: case IR_LEA: case IR_CMOV:
+    case IR_SEXT: case IR_ZEXT: case IR_TRUNC:
+        return true;
+    default:
+        return false;
+    }
+}
 
 int *opt_count_uses(const IRFunc *fn)
 {
@@ -35,49 +45,6 @@ int *opt_count_defs(const IRFunc *fn)
             defs[ins->dest.temp_id]++;
     }
     return defs;
-}
-
-static void dce_func(IRFunc *fn)
-{
-    if (fn->instr_count == 0) return;
-
-    /* Mark dead instructions by setting op = IR_NOP */
-    bool dead = false;
-    for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
-
-        if (dead) {
-            if (ins->op == IR_LABEL) {
-                dead = false;       /* label is reachable from a branch */
-            } else {
-                ins->op = IR_NOP;   /* unreachable — kill it */
-            }
-        }
-
-        /* Check if this instruction is an unconditional terminator */
-        if (ins->op == IR_JMP || ins->op == IR_RET || ins->op == IR_RET_VOID) {
-            dead = true;
-        }
-    }
-
-    /* Compact: remove NOP instructions */
-    int w = 0;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op != IR_NOP) {
-            if (w != i) fn->instrs[w] = fn->instrs[i];
-            w++;
-        }
-    }
-    fn->instr_count = w;
-}
-
-void opt_dce(IRProgram *ir)
-{
-    for (int i = 0; i < ir->func_count; i++)
-        dce_func(&ir->funcs[i]);
-
-    if (ir->top_level.instr_count > 0)
-        dce_func(&ir->top_level);
 }
 
 /* ═════════════════════════════════════════════════════════════

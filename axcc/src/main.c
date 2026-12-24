@@ -541,10 +541,11 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     /* ── Optimization passes (compile mode only) ──────── */
     if (ast->mode == MODE_COMPILE) {
         if (opts->opt_level == OPT_O0) {
-            /* O0: minimal – only DCE for correctness */
+            /* O0: no needless jumps and no unreachable code */
             if (opts->verbose)
                 fprintf(stderr, "[axis] -O0: minimal passes\n");
-            opt_dce(&ir);
+            for (int i = 0; i < ir.func_count; i++)
+                opt_clean_jumps(&ir.funcs[i], false);
         } else {
             /* O1+: full SSA pipeline */
             if (opts->verbose)

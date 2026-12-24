@@ -1,245 +1,184 @@
+/*
+ * opt_loop.c – Loops with their condition at the end.
+ */
+
+#include "axis_ssa.h"
 #include "axis_opt.h"
 #include <string.h>
 #include <stdlib.h>
 
-/* Does the opcode only compute a value from its operands? */
-bool is_pure_op(IROpcode op)
-{
-    switch (op) {
-    case IR_MOV: case IR_LOAD_IMM: case IR_LOAD_STR:
-    case IR_ADD: case IR_SUB: case IR_MUL: case IR_MULHI:
-    case IR_DIV: case IR_MOD:
-    case IR_NEG: case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR:
-    case IR_SHL: case IR_SHR:
-    case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT: case IR_CMP_LE:
-    case IR_CMP_GT: case IR_CMP_GE:
-    case IR_LOG_NOT: case IR_LEA: case IR_CMOV:
-    case IR_SEXT: case IR_ZEXT: case IR_TRUNC:
-        return true;
-    default:
-        return false;
-    }
-}
-
 /* ═════════════════════════════════════════════════════════════
  * Loop Inversion
  *
- * Transforms top-test loops into bottom-test form:
- *   LABEL top → [cond] → JZ/JNZ exit → [body] → JMP top → LABEL exit
- * becomes:
- *   [cond_guard] → JZ/JNZ exit → LABEL top → [body] → [cond] → inverted_branch top → LABEL exit
+ *     top:                             top:
+ *        condition                        condition
+ *        jump to exit if false            jump to exit if false
+ *        body                          before:
+ *        jmp top                       body:
+ *     exit:                               body
+ *                                      latch:
+ *                                         condition
+ *                                         jump to body if true
+ *                                      exit:
  *
- * This eliminates the unconditional JMP from the hot loop.
+ * An iteration has one jump less.  The first condition often has a known result
+ * and goes away, and "before" is a place that only runs if the loop does, where
+ * calculations from inside of the loop can move to.
+ *
+ * The condition is everything from the top to the jump out of the loop.  It may
+ * have several of these jumps to the same exit ("a and b"), and jumps to the
+ * start of the body ("a or b"), but nothing else can jump into it.
  * ═════════════════════════════════════════════════════════════ */
 
-static void loop_invert_func(IRFunc *fn)
+typedef struct {
+    const IRFunc *fn;
+    int     *label_at;      /* label → its instruction */
+    int     *loop_end;      /* label → the last jump back to it, or -1 */
+    int     *moved_to;      /* label → where jumps to it have to go now */
+    int      label_count;   /* labels of the function; new ones have none of these */
+    int      next_label;
+    int      max_condition; /* instructions */
+    IRInstr *out;
+    int      count, cap;
+} Loops;
+
+static bool is_jump(IROpcode op)
 {
-    if (fn->instr_count < 4) return;
-
-    int max_label = func_max_label(fn);
-    if (max_label < 0) return;
-
-    int label_cap = max_label + 2;
-    int *label_pos = (int *)xmalloc((size_t)label_cap * sizeof(int));
-    for (int i = 0; i <= max_label; i++) label_pos[i] = -1;
-    for (int i = 0; i < fn->instr_count; i++) {
-        if (fn->instrs[i].op == IR_LABEL)
-            label_pos[fn->instrs[i].dest.label_id] = i;
-    }
-
-    bool changed = true;
-    while (changed) {
-        changed = false;
-
-        /* Rebuild label_pos after each transformation */
-        if (max_label + 2 > label_cap) {
-            label_cap = max_label + 2;
-            label_pos = (int *)xrealloc(label_pos, (size_t)label_cap * sizeof(int));
-        }
-        for (int i = 0; i <= max_label; i++) label_pos[i] = -1;
-        for (int i = 0; i < fn->instr_count; i++) {
-            if (fn->instrs[i].op == IR_LABEL) {
-                int lid = fn->instrs[i].dest.label_id;
-                if (lid >= 0 && lid <= max_label)
-                    label_pos[lid] = i;
-            }
-        }
-
-        for (int i = fn->instr_count - 1; i >= 0; i--) {
-            /* Find unconditional back-edge: JMP to earlier label */
-            if (fn->instrs[i].op != IR_JMP) continue;
-            int target_lid = fn->instrs[i].dest.label_id;
-            if (target_lid < 0 || target_lid > max_label) continue;
-            int header = label_pos[target_lid];
-            if (header < 0 || header >= i) continue;
-
-            /* Find condition block: instrs from header+1 to first JZ/JNZ */
-            int cond_start = header + 1;
-            int cond_branch = -1;
-            for (int j = cond_start; j < i; j++) {
-                if (fn->instrs[j].op == IR_JZ || fn->instrs[j].op == IR_JNZ) {
-                    cond_branch = j;
-                    break;
-                }
-                /* If we hit a label or unconditional jump before
-                 * finding the condition branch, this isn't a simple loop */
-                if (fn->instrs[j].op == IR_LABEL || fn->instrs[j].op == IR_JMP)
-                    break;
-            }
-            if (cond_branch < 0) continue;
-
-            /* Only invert top-tested loops with JZ exit branch.
-             * JNZ means "continue" (not "exit"), e.g. outer-latch jnz L0
-             * which is not a loop header pattern we can safely invert. */
-            if (fn->instrs[cond_branch].op != IR_JZ) continue;
-
-            int exit_lid = fn->instrs[cond_branch].dest.label_id;
-
-            /* Exit label must be OUTSIDE the loop body [header..i].
-             * If it is inside (e.g. a 'when' conditional in a repeat loop),
-             * this is not a while-loop pattern — skip it. */
-            if (exit_lid >= 0 && exit_lid <= max_label) {
-                int exit_pos = label_pos[exit_lid];
-                if (exit_pos >= header && exit_pos <= i) continue;
-            }
-
-            /* A jump to the header from outside the loop still has to test
-             * the condition, which moves away from there. */
-            bool outside_jump = false;
-            for (int j = 0; j < fn->instr_count; j++) {
-                IROpcode op = fn->instrs[j].op;
-                if ((j < header || j > i) &&
-                    (op == IR_JMP || op == IR_JZ || op == IR_JNZ) &&
-                    fn->instrs[j].dest.label_id == target_lid)
-                    outside_jump = true;
-            }
-            if (outside_jump) continue;
-
-            /* Check if exit label is directly after the back-edge JMP */
-            bool need_exit_jmp = true;
-            if (i + 1 < fn->instr_count && fn->instrs[i + 1].op == IR_LABEL
-                && fn->instrs[i + 1].dest.label_id == exit_lid)
-                need_exit_jmp = false;
-
-            int cond_len = cond_branch - cond_start + 1; /* includes the JZ/JNZ */
-            if (cond_len <= 0 || cond_len > 16) continue; /* sanity limit */
-
-            int body_start = cond_branch + 1;
-            int body_end   = i - 1;
-            int body_len   = body_end - body_start + 1;
-
-            /* Check for inner jumps to header (continue/skip) */
-            bool has_inner_continue = false;
-            for (int j = body_start; j <= body_end; j++) {
-                IRInstr *ins = &fn->instrs[j];
-                if ((ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ)
-                    && ins->dest.label_id == target_lid) {
-                    has_inner_continue = true;
-                    break;
-                }
-            }
-
-            /* ── Build the bottom condition (original temps, inverted branch) ── */
-            IRInstr *bottom = (IRInstr *)xmalloc((size_t)cond_len * sizeof(IRInstr));
-            for (int j = 0; j < cond_len; j++)
-                bottom[j] = fn->instrs[cond_start + j];
-            /* Invert branch and retarget to loop header */
-            IRInstr *bot_branch = &bottom[cond_len - 1];
-            bot_branch->op = (bot_branch->op == IR_JZ) ? IR_JNZ : IR_JZ;
-            bot_branch->dest.label_id = target_lid; /* jump back to top */
-
-            /* ── Reassemble instruction stream ──
-             * Original: [pre] LABEL_top [cond] JZ/JNZ_exit [body] JMP_top [...]
-             * New:      [pre] [cond] JZ/JNZ_exit LABEL_top [body] [bottom_cond] inv_branch_top [jmp_exit?] [...]
-             *
-             * Both copies of the condition set the same temps, because the
-             * body and the code after the loop may use them.
-             */
-
-            int new_count = fn->instr_count + cond_len - 1
-                            + (need_exit_jmp ? 1 : 0)
-                            + (has_inner_continue ? 1 : 0);
-
-            int new_cap = new_count + 4;
-            IRInstr *out = (IRInstr *)xmalloc((size_t)new_cap * sizeof(IRInstr));
-            int nc = 0;
-
-            /* [pre]: everything before header label */
-            for (int j = 0; j < header; j++)
-                out[nc++] = fn->instrs[j];
-
-            /* [guard]: the condition before the first iteration */
-            memcpy(&out[nc], &fn->instrs[cond_start],
-                   (size_t)cond_len * sizeof(IRInstr));
-            nc += cond_len;
-
-            /* LABEL_top (header label, kept) */
-            out[nc++] = fn->instrs[header];
-
-            /* [body]: instructions from after original cond to before JMP */
-            if (body_len > 0) {
-                memcpy(&out[nc], &fn->instrs[body_start],
-                       (size_t)body_len * sizeof(IRInstr));
-                /* Retarget inner continues (jumps to header) to latch */
-                if (has_inner_continue) {
-                    int latch_lid = ++max_label;
-                    for (int j = nc; j < nc + body_len; j++) {
-                        if ((out[j].op == IR_JMP || out[j].op == IR_JZ
-                             || out[j].op == IR_JNZ)
-                            && out[j].dest.label_id == target_lid) {
-                            out[j].dest.label_id = latch_lid;
-                        }
-                    }
-                    nc += body_len;
-                    /* Insert latch label before bottom condition */
-                    memset(&out[nc], 0, sizeof(IRInstr));
-                    out[nc].op = IR_LABEL;
-                    out[nc].dest.kind = OPER_LABEL;
-                    out[nc].dest.label_id = latch_lid;
-                    nc++;
-                } else {
-                    nc += body_len;
-                }
-            }
-
-            /* [bottom condition]: cond instrs + inverted branch */
-            memcpy(&out[nc], bottom, (size_t)cond_len * sizeof(IRInstr));
-            nc += cond_len;
-
-            /* If exit label not right after JMP, add JMP to exit */
-            if (need_exit_jmp) {
-                memset(&out[nc], 0, sizeof(IRInstr));
-                out[nc].op = IR_JMP;
-                out[nc].dest.kind = OPER_LABEL;
-                out[nc].dest.label_id = exit_lid;
-                out[nc].loc = fn->instrs[i].loc;
-                nc++;
-            }
-
-            /* Everything after the back-edge JMP */
-            for (int j = i + 1; j < fn->instr_count; j++)
-                out[nc++] = fn->instrs[j];
-
-            free(bottom);
-            /* Note: fn->instrs may be arena-allocated, so don't free it.
-             * The arena will reclaim the memory at program exit. */
-
-            fn->instrs      = out;
-            fn->instr_count  = nc;
-            fn->instr_cap    = new_cap;
-
-            changed = true;
-            break; /* restart scan with updated instruction stream */
-        }
-    }
-
-    free(label_pos);
+    return op == IR_JMP || op == IR_JZ || op == IR_JNZ;
 }
 
-void opt_loop_invert(IRProgram *ir)
+static void add(Loops *l, IRInstr ins)
 {
-    for (int i = 0; i < ir->func_count; i++)
-        loop_invert_func(&ir->funcs[i]);
-    if (ir->top_level.instr_count > 0)
-        loop_invert_func(&ir->top_level);
+    if (l->count == l->cap) {
+        l->cap = l->cap * 2 + 64;
+        l->out = (IRInstr *)xrealloc(l->out, (size_t)l->cap * sizeof(IRInstr));
+    }
+    if (is_jump(ins.op) && ins.dest.label_id < l->label_count)
+        ins.dest.label_id = l->moved_to[ins.dest.label_id];
+    l->out[l->count++] = ins;
+}
+
+static void add_range(Loops *l, int start, int end)
+{
+    for (int i = start; i < end; i++) add(l, l->fn->instrs[i]);
+}
+
+static void add_label(Loops *l, int label, SrcLoc loc)
+{
+    add(l, (IRInstr){ .op = IR_LABEL, .loc = loc,
+                      .dest = { .kind = OPER_LABEL, .label_id = label } });
+}
+
+/* The last jump of the condition of the loop from top to end, or -1 */
+static int find_condition(const Loops *l, int top, int end)
+{
+    int last = -1, body = -1;
+    for (int i = top + 1; i < end && i - top <= l->max_condition; i++) {
+        const IRInstr *ins = &l->fn->instrs[i];
+        if (ins->op == IR_LABEL || ins->op == IR_JMP || ins->op == IR_RET ||
+            ins->op == IR_RET_VOID)
+            break;
+        if (!is_jump(ins->op)) continue;
+
+        int at = l->label_at[ins->dest.label_id];
+        if (at >= top && at <= end) {
+            if (at <= i || (body >= 0 && at != body)) break;
+            body = at;
+        } else {
+            if (last >= 0 && ins->dest.label_id != l->fn->instrs[last].dest.label_id)
+                break;
+            if (body < 0 || body == i + 1) last = i;
+        }
+    }
+    return last;
+}
+
+static void add_code(Loops *l, int start, int end);
+
+static void add_loop(Loops *l, int top, int cond, int end)
+{
+    const IRInstr *code = l->fn->instrs;
+    SrcLoc loc = code[top].loc;
+    int top_label = code[top].dest.label_id;
+    int before = l->next_label++, body = l->next_label++, latch = l->next_label++;
+
+    /* Does the condition jump to the start of the body? */
+    int start = -1, start_moved_to = -1, top_moved_to = l->moved_to[top_label];
+    for (int i = top + 1; i <= cond; i++)
+        if (is_jump(code[i].op) && l->label_at[code[i].dest.label_id] == cond + 1)
+            start = code[i].dest.label_id;
+    if (start >= 0) start_moved_to = l->moved_to[start];
+
+    add(l, code[top]);                          /* others may jump to it */
+    if (start >= 0) l->moved_to[start] = before;
+    add_range(l, top + 1, cond + 1);
+    add_label(l, before, loc);
+    add_label(l, body, loc);
+
+    if (start >= 0) l->moved_to[start] = body;
+    l->moved_to[top_label] = latch;
+    add_code(l, cond + 1, end);
+
+    add_label(l, latch, loc);
+    add_range(l, top + 1, cond);
+    IRInstr back = code[cond];
+    back.op = back.op == IR_JZ ? IR_JNZ : IR_JZ;
+    back.dest.label_id = body;
+    add(l, back);
+    IRInstr leave = code[end];
+    leave.dest = code[cond].dest;
+    add(l, leave);
+
+    l->moved_to[top_label] = top_moved_to;
+    if (start >= 0) l->moved_to[start] = start_moved_to;
+}
+
+static void add_code(Loops *l, int start, int end)
+{
+    for (int i = start; i < end; i++) {
+        const IRInstr *ins = &l->fn->instrs[i];
+        int loop_end = ins->op == IR_LABEL ? l->loop_end[ins->dest.label_id] : -1;
+        if (loop_end >= 0 && loop_end < end && l->fn->instrs[loop_end].op == IR_JMP) {
+            int cond = find_condition(l, i, loop_end);
+            if (cond >= 0) {
+                add_loop(l, i, cond, loop_end);
+                i = loop_end;
+                continue;
+            }
+        }
+        add(l, *ins);
+    }
+}
+
+void opt_invert_loops(IRFunc *fn, OptLevel level)
+{
+    int   labels = func_max_label(fn) + 1;
+    Loops l = { .fn = fn, .label_count = labels, .next_label = labels,
+                .max_condition = level == OPT_Os ? 8 : 24 };
+    size_t size = ((size_t)labels + 1) * sizeof(int);
+    l.label_at = (int *)xmalloc(size);
+    l.loop_end = (int *)xmalloc(size);
+    l.moved_to = (int *)xmalloc(size);
+
+    bool found = false;
+    for (int i = 0; i < labels; i++) { l.loop_end[i] = -1; l.moved_to[i] = i; }
+    for (int i = 0; i < fn->instr_count; i++)
+        if (fn->instrs[i].op == IR_LABEL) l.label_at[fn->instrs[i].dest.label_id] = i;
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (is_jump(ins->op) && l.label_at[ins->dest.label_id] < i) {
+            l.loop_end[ins->dest.label_id] = i;
+            found = true;
+        }
+    }
+
+    if (found) {
+        add_code(&l, 0, fn->instr_count);
+        fn->instrs = l.out;
+        fn->instr_count = l.count;
+        fn->instr_cap   = l.cap;
+    }
+    free(l.label_at);
+    free(l.loop_end);
+    free(l.moved_to);
 }

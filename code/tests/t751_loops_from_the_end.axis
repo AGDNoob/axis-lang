@@ -1,0 +1,115 @@
+// INPUT: 0
+// OUTPUT: 3710
+// OUTPUT: 86752
+// OUTPUT: 5
+// OUTPUT: 5
+// OUTPUT: 0
+// OUTPUT: 1906
+// OUTPUT: 4509
+// OUTPUT: 100
+// OUTPUT: 403
+// OUTPUT: 605
+// OUTPUT: 807
+// OUTPUT: 4
+// OUTPUT: 12
+// OUTPUT: 16412
+// OUTPUT: 12506
+// OUTPUT: 0
+// OUTPUT: 0
+// OUTPUT: 9
+mode compile
+
+// Loops test their condition at the end of an iteration, and once before the
+// first one: loops that never run, skip and stop, conditions with several
+// parts, conditions with calls, and loops in loops
+func under(update asked: i32, n: i32, limit: i32) -> bool:
+    asked += 1
+    return n < limit
+
+func count(from: i32, to: i32) -> i32:
+    n: i32 = 0
+    i: i32 = from
+    while i < to:
+        i += 1
+        when i % 3 == 0:
+            skip
+        when i > 50:
+            stop
+        n += i
+    return n * 100 + i
+
+func pairs(limit: i32) -> i32:
+    found: i32 = 0
+    i: i32 = 0
+    while i < limit and found < 40:
+        j: i32 = 0
+        while j < i or j < 2:
+            j += 1
+            when j == 5:
+                skip
+            when (i + j) % 7 == 0:
+                stop
+            found += j
+        i += 1
+    return found * 100 + i
+
+func calls(limit: i32) -> i32:
+    asked: i32 = 0
+    n: i32 = 0
+    while under(asked, n, limit) and n != 7 or n == 2:
+        n += 1
+    return asked * 100 + n
+
+func forever(limit: i32) -> i32:
+    n: i32 = 0
+    repeat:
+        repeat:
+            n += 1
+            when n % 4 == 0:
+                stop
+        when n > limit:
+            stop
+    return n
+
+func ranges(from: i32, to: i32, step: i32) -> i32:
+    sum: i32 = 0
+    rounds: i32 = 0
+    for i in range(from, to, step):
+        rounds += 1
+        when i == 3:
+            skip
+        for j in range(i, i + 3):
+            when j == 9:
+                stop
+            sum += j
+    return sum * 100 + rounds
+
+func main() -> i32:
+    zero: i32 = input()
+    writeln(count(zero, 10))
+    writeln(count(zero, 100))
+    writeln(count(5, zero))
+    writeln(count(5, 5))
+    writeln(pairs(zero))
+    writeln(pairs(6))
+    writeln(pairs(60))
+    writeln(calls(zero))
+    writeln(calls(2))
+    writeln(calls(5))
+    writeln(calls(50))
+    writeln(forever(zero))
+    writeln(forever(9))
+    writeln(ranges(zero, 12, 1))
+    writeln(ranges(12, zero, 0 - 2))
+    writeln(ranges(zero, 0, 1))
+    writeln(ranges(zero, 0 - 5, 3))
+    // The bounds are known: the first test has a known result
+    never: i32 = 0
+    for i in range(5, 5):
+        never += 1
+    k: i32 = 9
+    while k < 3:
+        never += 1
+        k += 1
+    writeln(never * 10 + k)
+    return 0
