@@ -216,7 +216,6 @@ void opt_reassociate(IRProgram *ir);
 typedef struct {
     int *temp_reg;       /* array[temp_count]: physical reg or REG_SPILLED */
     int  temp_count;
-    int  spill_count;    /* number of temps that were spilled */
     bool callee_used[16]; /* which callee-saved regs are actually used */
 } RegAlloc;
 

@@ -2283,17 +2283,22 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
     /* â”€â”€ Register allocation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
     opt_regalloc(&ctx->cur_ra, fn, ctx->arena);
 
-    /* Build spill_map: maps temp_id â†’ compact spill slot index.
-     * Only spilled temps get a slot; register-allocated temps get -1. */
+    /* Give every spilled temp a stack slot.  Temps that the optimizer
+     * removed are marked as spilled too, but must not take up a slot. */
+    int spill_slots = 0;
     {
         int tc = ctx->cur_ra.temp_count;
         ctx->spill_map = (int *)arena_alloc(ctx->arena, tc * sizeof(int));
-        int slot = 0;
-        for (int t = 0; t < tc; t++) {
-            if (ctx->cur_ra.temp_reg[t] == REG_SPILLED)
-                ctx->spill_map[t] = slot++;
-            else
-                ctx->spill_map[t] = -1;
+        for (int t = 0; t < tc; t++) ctx->spill_map[t] = -1;
+        for (int i = 0; i < fn->instr_count; i++) {
+            const IRInstr *ins = &fn->instrs[i];
+            const IROper *ops[] = { &ins->dest, &ins->src1, &ins->src2 };
+            for (int k = 0; k < 3; k++) {
+                if (ops[k]->kind != OPER_TEMP) continue;
+                int t = ops[k]->temp_id;
+                if (ctx->cur_ra.temp_reg[t] == REG_SPILLED && ctx->spill_map[t] < 0)
+                    ctx->spill_map[t] = spill_slots++;
+            }
         }
     }
 
@@ -2313,8 +2318,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
      *
      * Only SPILLED temps need stack slots; register-allocated temps skip. */
     ctx->var_area_size = fn->stack_size;
-    int spill_count = ctx->cur_ra.spill_count;
-    int temps_space = spill_count * 8;
+    int temps_space = spill_slots * 8;
 
     /* Scan instructions to find maximum call-site allocation needed.
      * AXIS callees store params to their own frame (not the caller's
