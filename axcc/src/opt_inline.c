@@ -418,6 +418,7 @@ static void inline_calls(Inliner *in, int f)
             callee->frame_user = f;
             frame += AXIS_ALIGN(callee->fn->stack_size, 16);
             callee->frame_shift = frame - AXIS_ALIGN(callee->fn->stack_size, 16);
+            ir_append_objects(fn, callee->fn, callee->frame_shift);
         }
     }
 
