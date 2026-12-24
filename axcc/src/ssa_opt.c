@@ -950,6 +950,39 @@ void ssa_inline(IRProgram *ir, int passes)
  * Move them to the loop preheader.
  * ═════════════════════════════════════════════════════════════ */
 
+/* Mark the blocks of the loop with header h: everything that can reach a jump
+ * back to h without leaving through h.  Returns the block before the loop,
+ * or -1 if there is none or more than one. */
+static int collect_loop(const SSAFunc *sf, int h, bool *in_loop, int *body,
+                        int *body_count)
+{
+    const SSABlock *hdr = &sf->blocks[h];
+    int before = -1, before_count = 0, n = 0;
+
+    in_loop[h] = true;
+    body[n++] = h;
+    for (int p = 0; p < hdr->pred_count; p++) {
+        int pred = hdr->preds[p];
+        if (dominates(sf, h, pred)) {
+            if (!in_loop[pred]) { in_loop[pred] = true; body[n++] = pred; }
+        } else {
+            before = pred;
+            before_count++;
+        }
+    }
+    for (int i = 1; i < n; i++) {
+        const SSABlock *blk = &sf->blocks[body[i]];
+        for (int p = 0; p < blk->pred_count; p++) {
+            int pred = blk->preds[p];
+            if (in_loop[pred] || !dominates(sf, h, pred)) continue;
+            in_loop[pred] = true;
+            body[n++] = pred;
+        }
+    }
+    *body_count = n;
+    return before_count == 1 ? before : -1;
+}
+
 void ssa_licm(SSAFunc *sf)
 {
     IRFunc *fn = sf->ir_func;
@@ -960,34 +993,12 @@ void ssa_licm(SSAFunc *sf)
     for (int h = 0; h < sf->block_count; h++) {
         if (!sf->blocks[h].is_loop_header) continue;
 
-        /* Find the preheader: a predecessor of the header that is NOT
-         * in the loop.  If there is none we cannot hoist. */
-        int preheader = -1;
-        {
-            SSABlock *hdr = &sf->blocks[h];
-            for (int pi = 0; pi < hdr->pred_count; pi++) {
-                int p = hdr->preds[pi];
-                if (sf->blocks[p].loop_header != h && p != h) {
-                    preheader = p;
-                    break;
-                }
-            }
-        }
-        if (preheader < 0) continue;
-
-        /* Collect blocks in this loop (loop_header == h) */
         bool *in_loop = (bool *)xcalloc((size_t)sf->block_count, sizeof(bool));
         int *body = (int *)xmalloc((size_t)sf->block_count * sizeof(int));
         int body_count = 0;
-
-        for (int b = 0; b < sf->block_count; b++) {
-            if (sf->blocks[b].loop_header == h || b == h) {
-                body[body_count++] = b;
-                in_loop[b] = true;
-            }
-        }
-
-        if (body_count == 0) { free(body); free(in_loop); continue; }
+        int preheader = collect_loop(sf, h, in_loop, body, &body_count);
+        free(in_loop);
+        if (preheader < 0) { free(body); continue; }
 
         /* Find definitions in the loop */
         bool *def_in_loop = (bool *)xcalloc((size_t)tc, sizeof(bool));
@@ -1048,7 +1059,6 @@ void ssa_licm(SSAFunc *sf)
         if (hoist_count == 0) {
             free(hoist_indices);
             free(body);
-            free(in_loop);
             free(def_in_loop);
             continue;
         }
@@ -1062,7 +1072,7 @@ void ssa_licm(SSAFunc *sf)
          * end of the preheader block (before its terminator), and NOP them
          * out of the loop body. */
         int new_cap = fn->instr_count + hoist_count + 4;
-        IRInstr *new_instrs = (IRInstr *)xmalloc(
+        IRInstr *new_instrs = (IRInstr *)arena_alloc(sf->arena,
             (size_t)new_cap * sizeof(IRInstr));
 
         /* Find insertion point: just before the preheader's last instruction
@@ -1079,80 +1089,36 @@ void ssa_licm(SSAFunc *sf)
         }
 
         int nc = 0;
-        /* Map: old instruction index → new instruction index (for blocks) */
-        int *idx_map = (int *)xmalloc((size_t)fn->instr_count * sizeof(int));
-
-        for (int i = 0; i < fn->instr_count; i++) {
+        for (int i = 0; i <= fn->instr_count; i++) {
             if (i == insert_before) {
-                /* Insert all hoisted instructions here */
                 for (int k = 0; k < hoist_count; k++)
                     new_instrs[nc++] = fn->instrs[hoist_indices[k]];
             }
-            if (is_hoisted[i]) {
-                /* Replace original with NOP */
-                idx_map[i] = nc;
-                IRInstr nop_ins = {0};
-                nop_ins.op = IR_NOP;
-                new_instrs[nc++] = nop_ins;
-            } else {
-                idx_map[i] = nc;
-                new_instrs[nc++] = fn->instrs[i];
-            }
-        }
-        /* Handle case where insert_before == instr_count (no terminator) */
-        if (insert_before == fn->instr_count) {
-            for (int k = 0; k < hoist_count; k++)
-                new_instrs[nc++] = fn->instrs[hoist_indices[k]];
+            if (i == fn->instr_count) break;
+            new_instrs[nc] = fn->instrs[i];
+            if (is_hoisted[i]) new_instrs[nc] = (IRInstr){ .op = IR_NOP };
+            nc++;
         }
 
-        /* Update all block boundaries */
+        /* Everything from the insertion point on moved down.  The hoisted
+         * instructions belong to the preheader, not to its neighbours. */
         for (int b = 0; b < sf->block_count; b++) {
             SSABlock *blk = &sf->blocks[b];
-            int old_start = blk->instr_start;
-            int old_end   = blk->instr_end;
-
-            /* Map start: find new index of the old start instruction */
-            if (old_start < fn->instr_count)
-                blk->instr_start = idx_map[old_start];
-            else
-                blk->instr_start = nc;
-
-            /* Map end: if old_end == old instr_count, use nc;
-             * otherwise use the mapped index of old_end */
-            if (old_end < fn->instr_count)
-                blk->instr_end = idx_map[old_end];
-            else
-                blk->instr_end = nc;
-        }
-
-        /* The preheader block grew — its end must include the hoisted instrs.
-         * The hoisted instructions were inserted at idx_map[insert_before]
-         * (or at nc if insert_before == fn->instr_count), so the preheader's
-         * new end is the old end + hoist_count. Recalculate properly: */
-        {
-            int old_ph_end = ph_blk->instr_end;
-            /* The preheader now contains hoist_count extra instrs */
-            /* Since we inserted BEFORE the terminator, and the terminator
-             * got shifted by hoist_count, the block end also shifts. */
-            /* Actually, idx_map already shifted the end correctly for
-             * blocks AFTER the insertion point. But the preheader's end
-             * was mapped from its old end, which was already past the
-             * insertion point, so it's already correct. We just need to
-             * verify the preheader's end includes the hoisted instrs. */
-            (void)old_ph_end;
-            /* idx_map[old_ph_end] already points past the hoisted instrs
-             * and the terminator, so ph_blk->instr_end is correct. */
+            if (blk->instr_start > insert_before ||
+                (blk->instr_start == insert_before && b != preheader))
+                blk->instr_start += hoist_count;
+            if (blk->instr_end > insert_before ||
+                (blk->instr_end == insert_before && b == preheader))
+                blk->instr_end += hoist_count;
         }
 
         fn->instrs     = new_instrs;
         fn->instr_count = nc;
         fn->instr_cap   = new_cap;
 
-        free(idx_map);
         free(is_hoisted);
         free(hoist_indices);
         free(body);
-        free(in_loop);
         free(def_in_loop);
     }
 }
