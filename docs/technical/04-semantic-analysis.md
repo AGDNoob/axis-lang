@@ -14,6 +14,12 @@ The analyzer runs five passes over the AST:
 
 ![Semantic analysis passes — Registration → Analysis](img/semantic-passes.svg)
 
+## Programs with Several Files
+
+The analyzer always sees one program. Before it starts, the module loader has merged all files and has replaced every name from another file by its unique name, such as `geometry.Vec2` (see [Architecture](01-architecture.md#programs-with-several-files)). So the symbol tables need no rules for imports, and two private functions with the same name in different files do not clash.
+
+The analyzer only needs the files for its messages: every function, field and enum knows its source file. Names from another file are shown with their file, as in `Arg 1 to 'geometry.length2': expected geometry.Vec2, got i32`. In an error inside of `geometry.axis` itself, the prefix is left out.
+
 ## Type System
 
 Defined in `axis_common.h`:

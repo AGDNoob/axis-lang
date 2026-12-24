@@ -72,6 +72,18 @@ From lowest to highest:
 - **Fields** (`ASTFieldDef`): Named struct type with members and optional default values
 - **Enums** (`ASTEnumDef`): Named enum with variants, optional explicit values, optional underlying type
 
+### Imports and Exports
+
+- **Imports** (`ASTImport`): Path as written, the name used in this file, and for `import a, b from file` a list of names (`ASTImportName`)
+
+`import` lines stand after `mode` and before all other code. The parser only stores them and does not open any file. This is the job of the module loader (see [Architecture](01-architecture.md#programs-with-several-files)).
+
+`export` in front of a function, field or enum sets `is_exported` in its AST node.
+
+`import`, `export` and `from` are not keywords of the lexer. The parser recognizes them by the word that follows, similar to `alias`, so variables and functions with these names keep working.
+
+A type, a call and an enum access with `::` store the file that is written in front of them: `geometry.Vec2`, `geometry.length2(v)`, `geometry.Axis::X`. The parser cannot tell `geometry.Axis.X` from the member of a variable, so this becomes a `FIELD_ACCESS`. The module loader finds out what it is.
+
 ## Block Parsing
 
 Blocks are delimited by `INDENT`/`DEDENT` tokens from the lexer. The parser expects:
