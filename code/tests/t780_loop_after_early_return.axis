@@ -1,0 +1,24 @@
+// INPUT: 1
+// INPUT: 0
+// OUTPUT: 5
+// OUTPUT: 9
+// OUTPUT: 7
+// The loop starts with "if (condition) return", which the first round can
+// decide before registers are saved.  Later rounds must not jump back there.
+mode compile
+
+func search(a: i32, b: i32) -> i32:
+    when a != 0:
+        repeat:
+            when b == 3:
+                return 9
+            x: i32 = input()
+            when x == 0:
+                return 5
+    return 7
+
+func main() -> i32:
+    writeln(search(1, 5))
+    writeln(search(1, 3))
+    writeln(search(0, 3))
+    return 0

@@ -1928,24 +1928,27 @@ static bool is_early_return(const Gen *g, int i)
            (ins->op == IR_RET && is_early_value(g, &ins->src1));
 }
 
-/* Is there a label between two instructions that more than 'known' jumps use? */
+/* Is there a label between two instructions that jumps lead to?  One jump to
+ * the label 'known' does not count. */
 static bool is_entered(const Gen *g, int from, int to, int known)
 {
-    for (int l = from; l < to; l++)
-        if (g->fn->instrs[l].op == IR_LABEL &&
-            g->jumps_to[g->fn->instrs[l].dest.label_id] > known)
-            return true;
+    for (int l = from; l < to; l++) {
+        if (g->fn->instrs[l].op != IR_LABEL) continue;
+        int label = g->fn->instrs[l].dest.label_id;
+        if (g->jumps_to[label] > (label == known)) return true;
+    }
     return false;
 }
 
 /* If the code from 'start' on is "if (condition) return value;" with nothing
  * but parameters and constants, write it.  Returns where the rest starts, or
- * 'start' if it is something else. */
-static int emit_early_return(Gen *g, int start)
+ * 'start' if it is something else.  *skipped is the label after the return that
+ * was written before, whose jump is gone, or -1. */
+static int emit_early_return(Gen *g, int start, int *skipped)
 {
     const IRFunc *fn = g->fn;
     int compare = next_code(g, start);
-    if (compare >= fn->instr_count || is_entered(g, start, compare, start > 0))
+    if (compare >= fn->instr_count || is_entered(g, start, compare, *skipped))
         return start;
     const IRInstr *cmp = &fn->instrs[compare];
     int i = compare;
@@ -1962,13 +1965,13 @@ static int emit_early_return(Gen *g, int start)
     }
     const IRInstr *branch = &fn->instrs[i];
     if ((branch->op != IR_JZ && branch->op != IR_JNZ) || g->info[i].part >= 0 ||
-        is_entered(g, compare, i, 0))
+        is_entered(g, compare, i, -1))
         return start;
 
     /* The return comes right after the jump, or the jump leads to it */
     int  ret = next_code(g, i + 1), rest;
     bool if_jump = false;
-    if (is_early_return(g, ret) && !is_entered(g, i + 1, ret, 0) &&
+    if (is_early_return(g, ret) && !is_entered(g, i + 1, ret, -1) &&
         falls_into(g, ret, branch->dest.label_id)) {
         rest = ret + 1;
     } else {
@@ -2004,6 +2007,7 @@ static int emit_early_return(Gen *g, int start)
     emit_epilogue(g);
     set_label(g->ctx, label, g->cb->len);
 
+    *skipped = if_jump ? -1 : branch->dest.label_id;
     g->saved_count = saved;
     g->frame_size  = frame;
     for (int e = 0; e < g->entry_count; e++) {
@@ -2305,8 +2309,9 @@ static void emit_body(Gen *g, const bool *loop_head)
     /* Calls that return at once do not need to save registers */
     int start = 0;
     if (g->ctx->opt_level > 0 && (g->saved_count > 0 || g->frame_size > 0)) {
+        int skipped = -1;
         for (int round = 0, next; round < 4; round++, start = next) {
-            next = emit_early_return(g, start);
+            next = emit_early_return(g, start, &skipped);
             if (next == start) break;
         }
     }
