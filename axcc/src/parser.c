@@ -136,17 +136,21 @@ static bool at_import(Parser *p)
         if (peek(p, 2)->type != TOK_IDENT) return true;
         /* A member of a variable called import, or import .shapes.circle */
         const Token *t = next;
-        while (t->type == TOK_DOT && t[1].type == TOK_IDENT) t += 2;
+        while (t->type == TOK_DOT || t->type == TOK_IDENT ||
+               t->type == TOK_SLASH || t->type == TOK_AS) t++;
         return next->start > cur(p)->start + cur(p)->length &&
                (t->type == TOK_NEWLINE || t->type == TOK_EOF);
     }
     if (next->type == TOK_STAR)
         return at_name(p, 2, "from") || peek(p, 2)->type == TOK_AS;
-    /* import (a, b) from file.axis */
-    if (next->type == TOK_LPAREN || next->type == TOK_LBRACE) {
+    if (next->type == TOK_LBRACE) return true;
+    /* A variable called import cannot exist before the first line of code */
+    if (next->type == TOK_NEWLINE || next->type == TOK_EOF ||
+        next->type == TOK_LBRACKET)
+        return !p->seen_code;
+    if (next->type == TOK_LPAREN) {     /* import (a, b) from file.axis */
         int i = 2;
         while (peek(p, i) && peek(p, i)->type != TOK_RPAREN &&
-               peek(p, i)->type != TOK_RBRACE &&
                peek(p, i)->type != TOK_NEWLINE)
             i++;
         return at_name(p, i + 1, "from") &&
@@ -1664,7 +1668,7 @@ static ASTImport *parse_import(Parser *p)
         parse_error(p, "'*' does not exist, list the names: "
                        "import a, b from file.axis");
 
-    if (match2(p, TOK_LPAREN, TOK_LBRACE))
+    if (match2(p, TOK_LPAREN, TOK_LBRACE) || match(p, TOK_LBRACKET))
         parse_error(p, "write the names without brackets: "
                        "import a, b from file.axis");
 

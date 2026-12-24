@@ -371,9 +371,10 @@ def test_check_import_lines(f):
             'import = f("a\\n") \\ 2\nwriteln(import)\n')
     f.axis("check", "main.axis").expect(1, "", "line 5\n", "unexpected character: ", "1 error found")
     # a wrong line does not make the imports below it wrong
-    f.write("main.axis", "mode script\nimport .geometry.axis\nimport {number} from geometry.axis\n"
-            "import shapes/circle.axis\nwriteln(circle.number())\n")
-    f.axis("check", "main.axis").expect(1, "", "2 errors found")
+    for line in ("import .geometry.axis", "import .shapes/circle.axis as c", "import {number} from geometry.axis",
+                 "import {number}", "import [number] from geometry.axis", "import", "import ?"):
+        f.write("main.axis", f"mode script\n{line}\nimport shapes/circle.axis\nwriteln(circle.number())\n")
+        f.axis("check", "main.axis").expect(1, "", "line 2\n", "1 error found")
 
 
 def test_check_library_with_type_main(f):
