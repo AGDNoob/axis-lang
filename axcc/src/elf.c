@@ -779,7 +779,8 @@ int elf_write(ELFCtx *ctx, const X64Ctx *x64)
     sb_free(&sb1);
 
     /* ── Compute layout ──────────────────────────────────────── */
-    uint32_t text_off  = ELF_EHDR_SIZE + 2 * ELF_PHDR_SIZE;  /* 176 = 0xB0 */
+    /* The code generator aligns loops from here on */
+    uint32_t text_off  = AXIS_ALIGN(ELF_EHDR_SIZE + 2 * ELF_PHDR_SIZE, 64);
     uint32_t text_size = (uint32_t)user_code_len + (uint32_t)stubs_size;
     uint64_t text_va   = ELF_BASE_VA + text_off;
 
@@ -874,7 +875,7 @@ int elf_write(ELFCtx *ctx, const X64Ctx *x64)
     pos += sizeof(ph_data);
 
     /* ── .text section data (at text_off) ────────────────────── */
-    /* pos should be at text_off = 0xB0; zero-padding already from calloc */
+    /* zero-padding up to text_off already from calloc */
     memcpy(ctx->buf + text_off, x64_mut.code.data, (size_t)user_code_len);
     memcpy(ctx->buf + text_off + user_code_len, sb.data, (size_t)sb.len);
 

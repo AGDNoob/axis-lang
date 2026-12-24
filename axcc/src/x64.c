@@ -50,9 +50,14 @@ typedef struct {
     int  size;
     int  label;             /* jump target, or -1 for an alignment */
     int  cc;                /* condition, or -1 for a plain jump */
-    bool is_short, stay_long;
+    bool is_short;
+    int  loop_end;          /* alignment: the last jump back to it, or -1 */
     int  new_pos, new_size;
 } Fixup;
+
+/* The processor reads code in pieces of this size.  A short loop runs faster if
+ * it is not spread over two of them. */
+#define CODE_LINE 64
 
 /* Parameter on the stack of the caller that can stay there */
 typedef struct {
@@ -157,7 +162,7 @@ static void add_fixup(Gen *g, int size, int label, int cc)
         g->fixups = (Fixup *)xrealloc(g->fixups, (size_t)g->fixup_cap *
                                                  sizeof(Fixup));
     }
-    Fixup f = { g->cb->len, size, label, cc, false, false, 0, 0 };
+    Fixup f = { g->cb->len, size, label, cc, false, -1, 0, 0 };
     g->fixups[g->fixup_count++] = f;
 }
 
@@ -173,12 +178,18 @@ static void emit_branch(Gen *g, CondCode cc, int label)
     asm_jcc(g->cb, cc);
 }
 
-/* Continue at a multiple of 'alignment' */
+/* -O2 and -O3, but -Os does not want to be larger */
+static bool aligns_code(const X64Ctx *ctx)
+{
+    return ctx->opt_level == 2 || ctx->opt_level == 3;
+}
+
+/* Continue at a multiple of 'alignment'.  How much is needed for that turns out
+ * at the end, so take as much as it can be. */
 static void emit_align(Gen *g, int alignment)
 {
-    int size = -g->cb->len & (alignment - 1);
-    add_fixup(g, size, -1, alignment);
-    asm_nop(g->cb, size);
+    add_fixup(g, CODE_LINE - 1, -1, alignment);
+    asm_nop(g->cb, CODE_LINE - 1);
 }
 
 static void emit_call(Gen *g, const char *name)
@@ -186,18 +197,60 @@ static void emit_call(Gen *g, const char *name)
     add_reloc(g->ctx, RELOC_REL32, asm_call(g->cb), name, 0);
 }
 
-/* Where does an offset end up after changing the size of all fixups? */
-static int moved_offset(const Gen *g, int offset)
+/* The last fixup before an offset, or -1 */
+static int fixup_before(const Gen *g, int offset)
 {
-    int lo = 0, hi = g->fixup_count;        /* the last fixup before it */
+    int lo = 0, hi = g->fixup_count;
     while (lo < hi) {
         int mid = lo + (hi - lo) / 2;
         if (g->fixups[mid].pos < offset) lo = mid + 1;
         else                             hi = mid;
     }
-    if (lo == 0) return offset;
-    const Fixup *f = &g->fixups[lo - 1];
+    return lo - 1;
+}
+
+/* Where does an offset end up after changing the size of all fixups? */
+static int moved_offset(const Gen *g, int offset)
+{
+    int i = fixup_before(g, offset);
+    if (i < 0) return offset;
+    const Fixup *f = &g->fixups[i];
     return offset - (f->pos + f->size) + f->new_pos + f->new_size;
+}
+
+/* Find the end of each loop with an alignment in front */
+static void find_loop_ends(Gen *g)
+{
+    for (int i = 0; i < g->fixup_count; i++) {
+        const Fixup *jump = &g->fixups[i];
+        if (jump->label < 0) continue;
+        int target = g->ctx->label_offsets[jump->label];
+        int k = target < jump->pos ? fixup_before(g, target) : -1;
+        if (k >= 0 && g->fixups[k].label < 0 &&
+            g->fixups[k].pos + g->fixups[k].size == target)
+            g->fixups[k].loop_end = i;
+    }
+}
+
+static int jump_size(const Fixup *f) { return f->is_short ? 2 : f->size; }
+
+/* The size of alignment k: up to the next multiple, but if the loop behind it
+ * fits into one line, so far that it does not begin in one and end in the next */
+static int align_size(const Gen *g, int k)
+{
+    const Fixup *f = &g->fixups[k];
+    int size = -f->new_pos & (f->cc - 1);
+    if (f->loop_end < 0) return size;
+
+    const Fixup *end = &g->fixups[f->loop_end];
+    int loop = end->pos + end->size - (f->pos + f->size);
+    for (int i = k + 1; i <= f->loop_end; i++) {
+        if (g->fixups[i].label < 0) return size;        /* a loop inside */
+        loop -= g->fixups[i].size - jump_size(&g->fixups[i]);
+    }
+    int lines = AXIS_ALIGN(loop, CODE_LINE);
+    while ((f->new_pos + size) % CODE_LINE + loop > lines) size += f->cc;
+    return size;
 }
 
 static void place_fixups(Gen *g)
@@ -206,8 +259,7 @@ static void place_fixups(Gen *g)
     for (int i = 0; i < g->fixup_count; i++) {
         Fixup *f = &g->fixups[i];
         f->new_pos  = f->pos - shift;
-        f->new_size = f->label < 0 ? -f->new_pos & (f->cc - 1)
-                    : f->is_short  ? 2 : f->size;
+        f->new_size = f->label < 0 ? align_size(g, i) : jump_size(f);
         shift = f->pos + f->size - (f->new_pos + f->new_size);
     }
 }
@@ -224,6 +276,7 @@ static bool in_short_range(const Gen *g, const Fixup *f)
 static void relax_jumps(Gen *g)
 {
     bool changed = true;
+    find_loop_ends(g);
     place_fixups(g);
     for (int round = 0; changed && round < 4; round++) {
         changed = false;
@@ -2285,7 +2338,7 @@ static void emit_body(Gen *g, const bool *loop_head)
                 set_label(g->ctx, g->label_after[i], g->cb->len);
             continue;
         }
-        if (g->ctx->opt_level >= 2 && ins->op == IR_LABEL &&
+        if (aligns_code(g->ctx) && ins->op == IR_LABEL &&
             loop_head[ins->dest.label_id])
             emit_align(g, 16);
         gen_instr(g, i);
@@ -2316,7 +2369,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
         ctx->funcs = (X64Func *)xrealloc(ctx->funcs, (size_t)ctx->func_cap *
                                                      sizeof(X64Func));
     }
-    if (ctx->opt_level >= 2)
+    if (aligns_code(ctx))
         asm_nop(&ctx->code, -ctx->code.len & 15);
 
     Arena arena;
