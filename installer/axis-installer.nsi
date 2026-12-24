@@ -105,7 +105,7 @@ Section "AXIS Compiler" SecMain
     FileWrite $0 "echo   analysis, x86-64 code generation, PE/ELF emission -- is 100%%$\r$\n"
     FileWrite $0 "echo   handwritten by a single person.$\r$\n"
     FileWrite $0 "echo.$\r$\n"
-    FileWrite $0 "echo   While AXCC has been extensively tested (26 test cases covering$\r$\n"
+    FileWrite $0 "echo   While AXCC has been extensively tested (470 test cases covering$\r$\n"
     FileWrite $0 "echo   all language features), you may still encounter bugs.$\r$\n"
     FileWrite $0 "echo.$\r$\n"
     FileWrite $0 "echo   If you find a bug, please open an issue on GitHub:$\r$\n"
@@ -155,8 +155,10 @@ Section "AXIS Compiler" SecMain
         SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
     ${EndIf}
 
-    ; ── Always open welcome terminal ─────────────────────────
-    Exec '"cmd.exe" /K "$INSTDIR\welcome.bat"'
+    ; ── Open welcome terminal (not with /S) ──────────────────
+    ${IfNot} ${Silent}
+        Exec '"cmd.exe" /K "$INSTDIR\welcome.bat"'
+    ${EndIf}
 
 SectionEnd
 
