@@ -453,7 +453,7 @@ static void find_defs_and_uses(SSAFunc *sf, BlockList *defs, BlockList *uses)
     }
 }
 
-static void add_phi(SSAFunc *sf, int b, int temp)
+SSAPhi *ssa_add_phi(SSAFunc *sf, int b, int temp)
 {
     SSABlock *blk = &sf->blocks[b];
     size_t size = (size_t)blk->pred_count * sizeof(int);
@@ -463,6 +463,7 @@ static void add_phi(SSAFunc *sf, int b, int temp)
     phi.args       = (int *)arena_alloc(sf->arena, size);
     memset(phi.args, 0xFF, size);                      /* -1: no value */
     phi_array_push(&blk->phis, &blk->phi_count, &blk->phi_cap, phi, sf->arena);
+    return &blk->phis[blk->phi_count - 1];
 }
 
 static void insert_phis(SSAFunc *sf)
@@ -509,7 +510,7 @@ static void insert_phis(SSAFunc *sf)
                 int y = blk->dom_frontier[f];
                 if (has_phi[y] == t || live_in[y] != t) continue;
                 has_phi[y] = t;
-                add_phi(sf, y, t);
+                ssa_add_phi(sf, y, t);
                 if (is_def[y] != t) worklist[count++] = y;
             }
         }

@@ -983,6 +983,7 @@ static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
     ssa_adce(&sf);
 
     ssa_licm(&sf);
+    ssa_reduce_steps(&sf);
     ssa_expand_mul(&sf);
     ssa_place(&sf);
 

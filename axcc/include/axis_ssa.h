@@ -153,6 +153,10 @@ void ssa_construct(SSAFunc *sf, IRFunc *fn, Arena *arena);
 /* Does every way to block b lead through block a? */
 bool ssa_dominates(const SSAFunc *sf, int a, int b);
 
+/* Add a phi to block b whose dest and arguments are not set yet.  temp: the
+ * variable that it stands for. */
+SSAPhi *ssa_add_phi(SSAFunc *sf, int b, int temp);
+
 /* Destroy SSA form: deconstruct phis into copies, flatten back
  * to linear IR.  After this call, fn->instrs is updated. */
 void ssa_destruct(SSAFunc *sf);
@@ -259,6 +263,10 @@ bool ssa_in_loop(const SSALoops *ls, int block, int l);
 
 /* Calculate what is the same in every iteration before the loop (ssa_loop.c) */
 void ssa_licm(SSAFunc *sf);
+
+/* A multiplication of a loop variable becomes a variable of its own that grows
+ * with it (ssa_steps.c) */
+void ssa_reduce_steps(SSAFunc *sf);
 
 /* ═════════════════════════════════════════════════════════════
  * Tier 4 – Lowering

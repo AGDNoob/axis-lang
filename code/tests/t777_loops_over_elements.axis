@@ -1,0 +1,174 @@
+// INPUT: 1
+// OUTPUT: 0
+// OUTPUT: 141498784
+// OUTPUT: 732626702
+// OUTPUT: -1391670007
+// OUTPUT: -2093642308
+// OUTPUT: 15260
+// OUTPUT: 0
+// OUTPUT: 70000000007
+// OUTPUT: -1
+// OUTPUT: 97
+// OUTPUT: 234
+// OUTPUT: 1092
+// OUTPUT: 7000000000
+// OUTPUT: -1099977832
+// OUTPUT: -1485665725
+// OUTPUT: 1767807314
+mode compile
+
+// Products of loop variables, and indices with a part that stays the same
+T: field:
+    a: i32
+    b: (i32; 7)
+    c: i64
+
+func product(n: i32, factor: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = 0
+    while i < n:
+        sum = sum * 3 + i * 1000003
+        sum = sum ^ (i * factor)
+        i += 1
+    return sum
+
+// The products do not fit into 32 bits
+func too_large(start: i32, n: i32) -> i32:
+    i: i32 = start
+    count: i32 = 0
+    sum: i32 = 0
+    while count < n:
+        sum = sum * 5 + i * 123456789
+        i += 1000000007
+        count += 1
+    return sum
+
+func down(n: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = n
+    while i > 0:
+        sum = sum * 2 + i * 7
+        i -= 3
+    return sum
+
+func wide(n: i64) -> i64:
+    sum: i64 = 0
+    i: i64 = -2
+    while i < n:
+        sum = sum + i * 10000000001
+        i += 1
+    return sum
+
+// The value of the last iteration is needed afterwards
+func after(n: i32) -> i32:
+    last: i32 = -1
+    i: i32 = 0
+    while i < n:
+        last = i * 11 + n
+        i += 1
+    return last
+
+func only_sometimes(n: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = 0
+    while i < n:
+        when i % 3 == 1:
+            i += 2
+            skip
+        sum += i * 13
+        when sum > 1000:
+            stop
+        i += 1
+    return sum
+
+func table(n: i32) -> i32:
+    a: ((i32; 7); 5)
+    b: ((i32; 5); 7)
+    list: (T; 4)
+    i: i32 = 0
+    j: i32 = 0
+    while i < 5:
+        j = 0
+        while j < 7:
+            a[i][j] = i * 10 + j * n
+            b[j][i] = a[i][j] - 20
+            j += 1
+        i += 1
+    i = 0
+    while i < 4:
+        list[i].a = i
+        list[i].c = 7000000000
+        j = 0
+        while j < 7:
+            list[i].b[j] = a[i][j] * 2
+            j += 1
+        i += 1
+    sum: i32 = 0
+    i = 0
+    while i < 5:
+        j = 0
+        while j < 5:
+            cell: i32 = 0
+            k: i32 = 0
+            while k < 7:
+                cell += a[i][k] * b[k][j]
+                k += 1
+            sum = sum * 7 + cell
+            j += 1
+        i += 1
+    i = 0
+    while i < 4:
+        j = 1
+        while j < 7:
+            list[i].b[j] = list[i].b[j - 1] + list[i].b[j]
+            j += 1
+        sum = sum * 5 + list[i].b[6] + list[i].a
+        i += 1
+    writeln(list[2].c)
+    // An index that starts below zero
+    k: i32 = -3
+    while k < 4:
+        sum = sum * 3 + a[n][k + 3 * n]
+        k += 1
+    return sum
+
+func bytes(n: i32) -> i32:
+    a: ((u8; 9); 6)
+    i: i32 = 0
+    while i < 6:
+        j: i32 = 0
+        while j < 9:
+            a[i][j] = 250
+            a[i][j] += 1
+            j += n
+        i += 1
+    sum: i32 = 0
+    i = 0
+    while i < 6:
+        j: i32 = i
+        while j < 9:
+            x: i32 = copy a[i][j] as i32
+            sum = sum * 3 + x
+            j += 2
+        i += 1
+    return sum
+
+func main() -> i32:
+    one: i32 = input()
+    writeln(product(0 * one, 9))
+    writeln(product(20 * one, 77))
+    writeln(product(20 * one, -2147483647 - one))
+    writeln(too_large(one, 9))
+    writeln(too_large(-2000000000 * one, 9))
+    writeln(down(20 * one))
+    writeln(down(-one))
+    big: i64 = copy one as i64
+    writeln(wide(big * 5))
+    writeln(after(0 * one))
+    writeln(after(9 * one))
+    writeln(only_sometimes(12 * one))
+    writeln(only_sometimes(100 * one))
+    writeln(table(one))
+    writeln(bytes(one))
+    writeln(bytes(one * 2))
+    return 0
