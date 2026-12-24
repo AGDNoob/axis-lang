@@ -9,7 +9,7 @@ on:
 
 jobs:
   # ============================================================
-  # Linux: full build + 1500-test suite (300 tests x 5 opt levels)
+  # Linux: full build + all tests at every optimization level
   # ============================================================
   linux-build-test:
     name: Linux build & test (${{ matrix.cc }})
@@ -37,13 +37,32 @@ jobs:
         run: ./axis --version || ./axis -v || true
 
       - name: Run full test suite (O0..Os)
-        run: bash .github/scripts/run_tests.sh
+        run: python3 .github/scripts/run_tests.py
 
   # ============================================================
-  # Windows: build axcc with MinGW (smoke only — emits ELF, can't run natively)
+  # Linux: the same tests with a compiler that stops at memory
+  # errors and undefined behaviour in its own code
   # ============================================================
-  windows-build:
-    name: Windows build (MinGW)
+  linux-sanitizers:
+    name: Linux tests with sanitizers
+    runs-on: ubuntu-latest
+    env:
+      ASAN_OPTIONS: detect_leaks=0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build axcc
+        working-directory: axcc
+        run: make -j$(nproc) CFLAGS="-std=c11 -g -O1 -Iinclude -fsanitize=address,undefined -fno-sanitize-recover=all"
+
+      - name: Run full test suite (O0..Os)
+        run: python3 .github/scripts/run_tests.py
+
+  # ============================================================
+  # Windows: full build with MinGW + all tests as real .exe files
+  # ============================================================
+  windows-build-test:
+    name: Windows build & test (MinGW)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,7 +80,11 @@ jobs:
           mingw32-make CC=gcc SHELL=cmd
           dir axis.exe
 
-      - name: Smoke test (compile sample to ELF)
+      - name: Run full test suite (O0..Os)
+        shell: cmd
+        run: python .github\scripts\run_tests.py
+
+      - name: Smoke test (cross-compile a sample to ELF)
         shell: cmd
         working-directory: axcc
         run: |
