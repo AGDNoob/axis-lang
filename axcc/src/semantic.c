@@ -1744,6 +1744,12 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
         /* Treat explicit "void" the same as omitted return type */
         if (fs->return_type && strcmp(fs->return_type, "void") == 0)
             fs->return_type = NULL;
+        if (prog->mode == MODE_COMPILE && strcmp(fn->name, "main") == 0) {
+            if (fn->param_count > 0)
+                sem_error(s, fn->loc, "'main' cannot have parameters");
+            if (fs->return_type && strcmp(fs->return_type, "str") == 0)
+                sem_error(s, fn->loc, "'main' must return an integer");
+        }
         if (fs->return_type) {
             check_type_node(s, fn->return_type, fn->loc);
             if (!is_scalar_type(fs->return_type) &&
