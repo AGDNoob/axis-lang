@@ -730,6 +730,7 @@ static void detect_loops(SSAFunc *sf)
                 int wl = 0;
                 while (wl < body_count) {
                     int node = loop_body[wl++];
+                    if (node == target) continue;   /* a loop of one block */
                     SSABlock *nb = &sf->blocks[node];
                     for (int p = 0; p < nb->pred_count; p++) {
                         int pred = nb->preds[p];
