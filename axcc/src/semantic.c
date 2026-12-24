@@ -50,6 +50,15 @@ static void sem_error(Semantic *s, SrcLoc loc,
     exit(1);
 }
 
+static void sem_warning(Semantic *s, SrcLoc loc, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    diag_reportv(DIAG_WARNING, s->filename, s->source, loc.line, loc.col,
+                 fmt, ap);
+    va_end(ap);
+}
+
 /* ═════════════════════════════════════════════════════════════
  * Type helpers
  * ═════════════════════════════════════════════════════════════ */
@@ -142,8 +151,7 @@ static void exit_scope(Semantic *s)
     if (s->check_unused) {
         for (Symbol *sym = s->current_scope->symbols; sym; sym = sym->next) {
             if (!sym->used && !sym->is_param) {
-                diag_report(DIAG_WARNING, s->filename, s->source,
-                            sym->def_loc.line, sym->def_loc.col,
+                sem_warning(s, sym->def_loc,
                             "unused variable '%s'", sym->name);
             }
         }
@@ -330,8 +338,7 @@ static const char *coerce_literal(Semantic *s, ASTExpr *expr,
         /* integer literal (or -N) → target integer type */
         if (is_integer_type(to)) {
             if (!literal_fits(s, expr, to))
-                diag_report(DIAG_WARNING, s->filename, s->source,
-                            expr->loc.line, expr->loc.col,
+                sem_warning(s, expr->loc,
                             "number does not fit into '%s' and is cut off", to);
             expr->inferred_type = to;
             if (expr->kind == EXPR_UNARY)
@@ -755,14 +762,12 @@ static const char *analyze_copy_cast(Semantic *s, ASTExpr *e)
     int new_sz = get_type_size(s, tgt);
 
     if (strcmp(src_type, tgt) == 0)
-        diag_report(DIAG_WARNING, s->filename, s->source,
-                    e->loc.line, e->loc.col,
+        sem_warning(s, e->loc,
                     "cast from '%s' to '%s' has no effect",
                     src_type, tgt);
 
     if (new_sz < old_sz)
-        diag_report(DIAG_WARNING, s->filename, s->source,
-                    e->loc.line, e->loc.col,
+        sem_warning(s, e->loc,
                     "narrowing cast from '%s' to '%s'",
                     src_type, tgt);
 
@@ -1379,8 +1384,7 @@ static void analyze_match(Semantic *s, ASTStmt *m)
                     }
                 }
                 if (!covered) {
-                    diag_report(DIAG_WARNING, s->filename, s->source,
-                                m->loc.line, m->loc.col,
+                    sem_warning(s, m->loc,
                                 "match on enum '%s' missing variant '%s'",
                                 vt, ed->variants[v].name);
                 }
@@ -1447,8 +1451,7 @@ static void check_block_dead_code(Semantic *s, ASTStmt **stmts, int count)
         if ((k == STMT_RETURN || k == STMT_BREAK || k == STMT_CONTINUE)
             && i + 1 < count)
         {
-            diag_report(DIAG_WARNING, s->filename, s->source,
-                        stmts[i + 1]->loc.line, stmts[i + 1]->loc.col,
+            sem_warning(s, stmts[i + 1]->loc,
                         "unreachable code after %s",
                         k == STMT_RETURN ? "return" :
                         k == STMT_BREAK  ? "break"  : "continue");
@@ -1491,8 +1494,7 @@ static void analyze_update_cast(Semantic *s, ASTStmt *st)
                   "cannot cast to non-integer type '%s'", new_type);
 
     if (strcmp(old_type, new_type) == 0)
-        diag_report(DIAG_WARNING, s->filename, s->source,
-                    st->loc.line, st->loc.col,
+        sem_warning(s, st->loc,
                     "cast from '%s' to '%s' has no effect",
                     old_type, new_type);
 
@@ -1501,8 +1503,7 @@ static void analyze_update_cast(Semantic *s, ASTStmt *st)
 
     /* Narrowing warning */
     if (new_sz < old_sz)
-        diag_report(DIAG_WARNING, s->filename, s->source,
-                    st->loc.line, st->loc.col,
+        sem_warning(s, st->loc,
                     "narrowing cast from '%s' to '%s'",
                     old_type, new_type);
 
