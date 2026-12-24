@@ -347,6 +347,8 @@ def test_check_import_lines(f):
         ("import .geometry.axis", "expected the name of a file, got '.'"),
         ("import {number} from geometry.axis", "write the names without brackets"),
         ("import shapes//circle.axis", "'//' starts a comment"),
+        ('import geometry."axis"', "write the file name without quotes: import geometry.axis\n"),
+        ('import number from geometry."txt"', "write the file name without quotes: import geometry.axis\n"),
         ("import shapes.circle.axis", "folders are separated by '/': import shapes/circle.axis"),
         ("import geometry.axis, shapes/circle.axis", "write every file in a line of its own"),
         ("import Geometry.axis", "did you mean 'geometry.axis'?"),

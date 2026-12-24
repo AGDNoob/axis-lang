@@ -1514,13 +1514,16 @@ static const char *parse_import_as(Parser *p, const char *name)
     return expect(p, TOK_IDENT)->str_val;
 }
 
+static void no_quotes(Parser *p)
+{
+    parse_error(p, "write the file name without quotes: import geometry.axis");
+}
+
 /* The path without ".axis"; *last becomes the name of the file without
  * folders. */
 static const char *parse_import_path(Parser *p, const char **last)
 {
-    if (match(p, TOK_STRING_LIT))
-        parse_error(p, "write the file name without quotes: "
-                       "import geometry.axis");
+    if (match(p, TOK_STRING_LIT)) no_quotes(p);
     if (match(p, TOK_DOT) && peek(p, 1)->type == TOK_SLASH)
         parse_error(p, "imports are always relative to this file, "
                        "write it without './'");
@@ -1553,7 +1556,8 @@ static void go_back(Parser *p, int pos)
     p->cur = &p->tokens[pos];
 }
 
-/* The source text from one token to another one */
+/* The source text from one token to another one.  They must not be strings,
+ * these do not point into the text of the file. */
 static const char *text_between(Parser *p, int first, int last)
 {
     const char *start = p->tokens[first].start;
@@ -1607,6 +1611,10 @@ static bool parse_import_ending(Parser *p, const ASTImport *imp, int first,
                     is_comment ? " ('//' starts a comment)" : "");
     }
     if (!has_dot) return false;
+    if (ending->type == TOK_STRING_LIT) {
+        advance(p);
+        no_quotes(p);
+    }
 
     /* Another ending, or a dot in front of the last part */
     int last = p->pos + 1;
