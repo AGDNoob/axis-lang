@@ -282,6 +282,12 @@ static bool points_into(const MemInfo *m, const IROper *op, int start, int end)
     return false;
 }
 
+/* Code that is never reached can have indices far outside of the array */
+static int wrap(int64_t offset)
+{
+    return (int)(uint32_t)offset;
+}
+
 bool mem_access(const IRInstr *ins, MemAccess *a)
 {
     static const IROper none = { 0 };
@@ -335,7 +341,7 @@ bool mem_access(const IRInstr *ins, MemAccess *a)
     a->base  = *base;
     a->index = *index;
     if (index->kind == OPER_IMM) {
-        a->disp += (int)(index->imm * a->scale);
+        a->disp = wrap(a->disp + (int64_t)wrap(index->imm) * a->scale);
         a->index = none;
     }
     return true;
@@ -346,7 +352,8 @@ static Ptr access_range(const MemInfo *m, const MemAccess *a)
 {
     int offset = a->base.stack_off;
     if (a->index.kind == OPER_NONE)
-        return (Ptr){ PTR_FRAME, offset + a->disp, offset + a->disp + a->size };
+        return (Ptr){ PTR_FRAME, wrap((int64_t)offset + a->disp),
+                      wrap((int64_t)offset + a->disp + a->size) };
     return reach(m->fn, offset, a->base.size > a->size ? a->base.size : 0);
 }
 
@@ -435,8 +442,8 @@ bool mem_exact_store(const IRInstr *ins, int *start, int *end)
     if (!mem_access(ins, &a) || !a.is_store || a.base.kind != OPER_STACK ||
         a.index.kind != OPER_NONE)
         return false;
-    *start = a.base.stack_off + a.disp;
-    *end   = *start + a.size;
+    *start = wrap((int64_t)a.base.stack_off + a.disp);
+    *end   = wrap((int64_t)*start + a.size);
     return true;
 }
 
