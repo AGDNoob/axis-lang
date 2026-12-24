@@ -33,7 +33,7 @@
   <!-- Tier 3: Loop Opt -->
   <rect x="60" y="216" width="400" height="62" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
   <text x="80" y="238" font-size="13" font-weight="bold" fill="#065F46">Tier 3 — Loop Opt</text>
-  <text x="80" y="260" font-size="10" fill="#374151">LICM · IV Simplification · Strength Reduction · Unrolling</text>
+  <text x="80" y="260" font-size="10" fill="#374151">LICM · Loop Inversion</text>
   <text x="430" y="238" text-anchor="end" font-size="10" fill="#6EE7B7">ssa_opt.c</text>
 
   <!-- Arrow -->
@@ -60,7 +60,7 @@
   <!-- Tier 6: Emission -->
   <rect x="60" y="456" width="400" height="62" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
   <text x="80" y="478" font-size="13" font-weight="bold" fill="#991B1B">Tier 6 — Emission</text>
-  <text x="80" y="500" font-size="10" fill="#374151">Peephole · Branch Relaxation · NOP Alignment · Scheduling</text>
+  <text x="80" y="500" font-size="10" fill="#374151">Peephole · Branch Relaxation · Scheduling</text>
   <text x="430" y="478" text-anchor="end" font-size="10" fill="#FCA5A5">x64.c</text>
 
   <!-- Arrow -->

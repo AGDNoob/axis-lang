@@ -1,13 +1,13 @@
 # Optimizations
 
-AXCC v1.3.0 includes a multi-tier optimization pipeline with 34 SSA passes and 25+ flat-IR passes. Passes run after IR generation, through SSA construction and optimization, and during x64 code emission.
+AXCC includes a multi-tier optimization pipeline with 27 SSA passes and 17 flat-IR passes. Passes run after IR generation, through SSA construction and optimization, and during x64 code emission.
 
 ## Pipeline Overview
 
 ```text
 IR Generation → DCE → Constant Folding → Copy Propagation → Function Inlining
                                                                     ↓
-              LICM → Loop Unrolling → Register Allocation → x64 Codegen
+              LICM → Loop Inversion → Register Allocation → x64 Codegen
                                                                 ↓
                                                    Strength Reduction
                                                    Register-Aware Selection
@@ -18,7 +18,7 @@ IR Generation → DCE → Constant Folding → Copy Propagation → Function Inl
                                                    Redundant Instruction Elimination
 ```
 
-Some passes operate on the IR (DCE, constant folding, copy propagation, function inlining, LICM, loop unrolling, load-store elimination). Others are integrated into the x64 code generator (register allocation, strength reduction, register-aware selection, CMP+Branch fusion, spill-reload cache, peephole optimization, RIE).
+Some passes operate on the IR (DCE, constant folding, copy propagation, function inlining, LICM, loop inversion, load-store elimination). Others are integrated into the x64 code generator (register allocation, strength reduction, register-aware selection, CMP+Branch fusion, spill-reload cache, peephole optimization, RIE).
 
 ## 32-Bit Native Arithmetic
 
@@ -72,9 +72,13 @@ Small leaf functions (no calls, small body) are inlined at the call site, elimin
 
 Expressions whose operands don't change inside a loop are hoisted before the loop header. Avoids redundant recomputation on every iteration.
 
-### Loop Unrolling
+### Variables in Registers
 
-Small fixed-count loops are unrolled to reduce branch overhead and enable further peephole optimization across iterations.
+Variables that are never reached through an index, a field or an `update` argument are moved from the stack into temporaries. The register allocator can then keep them in a register, which matters most for loop variables.
+
+### Loop Inversion
+
+The condition of a `while` or `for` loop is moved to the end of the loop. This saves one jump per iteration.
 
 ### Load-Store Elimination
 
@@ -92,13 +96,13 @@ store_var [rbp-8], t5
 mov       t10, t5
 ```
 
-The cache is flushed at labels, function calls, and indirect stores to ensure correctness.
+A known value is forgotten as soon as anything may change it: a store to the same bytes, a function call or indexed store that can reach the variable, a new value for the temporary, or a label that other code jumps to.
 
 ## x64-Level Passes
 
 ### Register Allocation
 
-Linear-scan allocation over all 16 general-purpose x86-64 registers. Virtual IR temporaries are assigned to physical registers based on live ranges. When all registers are occupied, the least-recently-used value is spilled to the stack.
+Linear-scan allocation over all 16 general-purpose x86-64 registers. Virtual IR temporaries are assigned to physical registers based on live ranges. When all registers are occupied, the value that is needed for the longest time is spilled to the stack.
 
 ### Strength Reduction
 
@@ -108,6 +112,7 @@ Expensive operations are replaced by cheaper equivalents when one operand is a k
 | --- | --- | --- |
 | `x * 2^n` | `x << n` | Power-of-two multiplier |
 | `x / 2^n` (unsigned) | `x >> n` | Power-of-two divisor |
+| `x / c` (32-bit) | multiply + shift | Constant divisor |
 | `x % 2^n` (unsigned) | `x & (2^n - 1)` | Power-of-two modulus |
 | `x * 3` | `lea r, [r + r*2]` | — |
 | `x * 5` | `lea r, [r + r*4]` | — |

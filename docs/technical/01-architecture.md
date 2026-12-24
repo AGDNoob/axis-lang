@@ -43,7 +43,7 @@ Source Code (.axis)
      │
      ▼
 ┌──────────────┐
-│ IR Generator │  irgen.c (~1690 lines)  /  script_irgen.c (~1570 lines)
+│ IR Generator │  irgen.c (~1690 lines)
 │              │  AST → Three-address intermediate representation
 └────┬─────────┘
      │
@@ -90,11 +90,11 @@ Total: approximately 21,200 lines of C (14 source files, 14 headers).
 | `lexer.c` | Tokenizer with indentation tracking |
 | `parser.c` | Recursive descent parser |
 | `semantic.c` | Multi-pass type checker and scope analyzer |
-| `irgen.c` | IR instruction generator (compile mode) |
-| `script_irgen.c` | IR instruction generator (script mode) |
-| `opt.c` | Pre-RA optimization pipeline |
+| `irgen.c` | IR instruction generator |
+| `irfold.c` | Compile-time evaluation of IR operations |
+| `opt_*.c` | Flat-IR optimization passes and register allocation |
 | `ssa.c` | SSA construction (dominators, φ-insertion, renaming) |
-| `ssa_opt.c` | SSA-based optimizations (SCCP, GVN, ADCE, LICM, loop opts) |
+| `ssa_opt.c` | SSA-based optimizations (SCCP, GVN, ADCE, LICM) |
 | `x64.c` | x86-64 native code generator |
 | `pe.c` | Windows PE32+ executable writer |
 | `elf.c` | Linux ELF64 executable writer |
@@ -129,7 +129,7 @@ The driver handles:
 
 1. **Command-line parsing**: Source file, output path, `--pe`/`--elf` format flags
 2. **Mode detection**: Scans the first non-comment line for `mode script` or `mode compile`
-3. **Script mode caching**: If the source file is in script mode, AXCC checks `<dir>/__axcache__/<basename>.exe` (or no extension on Linux). If the cached binary's modification time is newer than the source file, it runs the cached binary directly. Otherwise it recompiles and updates the cache.
+3. **Script mode caching**: If the source file is in script mode, AXCC checks `<dir>/__axcache__/<basename>-<version>.exe` (or no extension on Linux). The compiler version is part of the name, so a new version never runs programs built by an old one. If the cached binary's modification time is newer than the source file, it runs the cached binary directly. Otherwise it recompiles and updates the cache.
 4. **Pipeline execution**: Calls each stage in sequence, passing the output of one stage as input to the next.
 
 ## Next
