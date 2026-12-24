@@ -2,7 +2,7 @@
 // ERROR AT: vector.axis
 mode compile
 
-import vector
+import vector.axis
 
 func main() -> i32:
     return 0

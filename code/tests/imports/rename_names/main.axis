@@ -5,8 +5,8 @@
 // OUTPUT: green
 mode compile
 
-import area as circle_area from circle
-import area as square_area, Vec2 as Point, Color as Paint from square
+import area as circle_area from circle.axis
+import area as square_area, Vec2 as Point, Color as Paint from square.axis
 
 // not the one from the files
 func area(n: i32) -> i32:

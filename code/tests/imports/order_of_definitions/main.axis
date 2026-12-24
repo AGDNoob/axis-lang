@@ -2,7 +2,7 @@
 // OUTPUT: 12
 mode compile
 
-import shapes
+import shapes.axis
 
 // Everything can be used above its definition
 func main() -> i32:

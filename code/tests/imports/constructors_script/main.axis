@@ -4,8 +4,8 @@
 // OUTPUT: 10
 mode script
 
-import geometry
-import Vec2 as Point from geometry
+import geometry.axis
+import Vec2 as Point from geometry.axis
 
 a: geometry.Vec2 = geometry.Vec2(1, 2)
 writeln(geometry.sum(a))

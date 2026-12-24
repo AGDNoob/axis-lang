@@ -3,8 +3,8 @@
 // OUTPUT: y
 mode compile
 
-import Vec2, length2, Axis from geometry
-import double from numbers
+import Vec2, length2, Axis from geometry.axis
+import double from numbers.axis
 
 func longest(v: Vec2) -> Axis:
     when v.x > v.y:

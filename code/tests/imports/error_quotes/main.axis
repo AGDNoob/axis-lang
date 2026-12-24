@@ -1,8 +1,8 @@
-// ERROR: write the file name without quotes: import geometry
+// ERROR: write the file name without quotes: import geometry.axis
 // ERROR AT: main.axis:5
 mode compile
 
-import "geometry"
+import "geometry.axis"
 
 func main() -> i32:
     return 0

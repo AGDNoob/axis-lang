@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:8
 mode compile
 
-import sprite
+import sprite.axis
 
 func main() -> i32:
     v: sprite.Vec2

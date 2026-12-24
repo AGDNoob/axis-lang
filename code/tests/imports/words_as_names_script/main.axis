@@ -6,7 +6,7 @@
 // OUTPUT: 1
 mode script
 
-import words
+import words.axis
 
 import: i32 = 5
 import += 1

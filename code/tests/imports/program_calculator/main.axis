@@ -20,10 +20,10 @@
 // EXPECT: 1
 mode compile
 
-import read
-import read/sign
-import Sign from read/sign
-import calculate as calc
+import read.axis
+import read/sign.axis
+import Sign from read/sign.axis
+import calculate.axis as calc
 
 func main() -> i32:
     c: calc.Calculator = calc.Calculator(read.number())

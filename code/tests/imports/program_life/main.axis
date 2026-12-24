@@ -15,9 +15,9 @@
 // OUTPUT: moved by 1 and 1
 mode compile
 
-import grid
-import rules
-import screen as output
+import grid.axis
+import rules.axis
+import screen.axis as output
 
 // Game of life: after four steps a glider has moved one cell down and right
 func main() -> i32:

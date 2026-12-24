@@ -6,7 +6,7 @@
 // OUTPUT: Hello Bob
 mode compile
 
-import ask
+import ask.axis
 
 func main() -> i32:
     n: i32 = ask.number()

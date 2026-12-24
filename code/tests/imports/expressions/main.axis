@@ -11,8 +11,8 @@
 // OUTPUT: 3
 mode compile
 
-import tools
-import five from tools
+import tools.axis
+import five from tools.axis
 
 func main() -> i32:
     // calls of imported functions at every place where a value can be

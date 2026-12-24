@@ -5,4 +5,4 @@ mode compile
 func main() -> i32:
     return 0
 
-import geometry
+import geometry.axis

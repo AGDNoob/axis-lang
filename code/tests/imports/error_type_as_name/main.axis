@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:5
 mode compile
 
-import i32 from numbers
+import i32 from numbers.axis
 
 func main() -> i32:
     return 0

@@ -8,9 +8,9 @@
 // OUTPUT: 11
 mode compile
 
-import geometry
-import geometry as g
-import Vec2 as Point from geometry
+import geometry.axis
+import geometry.axis as g
+import Vec2 as Point from geometry.axis
 
 Shape: field:
     corner: geometry.Vec2 = geometry.Vec2(4, 5)

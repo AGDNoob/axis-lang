@@ -1,4 +1,4 @@
-import Door from door
+import Door from door.axis
 
 export DoorCount: enum:
     Two = 2

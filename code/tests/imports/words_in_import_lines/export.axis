@@ -1,4 +1,4 @@
-import import from from
+import import from from.axis
 
 export func number() -> i32:
     return import() + 3

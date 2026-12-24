@@ -4,7 +4,7 @@
 // OUTPUT: b
 mode script
 
-import geometry
+import geometry.axis
 
 points: (geometry.Vec2; 2) = [geometry.Vec2(1, 2), geometry.Vec2(3, 4)]
 for p in points:

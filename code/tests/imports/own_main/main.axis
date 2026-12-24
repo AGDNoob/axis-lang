@@ -3,7 +3,7 @@
 // OUTPUT: tool 5
 mode compile
 
-import tool
+import tool.axis
 
 func main() -> i32:
     writeln("start")

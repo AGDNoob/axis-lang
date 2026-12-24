@@ -1,0 +1,8 @@
+// ERROR: write 'import length2 from geometry.axis' for a single name
+// ERROR AT: main.axis:5
+mode compile
+
+import geometry.axis.length2
+
+func main() -> i32:
+    return 0

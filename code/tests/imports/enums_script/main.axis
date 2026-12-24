@@ -4,8 +4,8 @@
 // OUTPUT: same
 mode script
 
-import colors
-import Color as Paint, next from colors
+import colors.axis
+import Color as Paint, next from colors.axis
 
 func print_color(c: Paint):
     match c:

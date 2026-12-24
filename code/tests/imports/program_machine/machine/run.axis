@@ -1,7 +1,7 @@
-import code
-import State, Op from code
-import stack
-import ../machine/stack as st
+import code.axis
+import State, Op from code.axis
+import stack.axis
+import ../machine/stack.axis as st
 
 export Result: field:
     state: State = State.Running

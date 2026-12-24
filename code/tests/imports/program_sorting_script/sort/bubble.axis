@@ -1,4 +1,4 @@
-import in_order, Order from order
+import in_order, Order from order.axis
 
 export func sort(update list: (i32; 6), order: Order) -> i32:
     moves: i32 = 0

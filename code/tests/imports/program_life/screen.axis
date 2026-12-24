@@ -1,4 +1,4 @@
-import grid
+import grid.axis
 
 export func show(g: grid.Grid):
     alive: i32 = 0

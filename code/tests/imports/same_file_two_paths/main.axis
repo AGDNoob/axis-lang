@@ -3,9 +3,9 @@
 // OUTPUT: 7
 mode compile
 
-import geometry
-import tools/first
-import tools/second
+import geometry.axis
+import tools/first.axis
+import tools/second.axis
 
 func main() -> i32:
     // All files import geometry.axis through another path, but there is only one type Vec2

@@ -2,9 +2,9 @@
 
 // compile mode is the default, also with imports
 
-import double from numbers    // a comment behind an import
+import double from numbers.axis    // a comment behind an import
 # and one between the imports
-import numbers as n
+import numbers.axis as n
 
 
 func main() -> i32:

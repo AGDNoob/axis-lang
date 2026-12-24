@@ -2,7 +2,7 @@
 // ERROR AT: main.axis
 mode script
 
-import Vec2 from geometry
+import Vec2 from geometry.axis
 
 Vec2: field:
     n: i32

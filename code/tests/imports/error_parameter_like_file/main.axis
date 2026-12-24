@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:7
 mode compile
 
-import geometry
+import geometry.axis
 
 func show(geometry: i32):
     writeln(geometry)

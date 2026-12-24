@@ -3,8 +3,8 @@
 // OUTPUT: 9
 mode compile
 
-import left
-import right
+import left.axis
+import right.axis
 
 func main() -> i32:
     // left and right use the type of base.axis, main does not need to know it

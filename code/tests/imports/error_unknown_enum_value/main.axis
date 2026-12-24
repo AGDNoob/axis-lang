@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:8
 mode compile
 
-import light
+import light.axis
 
 func main() -> i32:
     c: light.Color = light.Color.Blue

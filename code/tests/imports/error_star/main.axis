@@ -1,8 +1,8 @@
-// ERROR: '*' does not exist, list the names: import a, b from file
+// ERROR: '*' does not exist, list the names: import a, b from file.axis
 // ERROR AT: main.axis:5
 mode compile
 
-import * from geometry
+import * from geometry.axis
 
 func main() -> i32:
     return 0

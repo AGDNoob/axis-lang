@@ -423,7 +423,7 @@ static void dump_import(FILE *out, const ASTImport *imp)
         const ASTImportName *n = &imp->names[i];
         fprintf(out, "%s%s as %s", i > 0 ? ", " : "", n->name, n->local);
     }
-    fprintf(out, "%s%s", imp->name_count > 0 ? " from " : "", imp->path);
+    fprintf(out, "%s%s.axis", imp->name_count > 0 ? " from " : "", imp->path);
     if (imp->local) fprintf(out, " as %s", imp->local);
     fprintf(out, "\n");
 }

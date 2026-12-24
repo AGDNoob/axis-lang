@@ -1,4 +1,4 @@
-import Cell, Point as P from types
+import Cell, Point as P from types.axis
 
 // other files can write grid.Point, because this is a type of its own
 export Point: field:

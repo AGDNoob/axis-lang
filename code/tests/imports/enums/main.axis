@@ -8,8 +8,8 @@
 // OUTPUT: false
 mode compile
 
-import colors
-import colors/status as status
+import colors.axis
+import colors/status.axis as status
 
 Light: field:
     color: colors.Color = colors.Color.Green

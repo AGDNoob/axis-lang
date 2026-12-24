@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:5
 mode compile
 
-import shapes/circle, shapes/square
+import shapes/circle.axis, shapes/square.axis
 
 func main() -> i32:
     return 0

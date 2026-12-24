@@ -1,5 +1,5 @@
-import grid
-import Grid from grid
+import grid.axis
+import Grid from grid.axis
 
 func neighbours(g: Grid, x: i32, y: i32) -> i32:
     count: i32 = 0

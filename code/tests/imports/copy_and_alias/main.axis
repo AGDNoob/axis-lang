@@ -5,7 +5,7 @@
 // OUTPUT: 1
 mode compile
 
-import geometry
+import geometry.axis
 
 func main() -> i32:
     a: geometry.Vec2 = geometry.Vec2(1, 2)

@@ -1,5 +1,5 @@
-import Item, Kind from item
-import ../output/table
+import Item, Kind from item.axis
+import ../output/table.axis
 
 Entry: field:
     index: i32

@@ -4,9 +4,9 @@
 // WARNING AT: main.axis:9
 mode compile
 
-import geometry
-import numbers
-import area, square from shapes
+import geometry.axis
+import numbers.axis
+import area, square from shapes.axis
 
 func main() -> i32:
     v: geometry.Vec2

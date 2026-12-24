@@ -1,0 +1,7 @@
+// ERROR: write 'import geometry.axis', with the ending of the file
+// ERROR AT: main.axis:5
+mode script
+
+import geometry    // a comment behind the import
+
+writeln(geometry.length2(3, 4))

@@ -4,9 +4,9 @@
 mode compile
 
 // from.axis is a normal file, and import and export are normal names in it
-import from
-import export, import as get from from
-import number as from_number from export
+import from.axis
+import export, import as get from from.axis
+import number as from_number from export.axis
 
 func main() -> i32:
     writeln(from.export())

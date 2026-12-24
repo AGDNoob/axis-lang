@@ -6,7 +6,7 @@
 // OUTPUT: 10
 mode compile
 
-import tools
+import tools.axis
 
 func main() -> i32:
     // number literals get the type of the parameter, also in another file

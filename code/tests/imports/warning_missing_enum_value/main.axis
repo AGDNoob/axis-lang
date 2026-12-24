@@ -2,7 +2,7 @@
 // WARNING AT: main.axis:8
 mode compile
 
-import light
+import light.axis
 
 func main() -> i32:
     match light.now():

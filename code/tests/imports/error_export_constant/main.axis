@@ -2,7 +2,7 @@
 // ERROR AT: limits.axis:4
 mode compile
 
-import limits
+import limits.axis
 
 func main() -> i32:
     return 0

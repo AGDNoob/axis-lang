@@ -1,7 +1,7 @@
 // Part of example 31: writes the receipt.
 // Paths start at the folder of this file, so the menu is one folder up.
 
-import Drink, Size, price from ../menu
+import Drink, Size, price from ../menu.axis
 
 export func title(name: str):
     write("=== ")

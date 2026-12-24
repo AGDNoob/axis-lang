@@ -4,7 +4,7 @@
 // OUTPUT: 100
 mode script
 
-import player
+import player.axis
 
 p: player.Player
 p.name = "Alice"

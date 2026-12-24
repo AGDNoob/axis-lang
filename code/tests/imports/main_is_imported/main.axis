@@ -3,7 +3,7 @@
 // OUTPUT: 8
 mode compile
 
-import helper
+import helper.axis
 
 export Settings: field:
     size: i32 = 8

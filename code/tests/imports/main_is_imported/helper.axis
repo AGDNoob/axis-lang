@@ -1,6 +1,6 @@
 // a circle with the file that is started
-import main
-import Settings from main
+import main.axis
+import Settings from main.axis
 
 export func run(n: i32) -> i32:
     return main.twice(n)

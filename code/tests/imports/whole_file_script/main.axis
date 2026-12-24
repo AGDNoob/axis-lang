@@ -4,7 +4,7 @@
 // OUTPUT: other axis
 mode script
 
-import geometry
+import geometry.axis
 
 v: geometry.Vec2 = geometry.Vec2(3, 4)
 writeln(geometry.length2(v))

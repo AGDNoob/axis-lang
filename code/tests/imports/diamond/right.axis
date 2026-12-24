@@ -1,5 +1,5 @@
-import base
-import Pair from left
+import base.axis
+import Pair from left.axis
 
 export func total() -> i32:
     v: base.Vec2 = base.Vec2(3, 6)

@@ -1,5 +1,5 @@
-import machine/code
-import Program, Op from machine/code
+import machine/code.axis
+import Program, Op from machine/code.axis
 
 // result = 1; while n != 0: result = result * n; n = n - 1
 export func factorial(update p: Program):

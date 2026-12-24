@@ -1,8 +1,0 @@
-// ERROR: write the file name without '.axis': import geometry
-// ERROR AT: main.axis:5
-mode compile
-
-import geometry.axis
-
-func main() -> i32:
-    return 0

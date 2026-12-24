@@ -86,7 +86,7 @@ bool file_id(const char *path, FileId *id)
     return true;
 }
 
-static bool same_ignoring_case(const char *a, const char *b)
+bool same_ignoring_case(const char *a, const char *b)
 {
     while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b))
         a++, b++;

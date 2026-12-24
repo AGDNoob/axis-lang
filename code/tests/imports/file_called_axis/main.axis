@@ -1,0 +1,18 @@
+// OUTPUT: 7
+// OUTPUT: 7
+// OUTPUT: 8
+// OUTPUT: 9
+mode compile
+
+// axis.axis is a normal file, and axis is a normal name in it
+import axis.axis
+import axis as get_axis from axis.axis
+import folder/axis.axis as other
+import import.axis
+
+func main() -> i32:
+    writeln(axis.axis())
+    writeln(get_axis())
+    writeln(other.axis())
+    writeln(import.axis())
+    return 0

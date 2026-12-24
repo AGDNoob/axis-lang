@@ -1,5 +1,5 @@
 // even.axis and odd.axis call each other
-import odd
+import odd.axis
 
 export func is_even(n: i32) -> bool:
     when n == 0:

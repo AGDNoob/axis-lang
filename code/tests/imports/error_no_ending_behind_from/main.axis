@@ -1,0 +1,8 @@
+// ERROR: write 'import length2 as len from geometry.axis', with the ending of the file
+// ERROR AT: main.axis:5
+mode compile
+
+import length2 as len from geometry
+
+func main() -> i32:
+    return 0

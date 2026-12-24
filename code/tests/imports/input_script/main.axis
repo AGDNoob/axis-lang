@@ -6,7 +6,7 @@
 // OUTPUT: Hello Bob
 mode script
 
-import ask
+import ask.axis
 
 n: i32 = ask.number()
 writeln(n + 1)

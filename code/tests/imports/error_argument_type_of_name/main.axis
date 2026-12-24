@@ -2,6 +2,6 @@
 // ERROR AT: main.axis:7
 mode script
 
-import length2 from geometry
+import length2 from geometry.axis
 
 writeln(length2(5))

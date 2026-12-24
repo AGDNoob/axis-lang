@@ -2,6 +2,6 @@
 // ERROR AT: box.axis:1
 mode script
 
-import Box from box
+import Box from box.axis
 
 writeln(1)

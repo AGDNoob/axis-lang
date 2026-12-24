@@ -2,8 +2,8 @@
 // OUTPUT: compile
 mode script
 
-import a_script
-import a_program
+import a_script.axis
+import a_program.axis
 
 a_script.show()
 a_program.show()

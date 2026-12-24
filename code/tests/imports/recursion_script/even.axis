@@ -1,4 +1,4 @@
-import odd
+import odd.axis
 
 export func is_even(n: i32) -> bool:
     when n == 0:

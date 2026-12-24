@@ -4,8 +4,8 @@
 // OUTPUT: =====
 mode script
 
-import text
-import join from text
+import text.axis
+import join from text.axis
 
 name: str = "Bob"
 writeln(text.greet(name))

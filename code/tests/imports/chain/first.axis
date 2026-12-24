@@ -1,4 +1,4 @@
-import second
+import second.axis
 
 export func run(n: i32) -> i32:
     return second.run(n * 2) + 100

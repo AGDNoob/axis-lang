@@ -6,12 +6,12 @@
 // OUTPUT: quick: 3
 mode script
 
-import list
-import random/numbers as random
-import sort/bubble
-import sort/quick
-import sort as sort_quick from sort/quick
-import Order from sort/order
+import list.axis
+import random/numbers.axis as random
+import sort/bubble.axis
+import sort/quick.axis
+import sort as sort_quick from sort/quick.axis
+import Order from sort/order.axis
 
 r: random.Random = random.Random(42)
 numbers: (i32; 6)

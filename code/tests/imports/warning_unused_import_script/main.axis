@@ -2,8 +2,8 @@
 // WARNING AT: main.axis:6
 mode script
 
-import length2, Vec2 from geometry
-import geometry as g
+import length2, Vec2 from geometry.axis
+import geometry.axis as g
 
 v: Vec2
 writeln(length2(v))

@@ -1,8 +1,8 @@
-// ERROR: write it the other way round: import name from file
+// ERROR: write it the other way round: import name from file.axis
 // ERROR AT: main.axis:5
 mode compile
 
-from geometry import length2
+from geometry.axis import length2
 
 func main() -> i32:
     return 0

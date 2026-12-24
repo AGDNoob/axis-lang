@@ -376,7 +376,7 @@ typedef struct {
  * Imports
  * ═════════════════════════════════════════════════════════════ */
 
-/* One name in "import a, b as c from file" */
+/* One name in "import a, b as c from file.axis" */
 typedef struct {
     const char *name;           /* as defined in the other file */
     const char *local;          /* as used here (after "as")    */
@@ -384,7 +384,7 @@ typedef struct {
 } ASTImportName;
 
 typedef struct {
-    const char    *path;        /* as written: "shapes/circle"  */
+    const char    *path;        /* without ".axis": "shapes/circle" */
     const char    *local;       /* "circle" or the name after "as", NULL if
                                  * single names are imported     */
     ASTImportName *names;       /* arena-allocated array         */

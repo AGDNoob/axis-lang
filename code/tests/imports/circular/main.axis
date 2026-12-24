@@ -3,8 +3,8 @@
 // OUTPUT: 15
 mode compile
 
-import room
-import State from door
+import room.axis
+import State from door.axis
 
 func main() -> i32:
     r: room.Room

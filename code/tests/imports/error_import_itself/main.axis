@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:5
 mode compile
 
-import main
+import main.axis
 
 func main() -> i32:
     return 0

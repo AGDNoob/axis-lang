@@ -4,9 +4,9 @@
 // OUTPUT: 7
 mode compile
 
-import geometry as g
-import shapes/square as sq
-import geometry as again
+import geometry.axis as g
+import shapes/square.axis as sq
+import geometry.axis as again
 
 func main() -> i32:
     v: g.Vec2 = g.Vec2(3, 4)

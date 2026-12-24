@@ -2,7 +2,7 @@
 // ERROR AT: shapes/circle.axis:1
 mode compile
 
-import shapes/circle
+import shapes/circle.axis
 
 func main() -> i32:
     writeln(circle.area(2))

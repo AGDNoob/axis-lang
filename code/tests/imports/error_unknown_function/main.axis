@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:8
 mode script
 
-import geometry
+import geometry.axis
 
 v: geometry.Vec2
 writeln(geometry.length3(v))

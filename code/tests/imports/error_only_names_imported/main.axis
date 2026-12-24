@@ -1,8 +1,8 @@
-// ERROR: 'geometry' is not an imported file, add 'import geometry' to use 'geometry.length2'
+// ERROR: 'geometry' is not an imported file, add 'import geometry.axis' to use 'geometry.length2'
 // ERROR AT: main.axis:9
 mode compile
 
-import Vec2 from geometry
+import Vec2 from geometry.axis
 
 func main() -> i32:
     v: Vec2

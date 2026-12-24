@@ -6,8 +6,8 @@
 // OUTPUT: =====
 mode compile
 
-import text
-import join from text
+import text.axis
+import join from text.axis
 
 func main() -> i32:
     name: str = "Bob"

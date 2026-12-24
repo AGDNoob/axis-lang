@@ -7,8 +7,8 @@
 // OUTPUT: 12
 mode compile
 
-import tools
-import move, Vec2 from tools
+import tools.axis
+import move, Vec2 from tools.axis
 
 func move_twice(update v: tools.Vec2):
     move(v, 5, 10)

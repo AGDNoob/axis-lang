@@ -20,8 +20,8 @@
 /* A name that an import brings into a file */
 struct Binding {
     const char *local;
-    Module     *file;           /* import geometry: the file */
-    const char *target;         /* import Vec2 from geometry: unique name */
+    Module     *file;           /* import geometry.axis: the file */
+    const char *target;         /* import Vec2 from ...: unique name */
     bool        is_enum;
     bool        is_used;
     SrcLoc      loc;
@@ -218,6 +218,11 @@ static const char *find_import(Modules *ms, const Module *m,
         if (last) break;
         folder = join(a, folder, name, "/", NULL);
         rest  += part + 1;
+    }
+    if (other_case && strcmp(actual + strlen(actual) - 5, ".axis") != 0) {
+        module_error(ms, m, imp->loc, "cannot find '%s.axis', only '%s'. The "
+                     "ending has to be in lower case", imp->path, actual);
+        return NULL;
     }
     if (other_case) {
         module_error(ms, m, imp->loc, "cannot find '%s.axis', did you mean "
@@ -523,7 +528,7 @@ static const char *resolve_in_file(Resolver *r, const char *file,
         last = last ? last + 1 : imp->path;
         if (imp->name_count > 0 && strcmp(last, file) == 0) {
             module_error(r->ms, r->m, loc, "'%s' is not an imported file, add "
-                         "'import %s' to use '%s.%s'",
+                         "'import %s.axis' to use '%s.%s'",
                          file, imp->path, file, name);
             return name;
         }

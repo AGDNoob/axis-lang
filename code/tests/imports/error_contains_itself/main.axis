@@ -2,7 +2,7 @@
 // ERROR AT: first.axis
 mode compile
 
-import first
+import first.axis
 
 func main() -> i32:
     return 0

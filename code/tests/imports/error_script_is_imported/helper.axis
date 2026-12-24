@@ -1,4 +1,4 @@
-import main
+import main.axis
 
 export func run(n: i32) -> i32:
     return main.twice(n)

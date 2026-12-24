@@ -2,7 +2,7 @@
 // ERROR AT: helper.axis:3
 mode compile
 
-import helper
+import helper.axis
 
 export func twice(n: i32) -> i32:
     return n * 2

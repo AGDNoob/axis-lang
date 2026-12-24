@@ -5,8 +5,8 @@
 // OUTPUT: 1
 mode compile
 
-import items
-import Fixed from items
+import items.axis
+import Fixed from items.axis
 
 func main() -> i32:
     i: items.Item = items.Item(3, 1)

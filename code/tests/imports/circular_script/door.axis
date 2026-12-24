@@ -1,4 +1,4 @@
-import DoorCount from room
+import DoorCount from room.axis
 
 export State: enum:
     Open

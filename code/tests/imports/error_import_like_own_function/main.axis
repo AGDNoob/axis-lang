@@ -2,7 +2,7 @@
 // ERROR AT: main.axis
 mode compile
 
-import length2 from geometry
+import length2 from geometry.axis
 
 func length2(n: i32) -> i32:
     return n

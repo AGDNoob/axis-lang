@@ -2,8 +2,8 @@
 // OUTPUT: closed
 mode script
 
-import room
-import door
+import room.axis
+import door.axis
 
 r: room.Room
 r.doors[1].number = 7

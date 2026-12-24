@@ -2,6 +2,6 @@
 // ERROR AT: common/numbers.axis:2
 mode script
 
-import shapes/circle
+import shapes/circle.axis
 
 writeln(circle.area(2))

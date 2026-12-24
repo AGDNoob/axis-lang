@@ -3,8 +3,8 @@
 // OUTPUT: 6
 mode compile
 
-import length2 from geometry
-import geometry as g
+import length2 from geometry.axis
+import geometry.axis as g
 
 func main() -> i32:
     // the same is allowed with a function of this file

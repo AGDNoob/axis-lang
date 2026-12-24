@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:8
 mode script
 
-import Fixed from items
+import Fixed from items.axis
 
 f: Fixed
 f.x += 1

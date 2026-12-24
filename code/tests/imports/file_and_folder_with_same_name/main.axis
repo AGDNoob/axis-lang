@@ -3,9 +3,9 @@
 // OUTPUT: shapes
 mode compile
 
-import shapes
-import shapes/circle
-import shapes/shapes as inner
+import shapes.axis
+import shapes/circle.axis
+import shapes/shapes.axis as inner
 
 func main() -> i32:
     writeln(shapes.count())

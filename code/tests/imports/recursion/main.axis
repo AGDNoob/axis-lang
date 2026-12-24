@@ -5,8 +5,8 @@
 // OUTPUT: 100
 mode compile
 
-import numbers
-import is_even from even
+import numbers.axis
+import is_even from even.axis
 
 func main() -> i32:
     writeln(numbers.factorial(10))

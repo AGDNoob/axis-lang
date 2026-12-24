@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:9
 mode compile
 
-import geometry
+import geometry.axis
 
 func main() -> i32:
     v: geometry.Vec2

@@ -2,8 +2,8 @@
 // OUTPUT: compile
 mode compile
 
-import a_script
-import a_program
+import a_script.axis
+import a_program.axis
 
 func main() -> i32:
     a_script.show()

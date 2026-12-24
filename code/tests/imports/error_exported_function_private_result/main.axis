@@ -2,6 +2,6 @@
 // ERROR AT: door.axis
 mode script
 
-import state from door
+import state from door.axis
 
 writeln(state())

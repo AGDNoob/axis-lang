@@ -6,7 +6,7 @@
 // OUTPUT: second
 mode compile
 
-import words
+import words.axis
 
 // import, export and from are only special at the start of a file or definition
 from: field:

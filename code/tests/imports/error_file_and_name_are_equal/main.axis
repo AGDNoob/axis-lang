@@ -2,8 +2,8 @@
 // ERROR AT: main.axis:6
 mode compile
 
-import area
-import area from area
+import area.axis
+import area from area.axis
 
 func main() -> i32:
     return 0

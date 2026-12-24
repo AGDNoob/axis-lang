@@ -9,10 +9,10 @@
 // OUTPUT: empty cart: 0
 mode script
 
-import shop/cart
-import shop/item
-import Kind, Item from shop/item
-import line, label from output/table
+import shop/cart.axis
+import shop/item.axis
+import Kind, Item from shop/item.axis
+import line, label from output/table.axis
 
 stock: (Item; 3) = [Item("tea", 250, 10, Kind.Food), item.Item("cup", 1200, 5), Item("book", 1500, 2, item.Kind.Book)]
 c: cart.Cart

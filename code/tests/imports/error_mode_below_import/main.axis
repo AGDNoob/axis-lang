@@ -1,6 +1,6 @@
 // ERROR: 'mode' has to be the first line of the file
 // ERROR AT: main.axis:4
-import geometry
+import geometry.axis
 mode compile
 
 func main() -> i32:

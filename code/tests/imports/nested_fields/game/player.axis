@@ -1,4 +1,4 @@
-import vector
+import vector.axis
 
 export Player: field:
     name: str = ""

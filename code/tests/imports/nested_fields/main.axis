@@ -5,9 +5,9 @@
 // OUTPUT: 60
 mode compile
 
-import Player, Team from game/player
-import Vec2 from game/vector
-import game/vector
+import Player, Team from game/player.axis
+import Vec2 from game/vector.axis
+import game/vector.axis
 
 Match: field:
     home: Team

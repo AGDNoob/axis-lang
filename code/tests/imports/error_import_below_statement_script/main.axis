@@ -3,4 +3,4 @@
 mode script
 
 writeln("start")
-import length2 from geometry
+import length2 from geometry.axis

@@ -1,0 +1,8 @@
+// ERROR: 'geometry.length2' cannot be imported, only files with the ending '.axis'
+// ERROR AT: main.axis:5
+mode compile
+
+import length2 from geometry.length2
+
+func main() -> i32:
+    return 0

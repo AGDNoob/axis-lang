@@ -1,6 +1,6 @@
-import ../../common/text
-import ../../common/numbers/difference as d
-import ../circle
+import ../../common/text.axis
+import ../../common/numbers/difference.axis as d
+import ../circle.axis
 
 export func width(outer: i32, inner: i32) -> i32:
     when circle.area(outer) < circle.area(inner):

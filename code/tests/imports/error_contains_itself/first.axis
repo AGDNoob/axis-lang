@@ -1,4 +1,4 @@
-import Second from second
+import Second from second.axis
 
 export First: field:
     second: Second

@@ -18,6 +18,7 @@
 
 #include "axis_parser.h"
 #include "axis_error.h"
+#include "axis_files.h"
 #include <stdarg.h>
 #include <setjmp.h>
 #include <limits.h>
@@ -133,7 +134,7 @@ static bool at_import(Parser *p)
     if (next->type == TOK_DOT)  return peek(p, 2)->type != TOK_IDENT;
     if (next->type == TOK_STAR)
         return at_name(p, 2, "from") || peek(p, 2)->type == TOK_AS;
-    if (next->type == TOK_LPAREN) {     /* import (a, b) from file */
+    if (next->type == TOK_LPAREN) {     /* import (a, b) from file.axis */
         int i = 2;
         while (peek(p, i) && peek(p, i)->type != TOK_RPAREN &&
                peek(p, i)->type != TOK_NEWLINE)
@@ -1455,8 +1456,8 @@ static ASTEnumDef parse_enum_def(Parser *p)
 /* ═════════════════════════════════════════════════════════════
  * Imports
  *
- *   import path/to/file [as name]
- *   import name [as name], ... from path/to/file
+ *   import path/to/file.axis [as name]
+ *   import name [as name], ... from path/to/file.axis
  * ═════════════════════════════════════════════════════════════ */
 
 static const char *parse_import_as(Parser *p, const char *name)
@@ -1468,12 +1469,14 @@ static const char *parse_import_as(Parser *p, const char *name)
     return expect(p, TOK_IDENT)->str_val;
 }
 
-/* The path as written; *last becomes the name of the file without folders. */
+/* The path without ".axis"; *last becomes the name of the file without
+ * folders. */
 static const char *parse_import_path(Parser *p, const char **last)
 {
     if (match(p, TOK_STRING_LIT))
-        parse_error(p, "write the file name without quotes: import geometry");
-    if (match(p, TOK_DOT))
+        parse_error(p, "write the file name without quotes: "
+                       "import geometry.axis");
+    if (match(p, TOK_DOT) && peek(p, 1)->type == TOK_SLASH)
         parse_error(p, "imports are always relative to this file, "
                        "write it without './'");
     const char *path = "";
@@ -1498,18 +1501,87 @@ static const char *parse_import_path(Parser *p, const char **last)
     }
 }
 
+/* Report an error at an earlier token */
+static void go_back(Parser *p, int pos)
+{
+    p->pos = pos;
+    p->cur = &p->tokens[pos];
+}
+
+/* The source text from one token to another one */
+static const char *text_between(Parser *p, int first, int last)
+{
+    const char *start = p->tokens[first].start;
+    const char *end   = p->tokens[last].start + p->tokens[last].length;
+    return arena_strndup(p->arena, start, (size_t)(end - start));
+}
+
+/* ".axis" behind the path.  The import starts at token first, the path at
+ * token file.  Returns false if something else follows that is no ending. */
+static bool parse_import_ending(Parser *p, int first, int file, bool is_names)
+{
+    const char  *line    = text_between(p, first, p->pos - 1);
+    bool         has_dot = match(p, TOK_DOT);
+    const Token *ending  = peek(p, has_dot);
+
+    if (has_dot && at_name(p, 1, "axis")) {
+        advance(p);
+        advance(p);
+        if (!is_names && match(p, TOK_DOT) && is_word(peek(p, 1))) {
+            const char *path = text_between(p, file, p->pos - 1);
+            advance(p);
+            parse_error(p, "write 'import %.*s from %s' for a single name",
+                        cur(p)->length, cur(p)->start, path);
+        }
+        return true;
+    }
+
+    /* Missing or not in lower case: show the right line */
+    bool is_upper = has_dot && ending->type == TOK_IDENT &&
+                    same_ignoring_case(ending->str_val, "axis");
+    const Token *next = is_upper ? ending + 1 : ending;
+    if (is_upper || next->type == TOK_NEWLINE || next->type == TOK_EOF ||
+        next->type == TOK_AS) {
+        bool has_as = !is_names && next->type == TOK_AS &&
+                      next[1].type == TOK_IDENT;
+        go_back(p, file);
+        parse_error(p, "write '%s.axis%s%s', %s", line, has_as ? " as " : "",
+                    has_as ? next[1].str_val : "",
+                    is_upper ? "the ending is always in lower case"
+                             : "with the ending of the file");
+    }
+    if (!has_dot) return false;
+
+    /* Another ending, or a dot in front of the last part */
+    int last = p->pos + 1;
+    while (p->tokens[last + 1].type == TOK_DOT && is_word(&p->tokens[last + 2]))
+        last += 2;
+    const Token *end = &p->tokens[last];
+    if (end[1].type == TOK_SLASH ||
+        (end->type == TOK_IDENT && strcmp(end->str_val, "axis") == 0))
+        parse_error(p, "the names of files and folders cannot have a '.', "
+                       "folders are separated by '/': "
+                       "import shapes/circle.axis");
+    const char *name = text_between(p, file, last);
+    go_back(p, file);
+    parse_error(p, "'%s' cannot be imported, only files with the ending "
+                   "'.axis'", name);
+    return false; /* unreachable */
+}
+
 static ASTImport *parse_import(Parser *p)
 {
     ASTImport *imp = ARENA_NEW(p->arena, ASTImport);
+    int first = p->pos;
     advance(p); /* import */
 
     if (match(p, TOK_STAR))
         parse_error(p, "'*' does not exist, list the names: "
-                       "import a, b from file");
+                       "import a, b from file.axis");
 
     if (match(p, TOK_LPAREN))
         parse_error(p, "write the names without brackets: "
-                       "import a, b from file");
+                       "import a, b from file.axis");
 
     /* Single names, if a comma or another word follows the first one */
     Token *t = peek(p, 1);
@@ -1532,7 +1604,7 @@ static ASTImport *parse_import(Parser *p)
         }
         if (!at_name(p, 0, "from"))
             parse_error(p, "expected 'from' and a file after the names: "
-                           "import a, b from file");
+                           "import a, b from file.axis");
         advance(p);
         imp->name_count = names.count;
         imp->names = arena_alloc(p->arena,
@@ -1542,21 +1614,18 @@ static ASTImport *parse_import(Parser *p)
     }
 
     const char *last;
+    int  file = p->pos;
     imp->loc  = loc(p);
     imp->path = parse_import_path(p, &last);
-    if (match(p, TOK_DOT)) {
-        if (at_name(p, 1, "axis"))
-            parse_error(p, "write the file name without '.axis': import %s",
-                        imp->path);
-        parse_error(p, "folders are separated by '/': import shapes/circle");
-    }
+    bool has_ending = parse_import_ending(p, first, file, imp->name_count > 0);
     if (imp->name_count == 0)
         imp->local = parse_import_as(p, last);
     if (match(p, TOK_COMMA))
         parse_error(p, "write every file in a line of its own");
     if (!at_end(p) && !match(p, TOK_NEWLINE))
-        parse_error(p, "unexpected %s after the import (file names can only "
-                       "have letters, digits and '_')", cur_text(p));
+        parse_error(p, "unexpected %s after the import%s", cur_text(p),
+                    has_ending ? "" : " (file names can only have letters, "
+                                      "digits and '_')");
     return imp;
 }
 
@@ -1638,7 +1707,7 @@ ASTProgram *parser_parse(Parser *p)
         }
         if (at_name(p, 0, "from") && is_word(peek(p, 1)))
             parse_error(p, "write it the other way round: "
-                           "import name from file");
+                           "import name from file.axis");
         if (at_import(p)) {
             if (p->seen_code) misplaced_import(p);
             ptrvec_push(&imports, parse_import(p), p->arena);

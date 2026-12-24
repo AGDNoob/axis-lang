@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:9
 mode compile
 
-import axes
+import axes.axis
 
 func main() -> i32:
     a: axes.Axis = axes.Axis.Y

@@ -1,5 +1,5 @@
-import ../geometry
-import ../tools/first as f
+import ../geometry.axis
+import ../tools/first.axis as f
 
 export func move(update v: geometry.Vec2):
     v.x += 1

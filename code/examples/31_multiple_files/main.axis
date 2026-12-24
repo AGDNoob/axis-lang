@@ -7,9 +7,9 @@
 
 mode script
 
-import menu                      // the whole file: menu.Drink, menu.price
-import Size from menu            // a single name: Size
-import text/receipt as paper     // a file in a folder, with another name
+import menu.axis                      // the whole file: menu.Drink, menu.price
+import Size from menu.axis            // a single name: Size
+import text/receipt.axis as paper     // a file in a folder, with another name
 
 coffee: menu.Drink = menu.Drink("Coffee", 240)
 tea: menu.Drink = menu.Drink("Tea", 200)

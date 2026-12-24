@@ -7,8 +7,8 @@
 // OUTPUT: main
 mode compile
 
-import flat
-import solid
+import flat.axis
+import solid.axis
 
 // All three files have a type Vec, and functions size and help
 Vec: field:

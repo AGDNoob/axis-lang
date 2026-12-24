@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:6
 mode script
 
-import menu/text
-import game/text
+import menu/text.axis
+import game/text.axis
 
 writeln(text.title())

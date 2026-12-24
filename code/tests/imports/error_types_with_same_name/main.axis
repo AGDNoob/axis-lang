@@ -2,8 +2,8 @@
 // ERROR AT: main.axis:10
 mode compile
 
-import geometry
-import vector
+import geometry.axis
+import vector.axis
 
 func main() -> i32:
     v: vector.Vec2

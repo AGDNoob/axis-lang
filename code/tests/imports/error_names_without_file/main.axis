@@ -1,4 +1,4 @@
-// ERROR: expected 'from' and a file after the names: import a, b from file
+// ERROR: expected 'from' and a file after the names: import a, b from file.axis
 // ERROR AT: main.axis:5
 mode compile
 

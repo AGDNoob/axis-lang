@@ -2,8 +2,8 @@
 // ERROR AT: main.axis:6
 mode compile
 
-import Vec2 from geometry
-import Vec2 from vector
+import Vec2 from geometry.axis
+import Vec2 from vector.axis
 
 func main() -> i32:
     return 0

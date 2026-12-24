@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:8
 mode compile
 
-import area from shapes/circle
+import area from shapes/circle.axis
 
 func main() -> i32:
     writeln(area("big"))

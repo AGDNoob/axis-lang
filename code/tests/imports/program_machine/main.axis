@@ -4,10 +4,10 @@
 // OUTPUT: steps: 123
 mode compile
 
-import machine/code
-import machine/code as c
-import run, Result from machine/run
-import programs
+import machine/code.axis
+import machine/code.axis as c
+import run, Result from machine/run.axis
+import programs.axis
 
 // A small stack machine. The program is a list of commands.
 func execute(p: code.Program, first: i64, update steps: i32):

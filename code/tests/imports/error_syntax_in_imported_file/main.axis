@@ -2,7 +2,7 @@
 // ERROR AT: geometry.axis:1
 mode compile
 
-import geometry
+import geometry.axis
 
 func main() -> i32:
     writeln(geometry.one())

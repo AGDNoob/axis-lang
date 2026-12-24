@@ -2,8 +2,8 @@
 // OUTPUT: 7
 mode script
 
-import tool
-import main from other
+import tool.axis
+import main from other.axis
 
 writeln(tool.main(5))
 writeln(main())

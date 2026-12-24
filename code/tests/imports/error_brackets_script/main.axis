@@ -1,7 +1,7 @@
-// ERROR: write the names without brackets: import a, b from file
+// ERROR: write the names without brackets: import a, b from file.axis
 // ERROR AT: main.axis:5
 mode script
 
-import (area) from geometry
+import (area) from geometry.axis
 
 writeln(area(2))

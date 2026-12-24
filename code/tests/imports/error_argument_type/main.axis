@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:8
 mode compile
 
-import geometry
+import geometry.axis
 
 func main() -> i32:
     writeln(geometry.length2(5))

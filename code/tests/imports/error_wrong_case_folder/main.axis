@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:5
 mode compile
 
-import area from Shapes/circle
+import area from Shapes/circle.axis
 
 func main() -> i32:
     writeln(area(2))

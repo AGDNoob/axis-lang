@@ -1,0 +1,16 @@
+// OUTPUT: 11
+// OUTPUT: 6
+mode script
+
+// These lines look like imports, but import is a variable here
+Point: field:
+    x: i32 = 1
+    axis: i32 = 2
+
+import: Point
+import.x = 5
+import.axis = 6
+writeln(import.x + import.axis)
+import.x
+import.axis
+writeln(import.axis)

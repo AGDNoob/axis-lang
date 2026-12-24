@@ -2,6 +2,6 @@
 // ERROR AT: text.axis:2
 mode script
 
-import text
+import text.axis
 
 writeln(text.title())

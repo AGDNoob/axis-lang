@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:5
 mode compile
 
-import geometry as 3
+import geometry.axis as 3
 
 func main() -> i32:
     return 0

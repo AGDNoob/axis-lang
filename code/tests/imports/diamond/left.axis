@@ -1,4 +1,4 @@
-import Vec2, sum from base
+import Vec2, sum from base.axis
 
 export Pair: field:
     first: Vec2

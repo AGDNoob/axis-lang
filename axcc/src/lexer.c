@@ -616,7 +616,7 @@ Token lexer_next(Lexer *lex)
 
         if (c == '\\' && in_import_line(lex))
             lex_error(lex, lex->line, lex->col, "unexpected character: '\\' "
-                      "(folders are separated by '/': import shapes/circle)");
+                      "(folders are separated by '/': import shapes/circle.axis)");
         else
             lex_error(lex, lex->line, lex->col,
                       "unexpected character: '%c' (0x%02x)",

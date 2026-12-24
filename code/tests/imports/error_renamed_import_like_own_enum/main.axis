@@ -2,7 +2,7 @@
 // ERROR AT: main.axis
 mode compile
 
-import Vec2 as Axis from geometry
+import Vec2 as Axis from geometry.axis
 
 Axis: enum:
     X

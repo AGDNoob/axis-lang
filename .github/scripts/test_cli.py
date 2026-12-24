@@ -77,11 +77,11 @@ def number_file(n):
 def write_script(f):
     f.write("main.axis", """
         mode script
-        import first
+        import first.axis
         writeln(first.number())
         """)
     f.write("first.axis", """
-        import number as inner from parts/second
+        import number as inner from parts/second.axis
         export func number() -> i32:
             return 100 + inner()
         """)
@@ -106,7 +106,7 @@ def test_cache_notices_every_change(f):
     # this file is not imported any more
     f.write("parts/second.axis", number_file(4))
     f.axis("run", "main.axis").expect(0, "3\n")
-    f.write("main.axis", "mode script\nimport parts/second\nwriteln(second.number())\n")
+    f.write("main.axis", "mode script\nimport parts/second.axis\nwriteln(second.number())\n")
     f.axis("run", "main.axis").expect(0, "4\n")
     f.write("parts/second.axis", number_file(5))
     f.axis("main.axis").expect(0, "5\n")
@@ -128,8 +128,8 @@ def test_cache_notices_older_file(f):
 def test_cache_notices_swapped_files(f):
     f.write("main.axis", """
         mode script
-        import a
-        import b
+        import a.axis
+        import b.axis
         write(a.number())
         writeln(b.number())
         """)
@@ -162,7 +162,7 @@ def test_cache_and_broken_import(f):
 
 def test_cache_of_two_scripts(f):
     write_script(f)
-    f.write("other.axis", "mode script\nimport first\nwriteln(first.number() * 2)\n")
+    f.write("other.axis", "mode script\nimport first.axis\nwriteln(first.number() * 2)\n")
     f.axis("run", "main.axis").expect(0, "101\n")
     f.axis("run", "other.axis").expect(0, "202\n")
     f.write("parts/second.axis", number_file(2))
@@ -237,7 +237,7 @@ def test_cache_with_program_of_other_text(f):
 
 LIBRARY = """
     // no "mode" line and no main()
-    import ../common/numbers
+    import ../common/numbers.axis
 
     export Vec2: field:
         x: i32 = 0
@@ -284,12 +284,12 @@ def test_check_file_without_main_and_export(f):
 def test_check_finds_errors_of_all_files(f):
     f.write("main.axis", """
         mode compile
-        import first
+        import first.axis
         func main() -> i32:
             return "zero"
         """)
     f.write("first.axis", """
-        import parts/second
+        import parts/second.axis
         export func one() -> i32:
             return "one"
         export func two() -> i32:
@@ -303,7 +303,7 @@ def test_check_finds_errors_of_all_files(f):
 
 def test_check_has_no_needless_errors(f):
     """One mistake does not make correct lines look wrong"""
-    f.write("main.axis", "mode script\nimport lib\nwriteln(lib.sum())\n")
+    f.write("main.axis", "mode script\nimport lib.axis\nwriteln(lib.sum())\n")
     f.write("lib.axis", """
         export func sum() -> i32:
             x: i32 = (1 + 2
@@ -315,14 +315,14 @@ def test_check_has_no_needless_errors(f):
     f.write("lib.axis", "export func sum() -> i32:\n        writeln(1)\n    return 1\n")
     f.axis("check", "main.axis").expect(1, "", "indentation level 4", "1 error found")
     f.write("lib.axis", "export func sum() -> i32:\n    return 1\n")
-    f.write("main.axis", "import lib\nmode script\nwriteln(lib.sum())\nwriteln(2)\n")
+    f.write("main.axis", "import lib.axis\nmode script\nwriteln(lib.sum())\nwriteln(2)\n")
     f.axis("check", "main.axis").expect(1, "", "'mode' has to be the first line", "1 error found")
 
 
 def test_check_library_with_type_main(f):
     """main() is only something special if it is a function"""
     f.write("lib.axis", """
-        import other
+        import other.axis
         export main: field:
             x: i32 = 0
         export func five() -> i32:
@@ -336,10 +336,10 @@ def test_check_library_with_type_main(f):
 def test_check_has_no_needless_warnings(f):
     f.write("main.axis", """
         mode compile
-        import Vec2 from types
-        import types as t
-        import numbers
-        import sum as add from numbers
+        import Vec2 from types.axis
+        import types.axis as t
+        import numbers.axis
+        import sum as add from numbers.axis
         func show(v: Vec2):
             writeln(v.x)
         func main() -> i32:
@@ -368,7 +368,7 @@ def test_check_stdin(f):
         export func area(radius: i32) -> i32:
             return 3 * radius * radius
         """)
-    good = "mode script\nimport shapes/circle\nwriteln(circle.area(2))\n"
+    good = "mode script\nimport shapes/circle.axis\nwriteln(circle.area(2))\n"
     # the imports are found next to the path, no matter where the command runs
     f.axis("check", "--stdin", "app/main.axis", stdin=good).expect(0)
     f.axis("check", "main.axis", "--all", "--stdin", cwd="app", stdin=good).expect(0)
@@ -399,19 +399,19 @@ def test_check_stdin_in_a_circle(f):
     """An imported file that imports the checked file has to see the new text"""
     f.write("main.axis", """
         mode compile
-        import helper
+        import helper.axis
         func main() -> i32:
             return helper.run()
         """)
     f.write("helper.axis", """
-        import main
+        import main.axis
         export func run() -> i32:
             return main.added()
         """)
     f.axis("check", "main.axis").expect(1, "", "there is no 'added' in 'main.axis'")
     f.axis("check", "--stdin", "main.axis", stdin="""
         mode compile
-        import helper
+        import helper.axis
         func main() -> i32:
             return helper.run()
         export func added() -> i32:
@@ -424,14 +424,14 @@ def test_check_stdin_in_a_circle(f):
 def test_other_working_folder(f):
     f.write("project/app/main.axis", """
         mode compile
-        import ../common/text
-        import parts/number
+        import ../common/text.axis
+        import parts/number.axis
         func main() -> i32:
             writeln(text.quote("a"))
             return number.number()
         """)
     f.write("project/app/parts/number.axis", """
-        import ../../common/text
+        import ../../common/text.axis
         export func number() -> i32:
             writeln(text.quote("b"))
             return 3
@@ -469,7 +469,7 @@ def test_main_file_without_extension(f):
     write_script(f)
     f.write("first", """
         mode script
-        import number as other from first
+        import number as other from first.axis
         func number() -> i32:
             return 5
         writeln(number() + other())
@@ -481,7 +481,7 @@ def test_main_file_without_extension(f):
 def test_upper_and_lower_case(f):
     f.write("main.axis", """
         mode compile
-        import helper
+        import helper.axis
         export Size: field:
             n: i32 = 4
         func main() -> i32:
@@ -489,7 +489,7 @@ def test_upper_and_lower_case(f):
             return helper.number(s)
         """)
     f.write("helper.axis", """
-        import Size from main
+        import Size from main.axis
         export func number(s: Size) -> i32:
             return s.n
         """)
@@ -499,7 +499,7 @@ def test_upper_and_lower_case(f):
     else:
         # Two different files
         f.write("Helper.axis", number_file(5))
-        f.write("main.axis", "mode compile\nimport Helper\nimport helper\nexport Size: field:\n    n: i32 = 4\n"
+        f.write("main.axis", "mode compile\nimport Helper.axis\nimport helper.axis\nexport Size: field:\n    n: i32 = 4\n"
                 "func main() -> i32:\n    s: Size\n    return Helper.number() * 10 + helper.number(s)\n")
         f.build_and_run("main.axis").expect(54)
 
@@ -507,21 +507,21 @@ def test_upper_and_lower_case(f):
 # ── Unusual files ────────────────────────────────────────────
 
 def test_line_endings(f):
-    f.write("main.axis", "mode script\r\n\r\nimport first\r\nimport number as n from second\r\n\r\n"
+    f.write("main.axis", "mode script\r\n\r\nimport first.axis\r\nimport number as n from second.axis\r\n\r\n"
             "writeln(first.number() + n())\r\n")
     f.write("first.axis", number_file(1).replace("\n", "\r\n"))
     f.write("second.axis", number_file(2).rstrip("\n"))
     f.axis("run", "main.axis").expect(0, "3\n")
     # the import is the last line of the file
-    f.write("first.axis", "import second")
-    f.write("main.axis", "mode script\nimport first")
+    f.write("first.axis", "import second.axis")
+    f.write("main.axis", "mode script\nimport first.axis")
     f.axis("run", "main.axis").expect(0, "")
     f.write("first.axis", "")
     f.axis("run", "main.axis").expect(0, "")
 
 
 def test_folder_with_name_of_a_file(f):
-    f.write("main.axis", "mode script\nimport geometry\n")
+    f.write("main.axis", "mode script\nimport geometry.axis\n")
     os.mkdir(f.file("geometry.axis"))
     f.axis("run", "main.axis").expect(1, "", "main.axis\", line 2")
 
@@ -531,7 +531,7 @@ def test_many_files(f):
     count = 200
     for i in range(count):
         f.write(f"chain/link{i}.axis", f"""
-            import link{(i + 1) % count} as next
+            import link{(i + 1) % count}.axis as next
             export Link{i}: field:
                 n: i32 = {i}
             export func sum(steps: i32) -> i32:
@@ -541,7 +541,7 @@ def test_many_files(f):
                 return l.n + next.sum(steps - 1)
             """)
     f.write("main.axis", "mode compile\n"
-            + "".join(f"import chain/link{i}\nimport Link{i} from chain/link{i}\n" for i in range(count))
+            + "".join(f"import chain/link{i}.axis\nimport Link{i} from chain/link{i}.axis\n" for i in range(count))
             + "func main() -> i32:\n    n: i32 = 0\n"
             + "".join(f"    a{i}: Link{i} = link{i}.Link{i}()\n    n += a{i}.n\n" for i in range(count))
             + "    writeln(n)\n"
@@ -555,10 +555,10 @@ def test_long_names(f):
     file, name = "f" * 90, "n" * 300
     f.write(f"{file}.axis", f"export {name}: field:\n    {name}: i32 = 6\n"
             f"export func get_{name}(v: {name}) -> i32:\n    return v.{name}\n")
-    f.write("main.axis", f"mode compile\nimport {file}\nfunc main() -> i32:\n"
+    f.write("main.axis", f"mode compile\nimport {file}.axis\nfunc main() -> i32:\n"
             f"    v: {file}.{name}\n    return {file}.get_{name}(v)\n")
     f.build_and_run("main.axis").expect(6)
-    f.write("main.axis", f"mode compile\nimport {file}\nfunc main() -> i32:\n    return {file}.get_{name}(5)\n")
+    f.write("main.axis", f"mode compile\nimport {file}.axis\nfunc main() -> i32:\n    return {file}.get_{name}(5)\n")
     f.axis("check", "main.axis").expect(1, "", "main.axis\", line 4", "Error: Arg 1 to")
 
 
@@ -567,7 +567,7 @@ def test_long_names(f):
 def test_dump_options(f):
     f.write("main.axis", """
         mode compile
-        import length2, Vec2 from vector
+        import length2, Vec2 from vector.axis
         func main() -> i32:
             v: Vec2
             return length2(v)
@@ -582,13 +582,14 @@ def test_dump_options(f):
         f.axis("build", "main.axis", "-o", "program", option).expect(0, "")
     # the main file and the imported file
     f.axis("build", "main.axis", "-o", "program", "--dump-ast").expect(
-        0, "", "main.axis", "vector.axis", "fn main() -> i32", "fn length2(v: Vec2) -> i32", "left: i32 = 3")
+        0, "", "main.axis", "import length2 as length2, Vec2 as Vec2 from vector.axis", "vector.axis",
+        "fn main() -> i32", "fn length2(v: Vec2) -> i32", "left: i32 = 3")
 
 
 def test_without_command(f):
     write_script(f)
     f.axis("main.axis").expect(0, "101\n")
-    f.write("main.axis", "mode compile\nimport first\nfunc main() -> i32:\n    return first.number()\n")
+    f.write("main.axis", "mode compile\nimport first.axis\nfunc main() -> i32:\n    return first.number()\n")
     f.axis("main.axis", "-o", "program" + EXE).expect(0, "")
     Result(subprocess.run([f.file("program" + EXE)], capture_output=True, timeout=60)).expect(101)
 

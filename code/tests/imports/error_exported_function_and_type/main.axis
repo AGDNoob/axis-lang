@@ -2,7 +2,7 @@
 // ERROR AT: box.axis
 mode compile
 
-import box
+import box.axis
 
 func main() -> i32:
     return 0

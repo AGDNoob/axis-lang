@@ -2,6 +2,6 @@
 // ERROR AT: main.axis:5
 mode script
 
-import tool
+import tool.axis
 
 writeln(tool.twice(2))

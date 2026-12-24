@@ -4,7 +4,7 @@
 // WARNING AT: shapes.axis:4
 mode compile
 
-import shapes
+import shapes.axis
 
 func main() -> i32:
     writeln(shapes.area(2))

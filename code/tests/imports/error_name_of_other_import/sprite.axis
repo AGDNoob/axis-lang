@@ -1,4 +1,4 @@
-import Vec2 from geometry
+import Vec2 from geometry.axis
 
 export Sprite: field:
     position: Vec2

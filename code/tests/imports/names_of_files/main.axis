@@ -4,8 +4,8 @@
 // OUTPUT: 4
 mode compile
 
-import geometry
-import helper
+import geometry.axis
+import helper.axis
 
 // members and enum values may have the name of an imported file
 Item: field:

@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:7
 mode script
 
-import geometry
+import geometry.axis
 
 geometry: i32 = 5
 writeln(geometry)

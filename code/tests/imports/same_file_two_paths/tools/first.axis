@@ -1,4 +1,4 @@
-import Vec2 from ../geometry
+import Vec2 from ../geometry.axis
 
 export func sum(v: Vec2) -> i32:
     return v.x + v.y

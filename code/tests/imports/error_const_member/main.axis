@@ -2,7 +2,7 @@
 // ERROR AT: main.axis:10
 mode compile
 
-import items
+import items.axis
 
 func main() -> i32:
     i: items.Item

@@ -1,4 +1,4 @@
-import Corner from corner
+import Corner from corner.axis
 
 export Depth: enum:
     Flat

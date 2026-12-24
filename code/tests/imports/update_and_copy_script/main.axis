@@ -5,8 +5,8 @@
 // OUTPUT: 2 1
 mode script
 
-import tools
-import move from tools
+import tools.axis
+import move from tools.axis
 
 v: tools.Vec2 = tools.Vec2(1, 2)
 move(v, 10, 0)

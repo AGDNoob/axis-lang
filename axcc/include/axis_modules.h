@@ -21,8 +21,8 @@ typedef struct Binding Binding;
 struct Module {
     SourceFile  file;
     size_t      text_len;
-    const char *name;           /* as in an import of the main file:
-                                 * "geometry", "shapes/circle"              */
+    const char *name;           /* path from the folder of the main file
+                                 * without ".axis": "shapes/circle"         */
     bool        is_broken;      /* has syntax errors                        */
     bool        has_id;
     FileId      id;

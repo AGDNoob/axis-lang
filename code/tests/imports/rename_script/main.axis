@@ -2,8 +2,8 @@
 // OUTPUT: 27
 mode script
 
-import shapes/circle as c
-import area as square_area, Vec2 as Point from shapes/square
+import shapes/circle.axis as c
+import area as square_area, Vec2 as Point from shapes/square.axis
 
 p: Point = Point(3, 4)
 writeln(c.area(2))

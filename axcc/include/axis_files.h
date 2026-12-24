@@ -33,6 +33,8 @@ typedef enum {
     NAME_FOUND,
 } NameMatch;
 
+bool same_ignoring_case(const char *a, const char *b);
+
 /* Look for a file or folder in dir ("" or with a separator at the end).
  * With NAME_OTHER_CASE, name is changed to the one that exists. */
 NameMatch file_find(Arena *arena, const char *dir, char *name);

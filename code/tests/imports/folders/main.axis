@@ -5,9 +5,9 @@
 // OUTPUT: 27
 mode compile
 
-import shapes/circle
-import shapes/flat_2d/ring_2
-import _numbers
+import shapes/circle.axis
+import shapes/flat_2d/ring_2.axis
+import _numbers.axis
 
 func main() -> i32:
     writeln(circle.area(2))

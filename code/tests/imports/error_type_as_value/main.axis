@@ -2,6 +2,6 @@
 // ERROR AT: main.axis:7
 mode script
 
-import geometry
+import geometry.axis
 
 writeln(geometry.Vec2)

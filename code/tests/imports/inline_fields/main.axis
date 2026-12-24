@@ -6,9 +6,9 @@
 // OUTPUT: 1 2
 mode compile
 
-import game
-import show from game
-import other
+import game.axis
+import show from game.axis
+import other.axis
 
 // Same name and same members as in game.axis and other.axis
 Game: field:

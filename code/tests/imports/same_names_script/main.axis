@@ -5,8 +5,8 @@
 // OUTPUT: 1
 mode script
 
-import first
-import second
+import first.axis
+import second.axis
 
 // The private types and functions of the three files have the same names
 State: enum:

@@ -1,4 +1,4 @@
-import ../shapes/circle as c
+import ../shapes/circle.axis as c
 
 export func area(r: i32) -> i32:
     return 3 * r * r

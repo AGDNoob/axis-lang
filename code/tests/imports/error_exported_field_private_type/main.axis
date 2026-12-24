@@ -2,7 +2,7 @@
 // ERROR AT: player.axis
 mode compile
 
-import player
+import player.axis
 
 func main() -> i32:
     p: player.Player

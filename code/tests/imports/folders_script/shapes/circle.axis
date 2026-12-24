@@ -1,5 +1,5 @@
-import ../common/text
-import square from helpers/numbers
+import ../common/text.axis
+import square from helpers/numbers.axis
 
 export func area(radius: i32) -> i32:
     return 3 * square(radius)

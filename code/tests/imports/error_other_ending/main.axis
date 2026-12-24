@@ -1,0 +1,8 @@
+// ERROR: 'geometry.txt' cannot be imported, only files with the ending '.axis'
+// ERROR AT: main.axis:5
+mode compile
+
+import geometry.txt
+
+func main() -> i32:
+    return 0
