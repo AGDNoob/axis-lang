@@ -1,0 +1,279 @@
+// INPUT: 1
+// OUTPUT: -202329321
+// OUTPUT: 5
+// OUTPUT: 4
+// OUTPUT: -694
+// OUTPUT: -426
+// OUTPUT: -2787
+// OUTPUT: -2551
+// OUTPUT: -13305
+// OUTPUT: -12801
+// OUTPUT: -65948
+// OUTPUT: -60926
+// OUTPUT: -329216
+// OUTPUT: -279676
+// OUTPUT: -1645609
+// OUTPUT: -1232801
+// OUTPUT: -8227627
+// OUTPUT: -5139051
+// OUTPUT: -41137770
+// OUTPUT: -19592176
+// OUTPUT: -205688538
+// OUTPUT: -62560926
+// OUTPUT: -1028442431
+// OUTPUT: -111389051
+// OUTPUT: -1424998426
+// OUTPUT: 5
+// OUTPUT: 12016
+// OUTPUT: 25030
+// OUTPUT: 42049
+// OUTPUT: 19819
+// OUTPUT: 7207
+// OUTPUT: 30030
+// OUTPUT: 700700432
+// OUTPUT: 1
+// OUTPUT: 0
+// OUTPUT: 14749
+// OUTPUT: 1636
+// OUTPUT: 0
+// OUTPUT: 146542584
+// OUTPUT: 0
+// OUTPUT: 1611
+// OUTPUT: 5
+// OUTPUT: 10752928
+// OUTPUT: 0
+// OUTPUT: 5
+// OUTPUT: 2
+mode compile
+
+// Loops with a few or many iterations, that are written several times by the
+// optimizer. The number of iterations must stay the same.
+func fixed(one: i32) -> i32:
+    a: (i32; 16)
+    i: i32 = 0
+    while i < 16:
+        a[i] = i * i - 20 * one
+        i += 1
+    sum: i32 = 0
+    i = 0
+    while i < 3:
+        sum = sum * 3 + a[i]
+        i += 1
+    sum = sum * 3 + i
+    // 5, 7 and 9 iterations, with other steps and conditions
+    i = 1
+    while i <= 13:
+        sum = sum * 3 + a[i]
+        i += 3
+    sum = sum * 3 + i
+    i = 14
+    while i > 0:
+        sum = sum * 3 - a[i]
+        i -= 2
+    sum = sum * 3 + i
+    i = 15
+    while i >= 7:
+        sum = sum * 3 - a[i]
+        i -= 1
+    sum = sum * 3 + i
+    // One iteration, and none
+    i = 15
+    while i < 16:
+        sum = sum * 3 + a[i]
+        i += 5
+    while i < 16:
+        sum = sum * 3 + a[i]
+        i += 5
+    return sum * 3 + i
+
+func up_to(n: i32) -> i32:
+    a: (i32; 40)
+    i: i32 = 0
+    while i < 40:
+        a[i] = i * 7 - 90
+        i += 1
+    sum: i32 = 1
+    last: i32 = 0
+    i = 0
+    while i < n:
+        last = copy a[i]
+        sum = sum * 5 + last
+        i += 1
+    return sum * 5 + last * 3 + i
+
+func down_from(n: i32) -> i32:
+    a: (i32; 40)
+    i: i32 = 0
+    while i < 40:
+        a[i] = i * i - 90
+        i += 1
+    sum: i32 = 1
+    i = n
+    while i >= 0:
+        sum = sum * 5 + a[i]
+        i -= 1
+    return sum * 5 + i
+
+// Two values that change places in every iteration
+func exchange(n: i32) -> i32:
+    a: (i32; 12)
+    i: i32 = 0
+    while i < 12:
+        a[i] = i + 3
+        i += 1
+    x: i32 = 1
+    y: i32 = 2
+    i = 0
+    while i < n:
+        old: i32 = x
+        x = y
+        y = old + a[i]
+        i += 1
+    return x * 1000 + y
+
+// The loop can end earlier, and iterations can be left out
+func find(value: i32, n: i32) -> i32:
+    a: (i32; 30)
+    i: i32 = 0
+    while i < 30:
+        a[i] = (i * 11) % 30
+        i += 1
+    seen: i32 = 0
+    i = 0
+    while i < n:
+        when a[i] == value:
+            stop
+        when a[i] % 3 == 0:
+            i += 1
+            skip
+        seen += a[i]
+        i += 1
+    return seen * 100 + i
+
+func rows(n: i32) -> i32:
+    a: ((i32; 4); 4)
+    b: ((i32; 4); 4)
+    c: ((i32; 4); 4)
+    i: i32 = 0
+    j: i32 = 0
+    k: i32 = 0
+    while i < 4:
+        j = 0
+        while j < 4:
+            a[i][j] = i * 3 + j * n
+            b[i][j] = i - j * 2
+            j += 1
+        i += 1
+    i = 0
+    while i < 4:
+        j = 0
+        while j < 4:
+            sum: i32 = 0
+            k = 0
+            while k < 4:
+                sum += a[i][k] * b[k][j]
+                k += 1
+            c[i][j] = sum
+            j += 1
+        i += 1
+    result: i32 = 0
+    i = 0
+    while i < 4:
+        j = 3
+        while j >= 0:
+            result = result * 7 + c[j][i]
+            j -= 1
+        i += 1
+    return result
+
+// The limit is close to the largest and to the smallest number
+func edge(first: i32, limit: i32) -> i32:
+    a: (i32; 8)
+    i: i32 = 0
+    while i < 8:
+        a[i] = i + 1
+        i += 1
+    count: i32 = 0
+    i = first
+    while i < limit:
+        count = count * 3 + a[i & 7]
+        i += 1
+    return count
+
+func edge_down(first: i32, limit: i32) -> i32:
+    a: (i32; 8)
+    i: i32 = 0
+    while i < 8:
+        a[i] = i + 1
+        i += 1
+    count: i32 = 0
+    i = first
+    while i > limit:
+        count = count * 3 + a[i & 7]
+        i -= 3
+    return count
+
+func edge_unsigned(first: u32, limit: u32) -> i32:
+    a: (i32; 8)
+    i: i32 = 0
+    while i < 8:
+        a[i] = i + 1
+        i += 1
+    count: i32 = 0
+    k: u32 = first
+    while k < limit:
+        count = count * 3 + a[k & 7]
+        k += 1
+    return count
+
+// A condition with a known result directly after another one
+func known(z: i32) -> i32:
+    list: (i16; 4)
+    for x in list:
+        unused: i32 = 0
+    a: i32 = 5 ^ z
+    b: i32 = a >> 1
+    flag: bool = ((z ^ z) != 0)
+    end: u8 = 0
+    end += z
+    for k in range(1, end):
+        flag = False
+    when z == 1:
+        a = b
+        w: bool = ((flag or False) or True)
+    else when True:
+        unused2: i32 = 0
+    return a
+
+func main() -> i32:
+    one: i32 = input()
+    writeln(fixed(one))
+    n: i32 = 0
+    while n < 11:
+        writeln(up_to(n))
+        writeln(down_from(n - 1))
+        n += 1
+    writeln(up_to(40 * one))
+    writeln(up_to(-5 * one))
+    writeln(exchange(5 * one))
+    writeln(exchange(8 * one))
+    writeln(exchange(11 * one))
+    writeln(find(29 * one, 30))
+    writeln(find(17 * one, 30))
+    writeln(find(100 * one, 30))
+    writeln(rows(one))
+    smallest: i32 = -2147483647 - one
+    writeln(edge(smallest, smallest + 1))
+    writeln(edge(smallest, smallest))
+    writeln(edge(smallest, smallest + 9))
+    writeln(edge(2147483640 * one, 2147483647))
+    writeln(edge(one, smallest))
+    writeln(edge_down(2147483647 * one, 2147483600))
+    writeln(edge_down(2147483647 * one, 2147483647))
+    writeln(edge_down(smallest + 20, smallest + 2))
+    writeln(edge_unsigned(0, 2))
+    writeln(edge_unsigned(4294967280, 4294967295))
+    writeln(edge_unsigned(3, 0))
+    writeln(known(one - 1))
+    writeln(known(one))
+    return 0

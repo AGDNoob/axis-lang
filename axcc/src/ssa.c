@@ -944,6 +944,52 @@ void ssa_destruct(SSAFunc *sf)
     fn->temp_count = sf->ssa_temp_count;
 }
 
+/*     jz other                      constants
+ *     constants; jmp L      =>      jnz L
+ * other:                        other:
+ */
+static void remove_edge_block(SSAFunc *sf, int e)
+{
+    IRInstr  *code = sf->ir_func->instrs;
+    SSABlock *blk  = &sf->blocks[e], *pred = &sf->blocks[e - 1];
+    if (blk->pred_count != 1 || blk->preds[0] != e - 1 || blk->succ_count != 1 ||
+        blk->succs[0] == e + 1 || count_live_phis(blk) > 0 || pred->succ_count != 2 ||
+        pred->succs[0] != e + 1 || pred->succs[1] != e || blk->succs[0] == e ||
+        sf->blocks[blk->succs[0]].idom == e ||      /* more than an edge */
+        blk->instr_start != pred->instr_end || blk->instr_end <= blk->instr_start ||
+        pred->instr_end <= pred->instr_start)
+        return;
+    int at = pred->instr_end - 1, end = blk->instr_end - 1;
+    IRInstr jump = code[at];
+    if ((jump.op != IR_JZ && jump.op != IR_JNZ) || code[end].op != IR_JMP) return;
+    for (int i = at + 1; i < end; i++)
+        if (code[i].op != IR_NOP && code[i].op != IR_LOAD_IMM) return;
+
+    for (int i = at; i < end; i++) {
+        code[i] = i + 1 < end ? code[i + 1] : (IRInstr){ .op = IR_NOP };
+        if (code[i].op == IR_LOAD_IMM) sf->def_block[code[i].dest.temp_id] = e - 1;
+    }
+    jump.op   = jump.op == IR_JZ ? IR_JNZ : IR_JZ;
+    jump.dest = code[end].dest;
+    code[end] = jump;
+
+    SSABlock *to = &sf->blocks[blk->succs[0]];
+    for (int k = 0; k < to->pred_count; k++)
+        if (to->preds[k] == e) to->preds[k] = e - 1;
+    for (int p = 0; p < to->phi_count; p++)
+        for (int a = 0; a < to->phis[p].arg_count; a++)
+            if (to->phis[p].arg_blocks[a] == e) to->phis[p].arg_blocks[a] = e - 1;
+    pred->succs[0]  = blk->succs[0];
+    pred->succs[1]  = e + 1;
+    pred->instr_end = blk->instr_start = blk->instr_end;
+    blk->pred_count = blk->succ_count = 0;
+}
+
+void ssa_remove_edge_blocks(SSAFunc *sf)
+{
+    for (int e = 1; e + 1 < sf->block_count; e++) remove_edge_block(sf, e);
+}
+
 void ssa_func_free(SSAFunc *sf)
 {
     /* Everything is arena-allocated, so nothing to free individually */

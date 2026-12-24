@@ -962,6 +962,26 @@ void ssa_phi_elim(SSAFunc *sf)
  * O1, O2, O3, Os:  everything below; they differ in how much is inlined
  * ═════════════════════════════════════════════════════════════ */
 
+/* Find constants, equal values and simpler ways to calculate them */
+static void simplify(SSAFunc *sf)
+{
+    ssa_sccp(sf);
+    ssa_copyprop(sf);
+    ssa_arith(sf);
+    ssa_gvn(sf);
+    if (ssa_reuse_loads(sf)) {
+        /* More values are known now, also addresses of other loads */
+        ssa_sccp(sf);
+        ssa_copyprop(sf);
+        ssa_arith(sf);
+        ssa_gvn(sf);
+        ssa_reuse_loads(sf);
+        ssa_copyprop(sf);
+    }
+    ssa_phi_elim(sf);
+    ssa_adce(sf);
+}
+
 static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
                               bool verbose)
 {
@@ -980,21 +1000,16 @@ static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
         fprintf(stderr, "[ssa]   constructed: %d blocks, %d SSA temps\n",
                 sf.block_count, sf.ssa_temp_count);
 
-    ssa_sccp(&sf);
-    ssa_copyprop(&sf);
-    ssa_arith(&sf);
-    ssa_gvn(&sf);
-    if (ssa_reuse_loads(&sf)) {
-        /* More values are known now, also addresses of other loads */
-        ssa_sccp(&sf);
-        ssa_copyprop(&sf);
-        ssa_arith(&sf);
-        ssa_gvn(&sf);
-        ssa_reuse_loads(&sf);
-        ssa_copyprop(&sf);
+    simplify(&sf);
+    for (int round = 0; round < 2 && ssa_can_unroll(&sf, level, round > 0); round++) {
+        ssa_destruct(&sf);
+        ssa_func_free(&sf);
+        opt_unroll_loops(fn, level, round > 0);
+        opt_clean_jumps(fn, false);
+        ssa_construct(&sf, fn, arena);
+        simplify(&sf);
+        ssa_remove_edge_blocks(&sf);
     }
-    ssa_phi_elim(&sf);
-    ssa_adce(&sf);
 
     ssa_licm(&sf);
     ssa_reduce_steps(&sf);

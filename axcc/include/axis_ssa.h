@@ -157,6 +157,10 @@ bool ssa_dominates(const SSAFunc *sf, int a, int b);
  * variable that it stands for. */
 SSAPhi *ssa_add_phi(SSAFunc *sf, int b, int temp);
 
+/* ssa_destruct puts the copies for a jump into a block of their own.  If the code
+ * gets SSA form again and nothing is left of them, this makes one jump of it. */
+void ssa_remove_edge_blocks(SSAFunc *sf);
+
 /* Destroy SSA form: deconstruct phis into copies, flatten back
  * to linear IR.  After this call, fn->instrs is updated. */
 void ssa_destruct(SSAFunc *sf);
@@ -289,6 +293,13 @@ void opt_inline(IRProgram *ir, OptLevel level);
 /* Loops test their condition at the end, and once before the first iteration
  * (opt_loop.c).  Works before SSA construction only. */
 void opt_invert_loops(IRFunc *fn, OptLevel level);
+
+/* Several iterations of small loops at once (opt_unroll.c).  Works on flat IR
+ * that was on SSA form before.  ssa_can_unroll tells whether it is worth to
+ * leave SSA form for that.  A loop that contained only small ones can be a small
+ * one afterwards, so ask again. */
+bool ssa_can_unroll(SSAFunc *sf, OptLevel level, bool again);
+bool opt_unroll_loops(IRFunc *fn, OptLevel level, bool again);
 
 /* Run the complete SSA optimization pipeline on an IRProgram.
  * OptLevel decides how much is inlined. */
