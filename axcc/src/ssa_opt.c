@@ -24,7 +24,8 @@
 static bool is_ssa_pure(IROpcode op)
 {
     switch (op) {
-    case IR_ADD: case IR_SUB: case IR_MUL: case IR_DIV: case IR_MOD:
+    case IR_ADD: case IR_SUB: case IR_MUL: case IR_MULHI:
+    case IR_DIV: case IR_MOD:
     case IR_NEG: case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR:
     case IR_SHL: case IR_SHR:
     case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT: case IR_CMP_LE:
@@ -751,8 +752,8 @@ static bool gvn_key(const IRInstr *ins, const int *vn, int tc, GVNKey *key)
 
     /* a + b and b + a are the same */
     bool commutes = ins->op == IR_ADD || ins->op == IR_MUL ||
-                    ins->op == IR_BIT_AND || ins->op == IR_BIT_OR ||
-                    ins->op == IR_BIT_XOR ||
+                    ins->op == IR_MULHI || ins->op == IR_BIT_AND ||
+                    ins->op == IR_BIT_OR || ins->op == IR_BIT_XOR ||
                     ins->op == IR_CMP_EQ || ins->op == IR_CMP_NE;
     if (commutes && (key->kind[0] > key->kind[1] ||
                      (key->kind[0] == key->kind[1] && key->val[0] > key->val[1]))) {

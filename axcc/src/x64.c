@@ -882,6 +882,22 @@ static void gen_div(Gen *g, const IRInstr *ins)
     finish(g, ins, ins->op == IR_DIV ? RAX : RDX);
 }
 
+/* One factor has to be in RAX, the upper half of the product is in RDX */
+static void gen_mulhi(Gen *g, const IRInstr *ins)
+{
+    const IROper *a = &ins->src1, *b = &ins->src2;
+    g->taken = REG_BIT(RAX) | REG_BIT(RDX);
+    if (reg_of(g, b) == RAX || (b->kind == OPER_IMM && reg_of(g, a) != RAX)) {
+        const IROper *t = a; a = b; b = t;
+    }
+    RM by = rm_reg(RDX);
+    if (b->kind == OPER_IMM) load_into(g, RDX, b);
+    else                     by = use_rm(g, b, true);
+    load_into(g, RAX, a);
+    asm_unary(g->cb, ins->extra ? UNARY_MUL : UNARY_IMUL, by, true);
+    finish(g, ins, RDX);
+}
+
 static void gen_neg(Gen *g, const IRInstr *ins)
 {
     bool wide = ins->dest.size == 8;
@@ -1400,6 +1416,7 @@ static void gen_instr(Gen *g, int i)
     case IR_MUL:     gen_mul(g, ins);   break;
     case IR_DIV:
     case IR_MOD:     gen_div(g, ins);   break;
+    case IR_MULHI:   gen_mulhi(g, ins); break;
     case IR_NEG:     gen_neg(g, ins);   break;
     case IR_SHL:
     case IR_SHR:     gen_shift(g, ins); break;
@@ -1564,6 +1581,9 @@ static void find_clobbers(Gen *g)
         case IR_DIV: case IR_MOD:
             info->clobber = REG_BIT(RAX) | REG_BIT(RDX);
             g->makes_calls = true;          /* for a division by zero */
+            break;
+        case IR_MULHI:
+            info->clobber = REG_BIT(RAX) | REG_BIT(RDX);
             break;
         case IR_SHL: case IR_SHR:
             if (ins->src2.kind != OPER_IMM) info->clobber = REG_BIT(RCX);

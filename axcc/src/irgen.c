@@ -1713,6 +1713,7 @@ static const char *opcode_names[] = {
     [IR_ADD]         = "add",
     [IR_SUB]         = "sub",
     [IR_MUL]         = "mul",
+    [IR_MULHI]       = "mulhi",
     [IR_DIV]         = "div",
     [IR_MOD]         = "mod",
     [IR_NEG]         = "neg",

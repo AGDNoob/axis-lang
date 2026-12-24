@@ -27,6 +27,16 @@ int64_t ir_extend(int64_t v, int size, bool is_unsigned)
     return ir_canon(v, size, is_unsigned);
 }
 
+/* The upper half of the 128-bit product */
+static int64_t mul_high(int64_t a, int64_t b, bool is_unsigned)
+{
+    __extension__ typedef __int128 Int128;
+    __extension__ typedef unsigned __int128 UInt128;
+    if (is_unsigned)
+        return (int64_t)(((UInt128)(uint64_t)a * (uint64_t)b) >> 64);
+    return (int64_t)(((Int128)a * b) >> 64);
+}
+
 bool ir_fold_binary(IROpcode op, int64_t a, int64_t b, int size,
                     bool is_unsigned, int64_t *out)
 {
@@ -43,6 +53,10 @@ bool ir_fold_binary(IROpcode op, int64_t a, int64_t b, int size,
     case IR_ADD:     r = (int64_t)(ua + ub); break;
     case IR_SUB:     r = (int64_t)(ua - ub); break;
     case IR_MUL:     r = (int64_t)(ua * ub); break;
+    case IR_MULHI:
+        if (!wide) return false;
+        r = mul_high(a, b, is_unsigned);
+        break;
     case IR_BIT_AND: r = (int64_t)(ua & ub); break;
     case IR_BIT_OR:  r = (int64_t)(ua | ub); break;
     case IR_BIT_XOR: r = (int64_t)(ua ^ ub); break;

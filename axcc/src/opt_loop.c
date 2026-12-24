@@ -7,7 +7,8 @@ bool is_pure_op(IROpcode op)
 {
     switch (op) {
     case IR_MOV: case IR_LOAD_IMM: case IR_LOAD_STR:
-    case IR_ADD: case IR_SUB: case IR_MUL: case IR_DIV: case IR_MOD:
+    case IR_ADD: case IR_SUB: case IR_MUL: case IR_MULHI:
+    case IR_DIV: case IR_MOD:
     case IR_NEG: case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR:
     case IR_SHL: case IR_SHR:
     case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT: case IR_CMP_LE:

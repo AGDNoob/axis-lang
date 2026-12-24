@@ -31,6 +31,8 @@ typedef enum {
     IR_ADD,             /* dest = src1 + src2                */
     IR_SUB,             /* dest = src1 - src2                */
     IR_MUL,             /* dest = src1 * src2                */
+    IR_MULHI,           /* dest = upper 64 bits of the 128-bit product
+                         * src1 * src2; only for 8-byte operands */
     IR_DIV,             /* dest = src1 / src2                */
     IR_MOD,             /* dest = src1 % src2                */
     IR_NEG,             /* dest = -src1                      */
