@@ -116,9 +116,25 @@ duplicate.x = 999
 writeln(original.x)    # still 100
 ```
 
+## Constant Members
+
+A `const` member gets its value from the default, the constructor or a copy, and cannot be changed afterwards:
+
+```axis
+Item: field:
+    const id: i32 = 0
+    count: i32 = 0
+
+item: Item = Item(7, 1)
+item.count = 2
+item.id = 8        # ERROR
+```
+
+`const` in front of the type makes all members constant: `const Item: field:`.
+
 ## Why No Methods?
 
-AXIS is value-oriented, not object-oriented. Data and functions are separate. Instead of `player.move(10, 20)`, you write `move(player, 10, 20)` (or `move(update player, 10, 20)` if you want to modify it). This keeps the language simple and makes side effects explicit.
+AXIS is value-oriented, not object-oriented. Data and functions are separate. Instead of `player.move(10, 20)`, you write `move(player, 10, 20)`. The function says with `update` if it changes its argument. This keeps the language simple.
 
 ## Next
 

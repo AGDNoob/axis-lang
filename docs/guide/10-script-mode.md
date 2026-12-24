@@ -56,7 +56,7 @@ Functions can be defined anywhere and called from top-level code.
 
 ## Performance
 
-Script mode produces the same native code as compile mode. The only overhead is the initial compilation on first run (typically under 50ms). After that, it's the same native binary.
+Script mode produces native code like compile mode, but does not run the optimizer, so the `-O` flags have no effect. The first run also includes the compilation (typically under 50ms).
 
 See [Benchmarks](../Benchmarks.md) for measurements.
 
