@@ -30,7 +30,7 @@ Script-mode files are rejected — use `run` for those.
 
 ### `axis check`
 
-Validate a source file **without** generating code or running it. The compiler runs the lexer and parser — and optionally the semantic analyzer — then reports all errors at once instead of stopping at the first.
+Validate a source file **without** generating code or running it. The compiler runs the lexer, the parser and the semantic analyzer, and reports several errors at once instead of stopping at the first.
 
 ```bash
 axis check program.axis --all
@@ -107,7 +107,7 @@ These flags only apply to the `check` subcommand:
 | `--dead` | Warn about unreachable code (after `return`, `stop`, `skip`). |
 | `--all` | Enable all warnings (`--dead` + `--unused`). |
 
-Without any warning flag, `check` only validates syntax (lexer + parser). Semantic analysis runs when at least one warning flag is present.
+These flags only add warnings. Syntax and types are always checked.
 
 ### Example: Unreachable Code
 
@@ -124,7 +124,11 @@ axis check program.axis --dead
 ```
 
 ```text
-program.axis:5:5: warning: unreachable code after return
+  File "program.axis", line 5
+        writeln("This will never run")    # warning!
+        ^
+  Warning: unreachable code after return
+program.axis: OK
 ```
 
 ### Example: Unused Variables
@@ -144,21 +148,33 @@ axis check program.axis --unused
 ```
 
 ```text
-program.axis:4:5: warning: unused variable 'x'
+  File "program.axis", line 4
+        x: i32 = 42          # warning — never used
+        ^
+  Warning: unused variable 'x'
+program.axis: OK
 ```
 
 ### Error Collection
 
-In `check` mode, the compiler collects **all** errors and reports them together:
+In `check` mode, the compiler does not stop at the first error. If the syntax is correct, it reports the first type error of every function:
 
 ```bash
 axis check broken.axis
 ```
 
 ```text
-broken.axis:3:5: semantic error: undeclared variable 'x'
-broken.axis:7:12: semantic error: type mismatch in assignment
-2 errors found
+  File "broken.axis", line 4
+        return n / count
+                   ^
+  Error: Undefined variable: count
+
+  File "broken.axis", line 7
+        name: i32 = "AXIS"
+        ^
+  Error: Type mismatch in 'name': expected i32, got str
+
+2 errors found in broken.axis
 ```
 
 This makes `axis check` useful in CI pipelines and editors.

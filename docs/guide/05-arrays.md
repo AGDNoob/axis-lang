@@ -48,7 +48,8 @@ You can still use array elements directly in expressions without `copy`:
 
 ```axis
 writeln(arr[0])            # OK — no variable binding
-if arr[1] > 10:            # OK — used in expression
+when arr[1] > 10:          # OK — used in expression
+    writeln("big")
 ```
 
 > **Why?** An array element cannot have an [alias](02-variables-and-types.md#assignment-and-aliasing), it can only be copied. The `copy` keyword makes this explicit.

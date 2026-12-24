@@ -39,7 +39,7 @@ func main() -> i32:
     return 0    // exit code
 ```
 
-The return value becomes the process exit code.
+The return value becomes the process exit code. Without a return type the exit code is 0. `main()` cannot have parameters.
 
 ## Helper Functions
 
@@ -63,7 +63,7 @@ func main() -> i32:
 
 ## Binary Size
 
-AXCC-compiled binaries are small — typically 2.5 to 3 KB. They contain only your code, a minimal startup stub, and the I/O routines you actually use. No C runtime, no standard library.
+AXCC-compiled binaries are small — about 2.5 KB on Windows and 4 KB on Linux for short programs. They contain only your code, a minimal startup stub, and the I/O routines. Nothing has to be installed with them: Linux binaries use system calls directly, Windows binaries use `msvcrt.dll`, which is part of Windows.
 
 See [Benchmarks](../Benchmarks.md) for detailed measurements.
 

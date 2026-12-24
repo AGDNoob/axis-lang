@@ -41,7 +41,7 @@ const GREETING: str = "hello"
 const AREA: i32 = MAX * 2
 
 // Arrays
-const SCORES: i32[3] = [10, 20, 30]
+const SCORES: (i32; 3) = [10, 20, 30]
 
 // Fields (initialiser optional — defaults apply)
 Vec2: field:
@@ -233,7 +233,7 @@ Direct use in expressions still works without `copy`:
 
 ```axis
 writeln(arr[0])            // OK — no variable binding
-if arr[1] > 10:            // OK — used in expression
+when arr[1] > 10:          // OK — used in expression
 arr[0] = 99                // OK — writing to array element
 ```
 
@@ -254,7 +254,7 @@ Explicit, type-safe user input — replacing the old `read`/`readln`/`readchar`:
 
 ```axis
 x: i32 = input("Enter a number: ")
-if x_input_failed():
+when x_input_failed():
     writeln("Invalid input!")
 
 name: str = input()         // no prompt
@@ -275,7 +275,7 @@ Strings are now full values in compile mode:
 ```axis
 name: str = "World"
 greeting: str = "Hello, " + name    // concatenation
-if name == "Alice":                  // comparison
+when name == "Alice":                  // comparison
     writeln("Found Alice!")
 ```
 

@@ -25,7 +25,7 @@
 
   <!-- Dashed arrow (conditional) -->
   <line x1="340" y1="52" x2="395" y2="52" stroke="#D97706" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#a)"/>
-  <text x="367" y="42" text-anchor="middle" font-size="9" fill="#D97706">flags?</text>
+  <text x="367" y="42" text-anchor="middle" font-size="9" fill="#D97706">syntax ok?</text>
 
   <!-- Semantic (conditional — dashed border) -->
   <rect x="397" y="30" width="108" height="44" rx="6" fill="#FFF7ED" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="6 3"/>
@@ -42,6 +42,6 @@
   <!-- Annotations -->
   <text x="176" y="96" text-anchor="middle" font-size="10" fill="#6B7280">Always runs</text>
   <text x="176" y="109" text-anchor="middle" font-size="10" fill="#6B7280">(syntax check)</text>
-  <text x="451" y="96" text-anchor="middle" font-size="10" fill="#B45309">Only with --unused</text>
-  <text x="451" y="109" text-anchor="middle" font-size="10" fill="#B45309">--dead or --all</text>
+  <text x="451" y="96" text-anchor="middle" font-size="10" fill="#B45309">Always runs if</text>
+  <text x="451" y="109" text-anchor="middle" font-size="10" fill="#B45309">the syntax is correct</text>
 </svg>

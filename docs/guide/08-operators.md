@@ -81,7 +81,7 @@ when x > 0 and x < 10:
 a: i32 = 0b1100
 b: i32 = 0b1010
 writeln(a & b)     # 8  (0b1000)
-writeln(a \| b)    # 14 (0b1110)
+writeln(a | b)     # 14 (0b1110)
 writeln(a ^ b)     # 6  (0b0110)
 writeln(a << 1)    # 24 (0b11000)
 writeln(a >> 1)    # 6  (0b0110)

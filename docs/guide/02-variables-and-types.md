@@ -116,6 +116,8 @@ const Player: field:
     y: i32
 ```
 
+No variable of a `const` field type can be changed after its declaration. Single members can be `const` too, see [Fields](06-fields.md#constant-members). The values of an enum never change, so `const` makes no difference there.
+
 `const` variables cannot be assigned from `input()` — this is a compile error.
 
 ## Comments
