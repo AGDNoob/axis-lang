@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The script cache compares the contents of the script and of all files it imports. Before, it compared the time of the last change
 
+### Fixed
+
+- `axis check` crashed after the error message for a wrong `mode` line, for example `mode skript`
+
 ---
 
 ## [1.3.1] - 2026-12-24
