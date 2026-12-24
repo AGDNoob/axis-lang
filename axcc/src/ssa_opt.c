@@ -1504,6 +1504,7 @@ void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
 
     /* Final cleanup */
     clean_jumps(ir);
+    for (int fi = 0; fi < ir->func_count; fi++) ir_shrink_frame(&ir->funcs[fi]);
 
     if (verbose) fprintf(stderr, "[ssa] optimization complete\n");
 }

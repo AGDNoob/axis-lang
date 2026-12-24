@@ -230,6 +230,9 @@ const IRObject *ir_object_at(const IRFunc *fn, int offset);
 /* Add the objects of another function whose frame is placed 'shift' bytes
  * further down in this one */
 void            ir_append_objects(IRFunc *to, const IRFunc *from, int shift);
+/* Remove the objects that are not used any more and place the others close
+ * together.  Afterwards nothing is known about them, so this comes last. */
+void            ir_shrink_frame(IRFunc *fn);
 
 /* Does the instruction read its dest operand (as an address or as the value
  * to keep) instead of only writing it? */

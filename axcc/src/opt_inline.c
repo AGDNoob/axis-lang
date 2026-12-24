@@ -42,6 +42,12 @@ static const InlineLimits inline_limits[] = {
 #define MAX_FRAME           4096
 #define MAX_FRAME_RECURSIVE 128
 
+/* Two calls of one function are never active at the same time, so they can
+ * share its variables.  But a variable only becomes a temp if all accesses use
+ * it in the same way, so calls of functions with few variables get their own.
+ * opt_shrink_frame removes those that are not needed in the end. */
+#define MAX_OWN_FRAME       256
+
 typedef struct {
     IRFunc *fn;
     int     first_call;     /* its calls in Inliner.callees */
@@ -280,7 +286,8 @@ static void add_params(Body *body, const IRFunc *callee, const IROper *args,
 
 /* Add the callee in the place of a call.  Its IR_ARGs are the last
  * instructions of body. */
-static void add_callee(Body *body, const Node *callee, const IRInstr *call)
+static void add_callee(Body *body, const Node *callee, int frame_shift,
+                       const IRInstr *call)
 {
     const IRFunc *fn = callee->fn;
     int n = fn->param_count;
@@ -291,7 +298,7 @@ static void add_callee(Body *body, const Node *callee, const IRInstr *call)
         args[arg->dest.imm] = arg->src1;
     }
 
-    Shift by = { body->temps, body->labels, -callee->frame_shift };
+    Shift by = { body->temps, body->labels, -frame_shift };
     body->temps  += fn->temp_count;
     body->labels += callee->labels;
     IROper end = { .kind = OPER_LABEL, .label_id = body->labels++ };
@@ -350,6 +357,12 @@ static bool calls_itself(const Inliner *in, const Node *node)
 
 /* Is it good to have the callee in the caller, which has 'size' instructions
  * and 'frame' bytes of variables so far? */
+static bool frame_fits(const Node *caller, const Node *callee, int frame)
+{
+    int allowed = caller->in_cycle ? MAX_FRAME_RECURSIVE : MAX_FRAME;
+    return frame + callee->fn->stack_size <= caller->fn->stack_size + allowed;
+}
+
 static bool worth_inlining(Inliner *in, const Node *caller, const Node *callee,
                            int size, int frame)
 {
@@ -359,10 +372,9 @@ static bool worth_inlining(Inliner *in, const Node *caller, const Node *callee,
     if (callee == caller || callee->fn->instr_count == 0 || calls_itself(in, callee))
         return false;
 
-    if (callee->frame_user != (int)(caller - in->nodes)) {
-        int allowed = caller->in_cycle ? MAX_FRAME_RECURSIVE : MAX_FRAME;
-        if (frame + callee->fn->stack_size > caller->fn->stack_size + allowed) return false;
-    }
+    if (callee->frame_user != (int)(caller - in->nodes) &&
+        !frame_fits(caller, callee, frame))
+        return false;
     /* Some passes take more time per instruction in large functions.  Main
      * may be large by itself. */
     if (size + added_instrs(callee) > AXIS_MAX(max->caller, 2 * caller->fn->instr_count))
@@ -379,7 +391,11 @@ static void inline_calls(Inliner *in, int f)
 {
     Node   *node = &in->nodes[f];
     IRFunc *fn = node->fn;
-    bool   *chosen = (bool *)xcalloc((size_t)node->call_count + 1, sizeof(bool));
+
+    /* For every call: how far down the variables of the callee are placed */
+    enum { NOT_INLINED = -1 };
+    int *shifts = (int *)xmalloc(((size_t)node->call_count + 1) * sizeof(int));
+    for (int c = 0; c < node->call_count; c++) shifts[c] = NOT_INLINED;
 
     int size = fn->instr_count, frame = AXIS_ALIGN(fn->stack_size, 16);
     bool any = false;
@@ -391,17 +407,16 @@ static void inline_calls(Inliner *in, int f)
         if (!has_its_args(fn, i, callee->fn) ||
             !worth_inlining(in, node, callee, size, frame))
             continue;
-        any = chosen[c - 1] = true;
+        any = true;
         size += added_instrs(callee);
-        /* Two calls of one function are never active at the same time, so they
-         * share its variables.  Those of different functions stay apart: a
-         * slot with more than one type cannot live in a register. */
-        if (callee->frame_user != f) {
-            callee->frame_user = f;
+        if (callee->frame_user != f || (callee->fn->stack_size <= MAX_OWN_FRAME &&
+                                        frame_fits(node, callee, frame))) {
+            callee->frame_user  = f;
+            callee->frame_shift = frame;
+            ir_append_objects(fn, callee->fn, frame);
             frame += AXIS_ALIGN(callee->fn->stack_size, 16);
-            callee->frame_shift = frame - AXIS_ALIGN(callee->fn->stack_size, 16);
-            ir_append_objects(fn, callee->fn, callee->frame_shift);
         }
+        shifts[c - 1] = callee->frame_shift;
     }
 
     if (any) {
@@ -409,23 +424,22 @@ static void inline_calls(Inliner *in, int f)
         body.instrs = (IRInstr *)arena_alloc(in->ir->arena, (size_t)size * sizeof(IRInstr));
         for (int i = 0, c = 0; i < fn->instr_count; i++) {
             const IRInstr *ins = &fn->instrs[i];
-            if (ins->op != IR_CALL || !chosen[c++]) {
+            if (ins->op != IR_CALL || shifts[c++] == NOT_INLINED) {
                 add(&body, *ins);
                 continue;
             }
-            add_callee(&body, &in->nodes[in->callees[node->first_call + c - 1]], ins);
+            add_callee(&body, &in->nodes[in->callees[node->first_call + c - 1]],
+                       shifts[c - 1], ins);
         }
         fn->instrs      = body.instrs;
         fn->instr_count = body.count;
         fn->instr_cap   = size;
         fn->temp_count  = body.temps;
-        /* If functions get a list of their variables: the ones of each inlined
-         * function belong into it too, frame_shift bytes further down. */
         fn->stack_size  = frame;
         node->labels    = body.labels;
         measure(node);
     }
-    free(chosen);
+    free(shifts);
 }
 
 /* ── The pass ─────────────────────────────────────────────── */
