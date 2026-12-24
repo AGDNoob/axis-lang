@@ -22,6 +22,7 @@
 #include <stdarg.h>
 #include <setjmp.h>
 #include <limits.h>
+#include <ctype.h>
 
 /* ═════════════════════════════════════════════════════════════
  * Helpers
@@ -131,12 +132,21 @@ static bool at_import(Parser *p)
 {
     Token *next = peek(p, 1);
     if (!at_name(p, 0, "import") || !next) return false;
-    if (next->type == TOK_DOT)  return peek(p, 2)->type != TOK_IDENT;
+    if (next->type == TOK_DOT) {
+        if (peek(p, 2)->type != TOK_IDENT) return true;
+        /* A member of a variable called import, or import .shapes.circle */
+        const Token *t = next;
+        while (t->type == TOK_DOT && t[1].type == TOK_IDENT) t += 2;
+        return next->start > cur(p)->start + cur(p)->length &&
+               (t->type == TOK_NEWLINE || t->type == TOK_EOF);
+    }
     if (next->type == TOK_STAR)
         return at_name(p, 2, "from") || peek(p, 2)->type == TOK_AS;
-    if (next->type == TOK_LPAREN) {     /* import (a, b) from file.axis */
+    /* import (a, b) from file.axis */
+    if (next->type == TOK_LPAREN || next->type == TOK_LBRACE) {
         int i = 2;
         while (peek(p, i) && peek(p, i)->type != TOK_RPAREN &&
+               peek(p, i)->type != TOK_RBRACE &&
                peek(p, i)->type != TOK_NEWLINE)
             i++;
         return at_name(p, i + 1, "from") &&
@@ -1569,7 +1579,7 @@ static bool parse_import_ending(Parser *p, const ASTImport *imp, int first,
             go_back(p, i);
             parse_error(p, "write the file without spaces: %s.axis", imp->path);
         }
-        if (!is_names && match(p, TOK_DOT) && is_word(peek(p, 1))) {
+        if (!is_names && match(p, TOK_DOT) && peek(p, 1)->type == TOK_IDENT) {
             advance(p);
             parse_error(p, "write 'import %.*s from %s.axis' for a single name",
                         cur(p)->length, cur(p)->start, imp->path);
@@ -1585,12 +1595,16 @@ static bool parse_import_ending(Parser *p, const ASTImport *imp, int first,
         next->type == TOK_AS) {
         bool has_as = !is_names && next->type == TOK_AS &&
                       next[1].type == TOK_IDENT;
+        /* import shapes//circle.axis */
+        const char *end = next[-1].start + next[-1].length;
+        bool is_comment = strncmp(end, "//", 2) == 0 && isalnum((unsigned char)end[2]);
         go_back(p, file);
-        parse_error(p, "write '%s %s.axis%s%s', %s",
+        parse_error(p, "write '%s %s.axis%s%s', %s%s",
                     text_between(p, first, file - 1), imp->path,
                     has_as ? " as " : "", has_as ? next[1].str_val : "",
                     is_upper ? "the ending is always in lower case"
-                             : "with the ending of the file");
+                             : "with the ending of the file",
+                    is_comment ? " ('//' starts a comment)" : "");
     }
     if (!has_dot) return false;
 
@@ -1642,7 +1656,7 @@ static ASTImport *parse_import(Parser *p)
         parse_error(p, "'*' does not exist, list the names: "
                        "import a, b from file.axis");
 
-    if (match(p, TOK_LPAREN))
+    if (match2(p, TOK_LPAREN, TOK_LBRACE))
         parse_error(p, "write the names without brackets: "
                        "import a, b from file.axis");
 

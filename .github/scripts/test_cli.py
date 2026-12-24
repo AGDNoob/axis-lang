@@ -343,6 +343,10 @@ def test_check_import_lines(f):
         ("import shapes / circle.axis", "write the file without spaces: shapes/circle.axis"),
         ("import geometry.axis number", "unexpected 'number' after the import"),
         ("import geometry.axis/number.axis", "unexpected '/' after the import"),
+        ("import geometry.axis.match", "unexpected '.' after the import"),
+        ("import .geometry.axis", "expected the name of a file, got '.'"),
+        ("import {number} from geometry.axis", "write the names without brackets"),
+        ("import shapes//circle.axis", "'//' starts a comment"),
         ("import shapes.circle.axis", "folders are separated by '/': import shapes/circle.axis"),
         ("import geometry.axis, shapes/circle.axis", "write every file in a line of its own"),
         ("import Geometry.axis", "did you mean 'geometry.axis'?"),
@@ -355,8 +359,15 @@ def test_check_import_lines(f):
     for line in "import geometry?.axis", "import number? from geometry.axis", "import geometry.axis as g?":
         f.write("main.axis", f"mode script\n{line}\nwriteln(geometry.number())\nwriteln(number())\n")
         f.axis("check", "main.axis").expect(1, "", "unexpected character: '?'", "1 error found")
-    f.write("main.axis", "mode script\nimport shapes\\circle.axis\nwriteln(circle.number())\n")
-    f.axis("check", "main.axis").expect(1, "", "folders are separated by '/': import shapes/circle.axis", "1 error found")
+    # all of them are only reported once, and the import works
+    for line in "import shapes\\circle.axis", "import\tshapes\\..\\shapes\\circle.axis":
+        f.write("main.axis", f"mode script\n{line}\nwriteln(circle.number())\n")
+        f.axis("check", "main.axis").expect(1, "", "folders are separated by '/': import shapes/circle.axis",
+                                            "1 error found")
+    # a wrong line does not make the imports below it wrong
+    f.write("main.axis", "mode script\nimport .geometry.axis\nimport {number} from geometry.axis\n"
+            "import shapes/circle.axis\nwriteln(circle.number())\n")
+    f.axis("check", "main.axis").expect(1, "", "2 errors found")
 
 
 def test_check_library_with_type_main(f):

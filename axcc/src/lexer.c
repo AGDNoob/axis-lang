@@ -443,11 +443,11 @@ static Token read_ident(Lexer *lex)
     return tok;
 }
 
-static bool in_import_line(const Lexer *lex)
+static const char *line_start(const Lexer *lex)
 {
     size_t start = lex->pos;
     while (start > 0 && lex->src[start - 1] != '\n') start--;
-    return strncmp(lex->src + start, "import ", 7) == 0;
+    return lex->src + start;
 }
 
 /* ── Main scan function ───────────────────────────────────── */
@@ -614,9 +614,11 @@ Token lexer_next(Lexer *lex)
             }
         }
 
-        if (c == '\\' && in_import_line(lex)) {
-            lex_error(lex, lex->line, lex->col, "unexpected character: '\\' "
-                      "(folders are separated by '/': import shapes/circle.axis)");
+        const char *line = c == '\\' ? line_start(lex) : "";
+        if (strncmp(line, "import", 6) == 0 && (line[6] == ' ' || line[6] == '\t')) {
+            if (!memchr(line, '\\', (size_t)(sp - line)))    /* only once */
+                lex_error(lex, lex->line, lex->col, "unexpected character: '\\' "
+                          "(folders are separated by '/': import shapes/circle.axis)");
             adv(lex);
             return mktok(TOK_SLASH, sl, sc, sp, 1);
         }
