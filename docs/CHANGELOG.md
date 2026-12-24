@@ -23,7 +23,7 @@ Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimi
 
 - Assignment copies the value: `y: i32 = x` and `y: i32 = copy x` do the same. The v1.3.0 documentation described an alias, but the compiler always made a copy
 - `const c: i32 = x` is allowed if `x` is mutable, because `c` is a copy
-- `input()` reads one whole line. Text with spaces is no longer cut off at the first space, and `12abc` is not accepted as a number
+- `input()` reads one whole line. Text with spaces is no longer cut off on Windows, several calls in a row work on Linux, and `12abc` is not accepted as a number
 - `-O1`, `-O2` and `-Os` run the same passes at the moment, `-O3` inlines more
 - `axis check` always checks types too. Before, it only did so with `--unused`, `--dead` or `--all`, and said OK to programs that did not compile
 - Script mode and compile mode share one IR generator
@@ -35,7 +35,7 @@ Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimi
 
 - Optimizer passes that changed program behaviour: scalar replacement, switch lowering, min/max/abs detection, tail merging, flat-IR LICM, loop unrolling, register promotion, induction variable strength reduction and elimination
 - Optimizer passes that did nothing or repeated other passes: SSA induction variable simplification, SSA loop strength reduction, SSA loop unrolling, loop rotation, address mode selection, live range splitting, NOP alignment
-- The benchmarks run at the same speed without them
+- The benchmarks run at about the same speed without them: two are 1 ms slower, two are slightly faster
 
 ### Fixed
 
@@ -43,10 +43,11 @@ Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimi
 - **Windows**: functions with large local arrays crashed
 - **Windows**: the division by zero message goes to stderr, as on Linux
 - **Linux**: string concatenation crashed
+- **Scripts**: enums, fields and functions without a return type did not compile
 - **Scripts**: a function called `main` ran instead of the script, and a script with nothing but functions ran the last one
 - **Exit code**: `main()` without a return type ended with a random exit code, now with 0
-- **Types**: unsigned values were compared, divided, shifted and printed as signed ones; `i8`, `i16`, `u8` and `u16` did not wrap; numbers beyond 32 bits were cut off
-- **Types**: default values of fields were ignored, and programs with enums crashed at `-O1` and above
+- **Types**: negative results were printed as large positive numbers, for example `4294967293` for `-7 / 2`; large unsigned values were compared, divided, shifted and printed as signed ones; `i8`, `i16`, `u8` and `u16` did not wrap; numbers beyond 32 bits were cut off
+- **Fields**: default values were ignored in arrays and nested fields, and `b: P = copy a` filled `b` with the default values
 - **Optimizer**: wrong results in constant folding and propagation, value numbering, loop-invariant code motion, load and store elimination, copy propagation, if-conversion, range analysis and loop inversion
 - **Optimizer**: division by some constants, such as 7, was wrong for large values
 - **Optimizer**: a division by zero could be removed instead of being reported
