@@ -286,7 +286,8 @@ static int index_scale(const IRInstr *ins)
     return ins->op == IR_LEA ? 1 : elem_size(ins);
 }
 
-/* Do the CPU flags survive the machine code of the instruction? */
+/* Do the CPU flags survive the machine code of the instruction?  A conditional
+ * move sets them for its own condition. */
 static bool leaves_flags(const IRInstr *ins)
 {
     switch (ins->op) {
@@ -294,7 +295,7 @@ static bool leaves_flags(const IRInstr *ins)
     case IR_LOAD_STR:   case IR_LOAD_VAR:    case IR_STORE_VAR:
     case IR_FIELD_LOAD: case IR_FIELD_STORE: case IR_STORE_IND:
     case IR_SEXT:       case IR_ZEXT:        case IR_TRUNC:
-    case IR_CMOV:       case IR_ARG:
+    case IR_ARG:
         return true;
     case IR_INDEX_LOAD: case IR_INDEX_STORE: case IR_LEA: {
         int rest;
