@@ -632,37 +632,24 @@ static StubOffsets gen_stubs(StubBuf *sb,
 /* ═════════════════════════════════════════════════════════════
  * Generate entry point stub
  *
- * Calls __top_level, then exit(retval) or exit(0).
+ * Calls the entry function, then exit(retval) or exit(0).
  * Returns the .text-section-relative offset of the entry stub.
  * ═════════════════════════════════════════════════════════════ */
 
 static int gen_entry_stub(StubBuf *sb, const X64Ctx *x64)
 {
-    /* Find entry function */
+    /* A script starts with its top-level code, even if it has a function that
+     * is called main.  Compile mode starts with main. */
     int top_off = -1;
     const char *entry_name = NULL;
-
     for (int i = 0; i < x64->func_count; i++) {
-        if (strcmp(x64->funcs[i].name, "__top_level") == 0) {
-            top_off = x64->funcs[i].text_offset;
-            entry_name = x64->funcs[i].name;
-            break;
+        const char *name = x64->funcs[i].name;
+        bool is_script = strcmp(name, "__top_level__") == 0;
+        if (is_script || strcmp(name, "main") == 0) {
+            top_off    = x64->funcs[i].text_offset;
+            entry_name = name;
         }
-    }
-    if (top_off < 0) {
-        for (int i = 0; i < x64->func_count; i++) {
-            if (strcmp(x64->funcs[i].name, "main") == 0 ||
-                strcmp(x64->funcs[i].name, "_start") == 0)
-            {
-                top_off = x64->funcs[i].text_offset;
-                entry_name = x64->funcs[i].name;
-                break;
-            }
-        }
-    }
-    if (top_off < 0 && x64->func_count > 0) {
-        top_off = x64->funcs[x64->func_count - 1].text_offset;
-        entry_name = x64->funcs[x64->func_count - 1].name;
+        if (is_script) break;
     }
 
     int entry_stub_off = x64->code.len + sb->len;
@@ -671,7 +658,7 @@ static int gen_entry_stub(StubBuf *sb, const X64Ctx *x64)
     sb_emit8(sb, 0x48); sb_emit8(sb, 0x83);
     sb_emit8(sb, 0xEC); sb_emit8(sb, 0x28);               /* 4 bytes */
 
-    /* call rel32 → __top_level */
+    /* call rel32 → entry function */
     sb_emit8(sb, 0xE8);                                    /* 1 byte  */
     int patch_pos = sb->len;
     sb_emit32(sb, 0);                                      /* 4-byte placeholder */

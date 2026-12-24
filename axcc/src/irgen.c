@@ -1594,7 +1594,7 @@ static void generate(IRProgram *p, ASTProgram *ast, const char *filename,
     }
 
     /* ── Top-level statements ─────────────────────────────── */
-    if (ast->stmt_count > 0) {
+    if (direct) {
         memset(&p->top_level, 0, sizeof(IRFunc));
         p->top_level.name       = "__top_level__";
         p->top_level.stack_size = ast->top_stack_size;

@@ -926,38 +926,25 @@ static void patch_string_relocs(X64Ctx *x64_mut,
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Generate entry point stub: call __top_level then exit(0)
+ * Generate entry point stub: call the entry function, then exit(0)
  * ═════════════════════════════════════════════════════════════ */
 
 static int gen_entry_stub(StubBuf *sb, const X64Ctx *x64,
                           const IdataBuilder *idata,
                           uint32_t text_rva)
 {
-    /* Find entry function offset: prefer __top_level, then main, then _start,
-     * finally fall back to the last function. */
+    /* A script starts with its top-level code, even if it has a function that
+     * is called main.  Compile mode starts with main. */
     int top_off = -1;
     const char *entry_name = NULL;
     for (int i = 0; i < x64->func_count; i++) {
-        if (strcmp(x64->funcs[i].name, "__top_level") == 0) {
-            top_off = x64->funcs[i].text_offset;
-            entry_name = x64->funcs[i].name;
-            break;
+        const char *name = x64->funcs[i].name;
+        bool is_script = strcmp(name, "__top_level__") == 0;
+        if (is_script || strcmp(name, "main") == 0) {
+            top_off    = x64->funcs[i].text_offset;
+            entry_name = name;
         }
-    }
-    if (top_off < 0) {
-        for (int i = 0; i < x64->func_count; i++) {
-            if (strcmp(x64->funcs[i].name, "main") == 0 ||
-                strcmp(x64->funcs[i].name, "_start") == 0)
-            {
-                top_off = x64->funcs[i].text_offset;
-                entry_name = x64->funcs[i].name;
-                break;
-            }
-        }
-    }
-    if (top_off < 0 && x64->func_count > 0) {
-        top_off = x64->funcs[x64->func_count - 1].text_offset;
-        entry_name = x64->funcs[x64->func_count - 1].name;
+        if (is_script) break;
     }
 
     /* entry_stub_off = absolute .text offset where entry begins */

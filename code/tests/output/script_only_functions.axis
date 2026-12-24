@@ -1,0 +1,7 @@
+// EXPECT: 0
+mode script
+
+// Nothing calls this function, so the division must not happen.
+func not_called():
+    zero: i32 = 0
+    writeln(1 / zero)
