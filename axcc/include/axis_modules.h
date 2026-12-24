@@ -23,6 +23,7 @@ struct Module {
     size_t      text_len;
     const char *name;           /* as in an import of the main file:
                                  * "geometry", "shapes/circle"              */
+    bool        is_broken;      /* has syntax errors                        */
     bool        has_id;
     FileId      id;
     ASTProgram *ast;

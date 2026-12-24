@@ -301,6 +301,36 @@ def test_check_finds_errors_of_all_files(f):
                                         "4 errors found in main.axis")
 
 
+def test_check_has_no_needless_errors(f):
+    """One mistake does not make correct lines look wrong"""
+    f.write("main.axis", "mode script\nimport lib\nwriteln(lib.sum())\n")
+    f.write("lib.axis", """
+        export func sum() -> i32:
+            x: i32 = (1 + 2
+            y: i32 = 3
+            return x + y
+        """)
+    r = f.axis("check", "main.axis").expect(1, "", "lib.axis\", line 2")
+    assert "main.axis\", line" not in r.err, r.err
+    f.write("lib.axis", "export func sum() -> i32:\n    return 1\n")
+    f.write("main.axis", "import lib\nmode script\nwriteln(lib.sum())\nwriteln(2)\n")
+    f.axis("check", "main.axis").expect(1, "", "'mode' has to be the first line", "1 error found")
+
+
+def test_check_library_with_type_main(f):
+    """main() is only something special if it is a function"""
+    f.write("lib.axis", """
+        import other
+        export main: field:
+            x: i32 = 0
+        export func five() -> i32:
+            m: main = main(5)
+            return m.x + other.number()
+        """)
+    f.write("other.axis", number_file(1))
+    f.axis("check", "lib.axis").expect(0, "", "OK")
+
+
 def test_check_has_no_needless_warnings(f):
     f.write("main.axis", """
         mode compile

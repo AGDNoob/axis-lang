@@ -1,0 +1,7 @@
+// ERROR: 'Box' is the name of a function and a type, so it cannot be exported
+// ERROR AT: box.axis:1
+mode script
+
+import Box from box
+
+writeln(1)

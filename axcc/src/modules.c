@@ -121,7 +121,10 @@ static Module *load_file(Modules *ms, const char *path, const char *name,
     int    token_count = 0;
     Token *tokens = lexer_tokenize_all(&lex, &token_count);
     ms->error_count += lex.error_count;
-    if (ms->dump_tokens) tokens_dump(tokens, token_count, stderr);
+    if (ms->dump_tokens) {
+        fprintf(stderr, "file: %s\n", path);
+        tokens_dump(tokens, token_count, stderr);
+    }
     if (ms->verbose) fprintf(stderr, "[axis] %d tokens\n", token_count);
 
     Parser parser;
@@ -130,7 +133,8 @@ static Module *load_file(Modules *ms, const char *path, const char *name,
     parser.is_imported = ms->first != NULL;
     m->ast = parser_parse(&parser);
     ms->error_count += parser.error_count;
-    if (parser.error_count > 0) ms->failed = true;
+    m->is_broken = parser.error_count > 0;
+    if (m->is_broken) ms->failed = true;
     if (ms->dump_ast) ast_dump(m->ast, stderr);
 
     if (ms->last) ms->last->next = m;
@@ -251,7 +255,7 @@ static Module *load_import(Modules *ms, const Module *m, const ASTImport *imp)
     else if (found == m) {
         module_error(ms, m, imp->loc, "a file cannot import itself");
         return NULL;
-    } else if (found->ast->stmt_count > 0) {
+    } else if (found->ast->stmt_count > 0 && !found->is_broken) {
         module_error(ms, m, imp->loc, "'%s.axis' cannot be imported, it has "
                      "code outside of functions (line %d)",
                      imp->path, found->ast->statements[0]->loc.line);
@@ -313,7 +317,8 @@ static const char *unique_name(Modules *ms, const Module *m, const char *name,
                                DefKind kind)
 {
     bool is_entry = m == ms->first && m->ast->mode == MODE_COMPILE &&
-                    kind == DEF_FUNC && strcmp(name, "main") == 0;
+                    kind == DEF_FUNC && strcmp(name, "main") == 0 &&
+                    has_function(m->ast, name);
     if (!m->file.prefix || is_entry) return name;
     return join(ms->arena, m->file.prefix, ".", name, NULL);
 }
@@ -589,7 +594,7 @@ static void resolve_field_access(Resolver *r, ASTExpr *e)
         } else if (b ? b->is_enum
                      : find_def(r->m, name, DEF_TYPE, &def) && def.is_enum) {
             obj->ident.name = resolve_name(r, name, DEF_TYPE, e->loc);
-        } else if (!is_variable(r, name)) {
+        } else if (!b && !is_variable(r, name)) {
             forgot_file(r, name, DEF_TYPE, e->loc);
         }
         return;
@@ -875,10 +880,8 @@ ASTProgram *modules_load(Modules *ms, const char *path)
         for (Module *m = ms->first; m; m = m->next) m->file.prefix = m->name;
 
     if (ms->failed) return NULL;
-    for (Module *m = ms->first; m; m = m->next) {
-        check_exports(ms, m);
-        bind_imports(ms, m);
-    }
+    for (Module *m = ms->first; m; m = m->next) check_exports(ms, m);
+    for (Module *m = ms->first; m; m = m->next) bind_imports(ms, m);
     for (Module *m = ms->first; m; m = m->next) resolve_module(ms, m);
     if (ms->failed) return NULL;
     if (ms->check_unused)

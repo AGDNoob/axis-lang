@@ -1,0 +1,8 @@
+// ERROR: Undefined variable: Vec2
+// ERROR AT: main.axis:8
+mode script
+
+import geometry
+import Vec2 from geometry
+
+writeln(Vec2.x)

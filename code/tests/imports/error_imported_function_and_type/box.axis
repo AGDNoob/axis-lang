@@ -1,0 +1,5 @@
+func Box() -> i32:
+    return 1
+
+export Box: field:
+    n: i32
