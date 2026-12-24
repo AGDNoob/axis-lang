@@ -1561,31 +1561,37 @@ void parser_init(Parser *p, Token *tokens, int token_count,
     p->file        = file;
 }
 
+/* The optional first line of a file */
+static ProgramMode parse_mode(Parser *p)
+{
+    /* Whether the rest is a script or not is unknown after a mistake, but it
+     * can still be checked. */
+    if (p->check_mode && setjmp(p->err_jmp)) {
+        while (!at_end(p) && !match(p, TOK_NEWLINE))
+            advance(p);
+        return MODE_SCRIPT;
+    }
+
+    if (!match(p, TOK_MODE)) return MODE_COMPILE;
+    advance(p);
+    bool is_script = match(p, TOK_SCRIPT);
+    if (!is_script && !match(p, TOK_COMPILE))
+        parse_error(p, "expected 'script' or 'compile' after 'mode'");
+    advance(p);
+    return is_script ? MODE_SCRIPT : MODE_COMPILE;
+}
+
 ASTProgram *parser_parse(Parser *p)
 {
     skip_newlines(p);
 
     ASTProgram *prog = ARENA_NEW(p->arena, ASTProgram);
-    prog->mode = MODE_COMPILE;
     prog->loc  = loc(p);
     prog->file = p->file;
     if (p->token_count > 0)
         prog->end_loc = p->tokens[p->token_count - 1].loc;
 
-    /* Optional mode declaration */
-    if (match(p, TOK_MODE)) {
-        advance(p);
-        if (match(p, TOK_SCRIPT)) {
-            prog->mode = MODE_SCRIPT;
-            advance(p);
-        } else if (match(p, TOK_COMPILE)) {
-            prog->mode = MODE_COMPILE;
-            advance(p);
-        } else {
-            parse_error(p, "expected 'script' or 'compile' after 'mode'");
-        }
-        skip_newlines(p);
-    }
+    prog->mode = parse_mode(p);
 
     /* Collect top-level items */
     PtrVec imports, funcs, stmts;

@@ -1,0 +1,4 @@
+// ERROR: expected 'script' or 'compile' after 'mode'
+mode skript
+
+writeln(1)
