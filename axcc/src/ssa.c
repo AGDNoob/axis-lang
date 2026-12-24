@@ -674,7 +674,7 @@ static void ssa_rename(SSAFunc *sf)
         for (int i = blk->instr_start; i < blk->instr_end; i++) {
             IRInstr *ins = &sf->ir_func->instrs[i];
             if (ins->dest.kind == OPER_TEMP && ins->dest.temp_id >= 0
-                && ins->dest.temp_id < next_ssa) {
+                && ins->dest.temp_id < next_ssa && !instr_dest_is_use(ins->op)) {
                 sf->def_block[ins->dest.temp_id] = b;
             }
         }

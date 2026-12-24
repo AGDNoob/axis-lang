@@ -130,12 +130,19 @@ typedef struct {
  * GVN Value table entry
  * ═════════════════════════════════════════════════════════════ */
 
+/* Two instructions compute the same value if all of this is equal */
 typedef struct {
-    IROpcode  op;
-    int       src1_vn;       /* value number of src1               */
-    int       src2_vn;       /* value number of src2               */
-    int       result_temp;   /* temp that holds this value         */
-    int       extra;         /* extra field from instruction       */
+    IROpcode   op;
+    int        extra;            /* extra field from instruction       */
+    int        dest_size;
+    int        src_size;         /* the width comparisons work on      */
+    IROperKind kind[2];          /* operands: a constant ...           */
+    int64_t    val[2];           /* ... or the value number of a temp  */
+} GVNKey;
+
+typedef struct {
+    GVNKey     key;
+    int        result_temp;      /* temp that holds this value         */
 } GVNEntry;
 
 /* ═════════════════════════════════════════════════════════════
