@@ -30,9 +30,9 @@ On first run:
 
 On subsequent runs:
 
-1. AXCC checks if the source file has changed (timestamp comparison)
-2. If unchanged, it runs the cached binary directly
-3. If changed, it recompiles and updates the cache
+1. AXCC compares the contents of the script and of all files it imports with the last run
+2. If nothing has changed, it runs the cached binary directly
+3. If something has changed, it recompiles and updates the cache
 
 ## Structure
 
@@ -52,7 +52,7 @@ result: i32 = helper(x)
 writeln(result)
 ```
 
-Functions can be defined anywhere and called from top-level code.
+Functions can be defined anywhere and called from top-level code. They can also be in other files, see [Multiple Files](13-imports.md).
 
 ## Performance
 
