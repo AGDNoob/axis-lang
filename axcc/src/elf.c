@@ -644,8 +644,9 @@ static StubOffsets gen_stubs(StubBuf *sb,
     /* ── inline strlen(str2) → r14 ── */
     sb_emit8(sb, 0x31); sb_emit8(sb, 0xC9);                     /* xor ecx, ecx   */
     int len2_loop = sb->len;
-    sb_emit8(sb, 0x41); sb_emit8(sb, 0x80); sb_emit8(sb, 0x3C); /* cmp byte        */
-    sb_emit8(sb, 0x0D); sb_emit8(sb, 0x00);                     /*   [r13+rcx], 0  */
+    /* cmp byte [r13+rcx+0], 0 (r13 as base needs a displacement) */
+    sb_emit8(sb, 0x41); sb_emit8(sb, 0x80); sb_emit8(sb, 0x7C);
+    sb_emit8(sb, 0x0D); sb_emit8(sb, 0x00); sb_emit8(sb, 0x00);
     sb_emit8(sb, 0x74); sb_emit8(sb, 0x05);                     /* je .len2_done   */
     sb_emit8(sb, 0x48); sb_emit8(sb, 0xFF); sb_emit8(sb, 0xC1); /* inc rcx         */
     sb_emit8(sb, 0xEB);                                          /* jmp .len2_loop  */
