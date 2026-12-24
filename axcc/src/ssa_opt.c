@@ -882,80 +882,6 @@ void ssa_gvn(SSAFunc *sf)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 2 – Phi Elimination
- *
- * Remove trivial phis:
- *   - All args are the same temp (or self-referential)
- *   - Single unique non-self argument
- * Replace uses of phi dest with the unique arg.
- * ═════════════════════════════════════════════════════════════ */
-
-/* The value that a temp stands for after its phis were removed */
-static int final_value(int *same_as, int t)
-{
-    while (same_as[t] != t) t = same_as[t] = same_as[same_as[t]];
-    return t;
-}
-
-void ssa_phi_elim(SSAFunc *sf)
-{
-    IRFunc *fn = sf->ir_func;
-    int tc = sf->ssa_temp_count;
-    if (tc <= 0) return;
-
-    int *same_as = arena_alloc(sf->arena, (size_t)tc * sizeof(int));
-    for (int t = 0; t < tc; t++) same_as[t] = t;
-
-    /* One removed phi can make another one trivial */
-    bool changed = true, any = false;
-    while (changed) {
-        changed = false;
-        for (int b = 0; b < sf->block_count; b++) {
-            SSABlock *blk = &sf->blocks[b];
-            for (int p = 0; p < blk->phi_count; p++) {
-                SSAPhi *phi = &blk->phis[p];
-                if (phi->eliminated || phi->dest < 0) continue;
-
-                /* Find the only argument that is not the phi itself */
-                int  unique  = -1;
-                bool trivial = true;
-                for (int a = 0; a < phi->arg_count && trivial; a++) {
-                    if (phi->args[a] < 0) continue;
-                    int arg = final_value(same_as, phi->args[a]);
-                    if (arg == phi->dest) continue;
-                    if (unique < 0) unique = arg;
-                    else if (arg != unique) trivial = false;
-                }
-                if (!trivial || unique < 0) continue;
-
-                same_as[phi->dest] = unique;
-                phi->eliminated = changed = any = true;
-            }
-        }
-    }
-    if (!any) return;
-
-    for (int b = 0; b < sf->block_count; b++) {
-        SSABlock *blk = &sf->blocks[b];
-        for (int p = 0; p < blk->phi_count; p++) {
-            SSAPhi *phi = &blk->phis[p];
-            for (int a = 0; !phi->eliminated && a < phi->arg_count; a++)
-                if (phi->args[a] >= 0)
-                    phi->args[a] = final_value(same_as, phi->args[a]);
-        }
-        for (int i = blk->instr_start; i < blk->instr_end; i++) {
-            IRInstr *ins = &fn->instrs[i];
-            if (ins->src1.kind == OPER_TEMP)
-                ins->src1.temp_id = final_value(same_as, ins->src1.temp_id);
-            if (ins->src2.kind == OPER_TEMP)
-                ins->src2.temp_id = final_value(same_as, ins->src2.temp_id);
-            if (instr_dest_is_use(ins->op) && ins->dest.kind == OPER_TEMP)
-                ins->dest.temp_id = final_value(same_as, ins->dest.temp_id);
-        }
-    }
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Top-level Pipeline – ssa_optimize()
  *
  * O0:  opt_clean_jumps only (main.c does not call this)
@@ -976,9 +902,7 @@ static void simplify(SSAFunc *sf)
         ssa_arith(sf);
         ssa_gvn(sf);
         ssa_reuse_loads(sf);
-        ssa_copyprop(sf);
     }
-    ssa_phi_elim(sf);
     ssa_adce(sf);
 }
 

@@ -44,7 +44,7 @@ typedef struct {
     int  *arg_blocks;        /* predecessor block id for each arg    */
     int   arg_count;
     int   arg_cap;
-    bool  eliminated;        /* marked dead by phi-elim              */
+    bool  eliminated;        /* no longer needed                     */
 } SSAPhi;
 
 /* ═════════════════════════════════════════════════════════════
@@ -236,9 +236,6 @@ void ssa_gvn(SSAFunc *sf);
 /* Use a value that is in a temp already instead of loading it from memory again
  * (ssa_mem.c).  Returns whether there was one. */
 bool ssa_reuse_loads(SSAFunc *sf);
-
-/* Phi Elimination – remove trivial and unnecessary phi functions */
-void ssa_phi_elim(SSAFunc *sf);
 
 /* ═════════════════════════════════════════════════════════════
  * Tier 3 – Loop Optimizations (SSA form)
