@@ -468,14 +468,15 @@ void ssa_copyprop(SSAFunc *sf)
         }
     }
 
-    /* Mark dead MOVs (where dest == src after propagation) */
+    /* Nothing reads the copies any more */
     for (int b = 0; b < sf->block_count; b++) {
         SSABlock *blk = &sf->blocks[b];
         for (int i = blk->instr_start; i < blk->instr_end; i++) {
             IRInstr *ins = &fn->instrs[i];
             if (ins->op == IR_MOV && ins->dest.kind == OPER_TEMP &&
                 ins->src1.kind == OPER_TEMP &&
-                ins->dest.temp_id == ins->src1.temp_id) {
+                (copy_of[ins->dest.temp_id] != ins->dest.temp_id ||
+                 ins->dest.temp_id == ins->src1.temp_id)) {
                 ins->op = IR_NOP;
             }
         }
