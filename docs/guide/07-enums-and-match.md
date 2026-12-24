@@ -47,6 +47,10 @@ BigId: enum i64:
 
 Supported types: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`.
 
+### Enums in Other Files
+
+With `export` in front, an enum can be used in other files: `export Color: enum:`. See [Multiple Files](13-imports.md).
+
 ## Match Statements
 
 Match provides pattern matching on values:

@@ -36,6 +36,8 @@ Validate a source file **without** generating code or running it. The compiler r
 axis check program.axis --all
 ```
 
+Imported files are checked too. You can also check a file that is only imported: if it exports something, it does not need a `main()` function. See [Multiple Files](13-imports.md#checking).
+
 See [Check Flags](#check-flags) below for the available warning flags.
 
 ### `axis help`
@@ -103,11 +105,12 @@ These flags only apply to the `check` subcommand:
 
 | Flag | Description |
 | ---- | ----------- |
-| `--unused` | Warn about unused local variables. Function parameters don't trigger this. |
+| `--unused` | Warn about unused local variables and unused imports. Function parameters don't trigger this. |
 | `--dead` | Warn about unreachable code (after `return`, `stop`, `skip`). |
 | `--all` | Enable all warnings (`--dead` + `--unused`). |
+| `--stdin` | Read the text of the file from standard input, see [below](#text-from-standard-input). |
 
-These flags only add warnings. Syntax and types are always checked.
+`--unused`, `--dead` and `--all` only add warnings. Syntax and types are always checked.
 
 ### Example: Unreachable Code
 
@@ -157,7 +160,7 @@ program.axis: OK
 
 ### Error Collection
 
-In `check` mode, the compiler does not stop at the first error. If the syntax is correct, it reports the first type error of every function:
+In `check` mode, the compiler does not stop at the first error. If the syntax and the imports are correct, it reports the first type error of every function:
 
 ```bash
 axis check broken.axis
@@ -179,6 +182,25 @@ axis check broken.axis
 
 This makes `axis check` useful in CI pipelines and editors.
 
+### Text From Standard Input
+
+With `--stdin`, the text of the file comes from standard input. This is meant for editors, which can check a file before it is saved:
+
+```bash
+axis check --stdin src/program.axis < unsaved.txt
+```
+
+```text
+  File "src/program.axis", line 3
+    x: i32 = "five"
+    ^
+  Error: Type mismatch in 'x': expected i32, got str
+
+1 error found in src/program.axis
+```
+
+The path is only used for the messages and to find the imported files. The file itself does not have to exist. Imported files are read from the disk.
+
 ---
 
 ## Info Flags
@@ -188,8 +210,6 @@ This makes `axis check` useful in CI pipelines and editors.
 | `-h`, `--help` | Show usage help and exit. |
 | `--version`, `-V` | Print version (`axis 1.3.1`) and exit. |
 
----
+## Next
 
-*This is the last chapter of the AXIS Language Guide.*
-
-← [Compile Mode](11-compile-mode.md)
+[Multiple Files](13-imports.md)

@@ -132,6 +132,10 @@ item.id = 8        # ERROR
 
 `const` in front of the type makes all members constant: `const Item: field:`.
 
+## Fields in Other Files
+
+With `export` in front, a field can be used in other files: `export Vec2: field:`. See [Multiple Files](13-imports.md).
+
 ## Why No Methods?
 
 AXIS is value-oriented, not object-oriented. Data and functions are separate. Instead of `player.move(10, 20)`, you write `move(player, 10, 20)`. The function says with `update` if it changes its argument. This keeps the language simple.

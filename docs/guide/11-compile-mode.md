@@ -61,6 +61,8 @@ func main() -> i32:
     return 0
 ```
 
+Functions can also be in other files, see [Multiple Files](13-imports.md). Only the file you build needs a `main()` function.
+
 ## Binary Size
 
 AXCC-compiled binaries are small — about 2.5 KB on Windows and 4 KB on Linux for short programs. They contain only your code, a minimal startup stub, and the I/O routines. Nothing has to be installed with them: Linux binaries use system calls directly, Windows binaries use `msvcrt.dll`, which is part of Windows.

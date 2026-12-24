@@ -79,6 +79,10 @@ func main() -> i32:
 
 Other functions work the same in both modes.
 
+## Functions in Other Files
+
+With `export` in front of `func`, other files can import a function. See [Multiple Files](13-imports.md).
+
 ## Next
 
 [Arrays](05-arrays.md)

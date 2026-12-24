@@ -96,12 +96,33 @@ axis check program.axis             # syntax + semantic errors
 axis check program.axis --all       # + dead code + unused variable warnings
 ```
 
+A program can have several files. `export` makes a function, field or enum
+available to other files, `import` uses it:
+
+```axis
+// numbers.axis
+export func square(n: i32) -> i32:
+    return n * n
+```
+
+```axis
+// main.axis, in the same folder
+mode script
+
+import square from numbers
+
+writeln(square(5))
+```
+
+You only pass the main file to `axis`, it finds the others. See
+[Multiple Files](docs/guide/13-imports.md).
+
 ## Documentation
 
 | Document | Description |
 | -------- | ----------- |
 | [Guide](docs/guide/) | Learn AXIS step by step |
-| [Examples](code/examples/) | 30 example programs |
+| [Examples](code/examples/) | 31 example programs |
 | [Technical](docs/technical/) | How AXCC works internally |
 | [Benchmarks](docs/Benchmarks.md) | Performance measurements |
 | [Changelog](docs/CHANGELOG.md) | Version history |
