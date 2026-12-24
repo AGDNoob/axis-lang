@@ -13,7 +13,7 @@ Syntax highlighting, snippets, IntelliSense and a built-in linter for the
 - **Keywords** — `func`, `return`, `when`, `else`, `while`, `loop`, `repeat`, `break`, `stop`, `continue`, `skip`, `match`, `for`, `in`, `syscall`
 - **Labels** — `@label` on loops, plus `stop @label` / `skip @label`
 - **Type definitions** — `field`, `enum` with type name + underlying type coloring
-- **Modifiers** — `update`, `copy`, `const`
+- **Modifiers** — `update`, `copy`, `const`, and `alias` in `y: i32 = alias x`
 - **Cast operator** — `as` (e.g. `x as i64`)
 - **Logical operators** — `and`, `or`, `not`
 - **Built-in types** — `i8`–`i64`, `u8`–`u64`, `bool`, `str`, `ptr`, `void`
@@ -93,7 +93,7 @@ VS Code extension for the AXIS programming language (v1.3.0).
 - **Keywords** — `func`, `return`, `when`, `else`, `while`, `loop`, `repeat`, `break`, `stop`, `continue`, `skip`, `match`, `for`, `in`, `syscall`
 - **Labels** — `@label` on loops, plus `stop @label` / `skip @label`
 - **Type definitions** — `field`, `enum` with type name + underlying type coloring
-- **Modifiers** — `update`, `copy`, `const`
+- **Modifiers** — `update`, `copy`, `const`, and `alias` in `y: i32 = alias x`
 - **Cast operator** — `as` (e.g. `x as i64`)
 - **Logical operators** — `and`, `or`, `not`
 - **Built-in types** — `i8`–`i64`, `u8`–`u64`, `bool`, `str`, `ptr`, `void`
