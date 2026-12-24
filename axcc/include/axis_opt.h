@@ -202,9 +202,10 @@ bool is_pure_op(IROpcode op);
 int *opt_count_uses(const IRFunc *fn);   /* reads per temp; the caller frees it */
 int *opt_count_defs(const IRFunc *fn);   /* writes per temp; the caller frees it */
 
-/* Keep variables whose address is never used in temps instead of the stack.
- * Has to run before SSA construction, which gives each value its own temp. */
-void opt_vars_to_temps(IRFunc *fn);
+/* Keep variables, members and elements in temps instead of the stack if all
+ * accesses to them have a known place (opt_slots.c).  Has to run before SSA
+ * construction, which gives each value its own temp. */
+void opt_frame_to_temps(IRFunc *fn);
 
 int  func_max_label(const IRFunc *fn);
 

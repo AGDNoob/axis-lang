@@ -355,11 +355,21 @@ static bool call_reaches(const MemInfo *m, const IRInstr *call, bool writes,
     return false;
 }
 
+/* Does a copy to or from the place 'side' touch the bytes [start, end)? */
+static bool copy_hits(const MemInfo *m, const IRInstr *copy, const IROper *side,
+                      int start, int end)
+{
+    if (side->kind == OPER_STACK)
+        return overlap(side->stack_off, side->stack_off + (int)copy->src2.imm,
+                       start, end);
+    return points_into(m, side, start, end);
+}
+
 bool mem_may_write(const MemInfo *m, const IRInstr *ins, int start, int end)
 {
     MemAccess a;
     if (mem_access(ins, &a)) return a.is_store && access_hits(m, &a, start, end);
-    if (ins->op == IR_MEMCPY) return points_into(m, &ins->dest, start, end);
+    if (ins->op == IR_MEMCPY) return copy_hits(m, ins, &ins->dest, start, end);
     if (ins->op == IR_CALL || ins->op == IR_SYSCALL)
         return call_reaches(m, ins, true, start, end);
     return false;
@@ -370,7 +380,7 @@ bool mem_may_read(const MemInfo *m, const IRInstr *ins, int start, int end)
     MemAccess a;
     if (mem_access(ins, &a)) return !a.is_store && access_hits(m, &a, start, end);
     if (ins->op == IR_MEMCPY)
-        return ins->src1.kind != OPER_IMM && points_into(m, &ins->src1, start, end);
+        return ins->src1.kind != OPER_IMM && copy_hits(m, ins, &ins->src1, start, end);
     if (ins->op == IR_CALL || ins->op == IR_SYSCALL)
         return call_reaches(m, ins, false, start, end);
     return false;
@@ -382,6 +392,9 @@ bool mem_store_range(const MemInfo *m, const IRInstr *ins, int *start, int *end)
     Ptr p;
     if (mem_access(ins, &a) && a.is_store)
         p = a.base.kind == OPER_STACK ? access_range(m, &a) : oper_ptr(m, &a.base);
+    else if (ins->op == IR_MEMCPY && ins->dest.kind == OPER_STACK)
+        p = (Ptr){ PTR_FRAME, ins->dest.stack_off,
+                   ins->dest.stack_off + (int)ins->src2.imm };
     else if (ins->op == IR_MEMCPY)
         p = oper_ptr(m, &ins->dest);
     else
@@ -394,6 +407,11 @@ bool mem_store_range(const MemInfo *m, const IRInstr *ins, int *start, int *end)
 bool mem_exact_store(const IRInstr *ins, int *start, int *end)
 {
     MemAccess a;
+    if (ins->op == IR_MEMCPY && ins->dest.kind == OPER_STACK) {
+        *start = ins->dest.stack_off;
+        *end   = *start + (int)ins->src2.imm;
+        return true;
+    }
     if (!mem_access(ins, &a) || !a.is_store || a.base.kind != OPER_STACK ||
         a.index.kind != OPER_NONE)
         return false;

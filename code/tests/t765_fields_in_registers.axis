@@ -1,0 +1,116 @@
+// OUTPUT: 59893
+// OUTPUT: 59893
+// OUTPUT: 59638
+// OUTPUT: 44
+// OUTPUT: -107
+// OUTPUT: 255
+// OUTPUT: 327
+// OUTPUT: -354
+// OUTPUT: 59798
+// OUTPUT: 5
+// OUTPUT: 118794
+// OUTPUT: 59299
+// OUTPUT: 7
+// OUTPUT: 45
+// OUTPUT: 37
+// OUTPUT: 18929
+// OUTPUT: 5236
+mode compile
+
+// Members and elements at known places live in registers: copies of whole
+// fields and of parts of them, small signed and unsigned members, the same
+// field twice, and "update" parameters
+Small: field:
+    a: u8 = 200
+    b: i8 = -7
+    c: u16 = 60000
+    d: i16 = -300
+
+Pair: field:
+    left: Small
+    right: Small
+    list: (i32; 3) = [1, 2, 3]
+    total: i64 = 5
+
+func sum(s: Small) -> i32:
+    r: i32 = 0
+    r += s.a
+    r += s.b
+    r += s.c
+    r += s.d
+    return r
+
+func change(update s: Small, by: i32) -> i32:
+    before: i32 = sum(s)
+    s.a += by
+    s.b -= by
+    s.c += 1
+    return before
+
+func swap(update p: Pair):
+    t: Small = copy p.left
+    p.left = copy p.right
+    p.right = copy t
+    p.list[0] = p.list[2]
+    p.list[2] = 7
+
+func both(update x: Small, update y: Small):
+    x.a = 1
+    y.a = 2
+    x.b = y.b
+
+func by_value(given: Pair) -> i64:
+    p: Pair = copy given
+    p.total += 100
+    p.left.a = 0
+    result: i64 = p.total
+    result += sum(p.left)
+    return result
+
+func main() -> i32:
+    p: Pair
+    writeln(sum(p.left))
+    one: Small = copy p.left
+    writeln(change(one, 100))
+    writeln(sum(one))
+    p.left = copy one
+    writeln(p.left.a)
+    writeln(p.left.b)
+    swap(p)
+    writeln(sum(p.left) - sum(p.right))
+    writeln(p.list[0] * 100 + p.list[1] * 10 + p.list[2])
+    q: Pair = copy p
+    q.right.c = 9
+    p.right = copy q.right
+    writeln(sum(p.right))
+    p = copy p
+    writeln(by_value(p))
+    writeln(p.total)
+    two: Small = copy p.right
+    both(one, two)
+    p.left = copy one
+    p.right = copy two
+    writeln(sum(p.left) * 2 + sum(p.right))
+    many: (Pair; 3)
+    for i in range(0, 3):
+        many[i] = copy p
+        many[i].left.b = copy q.left.b
+        many[i].total += i
+        element: Pair = copy many[i]
+        swap(element)
+        many[i] = copy element
+    writeln(sum(many[2].right) + sum(many[1].left))
+    writeln(many[2].total)
+    s: Small = copy many[1].right
+    n: i32 = 0
+    while n < 300:
+        s.a += 1
+        s.b += 1
+        s.c += 300
+        s.d -= 200
+        n += 1
+    writeln(s.a)
+    writeln(s.b)
+    writeln(s.c)
+    writeln(s.d)
+    return 0

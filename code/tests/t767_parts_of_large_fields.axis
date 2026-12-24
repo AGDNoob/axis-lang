@@ -1,0 +1,62 @@
+// OUTPUT: 57
+// OUTPUT: 7
+// OUTPUT: 4
+// OUTPUT: 7
+// OUTPUT: 14
+// OUTPUT: 255
+// OUTPUT: 256
+mode compile
+
+// Copies of fields that are partly in registers and partly in memory, with
+// members that nobody reads afterwards
+Big: field:
+    n: i32 = 3
+    list: (i32; 100)
+    m: i64 = 4
+    flag: u8 = 250
+
+Bytes: field:
+    c: (u8; 5)
+    e: (u8; 3)
+
+func total(b: Big, k: i32) -> i64:
+    sum: i64 = b.m
+    for i in range(0, b.n):
+        sum += b.list[i + k]
+    return sum
+
+func work(update b: Big, k: i32) -> i64:
+    when k == 0:
+        c: Big = copy b
+        c.m += c.n
+        c.flag += 10
+        b = copy c
+        return total(b, 0)
+    return work(b, k - 1)
+
+func only_last(b: Big) -> i64:
+    return b.m
+
+// A small number without a sign that is copied with its neighbours
+func bytes() -> i32:
+    v: Bytes
+    k: i32 = 1
+    v.e[k + 1] = (v.c[1] ^ 255)
+    keep: Bytes = copy v
+    v.e[1] = copy keep.e[keep.c[1]]
+    writeln(v.e[2])
+    r: i32 = 0
+    r += v.e[2]
+    return r + 1
+
+func main() -> i32:
+    b: Big
+    b.list[1] = 50
+    b.list[99] = 7
+    writeln(work(b, 3))
+    writeln(b.m)
+    writeln(b.flag)
+    writeln(only_last(b))
+    writeln(total(b, 97))
+    writeln(bytes())
+    return 0

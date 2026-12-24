@@ -1427,7 +1427,7 @@ static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
 
     opt_clean_jumps(fn, true);
     opt_invert_loops(fn, level);
-    opt_vars_to_temps(fn);
+    opt_frame_to_temps(fn);
 
     SSAFunc sf;
     ssa_construct(&sf, fn, arena);

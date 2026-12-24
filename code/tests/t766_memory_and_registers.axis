@@ -1,0 +1,99 @@
+// OUTPUT: 11
+// OUTPUT: 11
+// OUTPUT: 6
+// OUTPUT: 40
+// OUTPUT: 16
+// OUTPUT: 14711
+// OUTPUT: 12
+// OUTPUT: 5
+// OUTPUT: 99
+// OUTPUT: -9
+// OUTPUT: -2
+// OUTPUT: -9
+// OUTPUT: -4
+// OUTPUT: 1
+// OUTPUT: 2
+mode compile
+
+// Variables that are partly used at known places and partly not: with an index
+// that is not constant, as argument of a function that is not inlined, and in
+// copies where only one side can be in registers
+Inner: field:
+    x: i32 = 1
+    y: i64 = 2
+
+Outer: field:
+    first: Inner
+    grid: (i32; 4) = [10, 20, 30, 40]
+    last: Inner
+    small: (i8; 3) = [-1, -2, -3]
+
+func deep(update o: Outer, n: i32) -> i32:
+    when n == 0:
+        o.last.x += 5
+        o.grid[1] = o.grid[1] * 2
+        return o.first.x
+    o.first.x += n
+    return deep(o, n - 1)
+
+func deep_copy(o: Outer, n: i32) -> i32:
+    when n == 0:
+        return o.last.x + o.grid[n]
+    return deep_copy(o, n - 1)
+
+func make(seed: i32) -> i32:
+    o: Outer
+    o.grid[2] = seed
+    o.first.x = o.grid[2] + 1
+    total: i32 = 0
+    for i in range(0, 4):
+        total += o.grid[i]
+        o.grid[i] = o.first.x
+    o.first = copy o.last
+    return total * 100 + o.grid[2] + o.first.x
+
+func main() -> i32:
+    o: Outer
+    writeln(deep(o, 4))
+    writeln(o.first.x)
+    writeln(o.last.x)
+    writeln(o.grid[1])
+    writeln(deep_copy(o, 3))
+    writeln(make(3) + make(4))
+
+    // The same bytes with a constant and with a variable index
+    list: (i32; 4) = [1, 2, 3, 4]
+    k: i32 = 0
+    while k < 4:
+        list[0] += list[k]
+        list[k] += 1
+        k += 1
+    writeln(list[0])
+    writeln(list[3])
+
+    // Only read and written at known places, but copied to where it is not
+    pieces: (Outer; 2)
+    part: Outer = copy pieces[0]
+    part.small[1] = 100
+    part.last.y = -9
+    k = part.first.x
+    pieces[k] = copy part
+    writeln(pieces[1].small[1] + pieces[1].small[0])
+    writeln(pieces[k].last.y)
+    writeln(pieces[k - 1].small[k])
+    back: Outer = copy pieces[k]
+    part = copy back
+    part.first = copy back.last
+    writeln(part.first.y)
+    writeln(part.small[0] + part.small[2])
+
+    // The value before the loop is needed when it does not run
+    n: i32 = part.first.x - 1
+    pair: Inner
+    while n > 0:
+        pair.x = n
+        pair.y = 50
+        n -= 1
+    writeln(pair.x)
+    writeln(pair.y)
+    return 0
