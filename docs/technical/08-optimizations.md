@@ -1,176 +1,128 @@
 # Optimizations
 
-AXCC includes a multi-tier optimization pipeline with 27 SSA passes and 17 flat-IR passes. Passes run after IR generation, through SSA construction and optimization, and during x64 code emission.
+This page describes what the optimizer does and in which order. How SSA form works and how to write a pass is on the [next page](09-ssa-ir-architecture.md).
 
-## Pipeline Overview
+Version 1.3.1 had removed many passes because they changed what programs calculate, or did nothing. Version 1.4.0 has new ones in their place. Every one of them is there because it makes some program measurably faster or smaller.
 
-```text
-IR Generation → DCE → Constant Folding → Copy Propagation → Function Inlining
-                                                                    ↓
-              LICM → Loop Inversion → Register Allocation → x64 Codegen
-                                                                ↓
-                                                   Strength Reduction
-                                                   Register-Aware Selection
-                                                   CMP+Branch Fusion
-                                                   IR Load-Store Elimination
-                                                   Spill-Reload Cache
-                                                   Peephole Optimization
-                                                   Redundant Instruction Elimination
-```
+## Levels
 
-Some passes operate on the IR (DCE, constant folding, copy propagation, function inlining, LICM, loop inversion, load-store elimination). Others are integrated into the x64 code generator (register allocation, strength reduction, register-aware selection, CMP+Branch fusion, spill-reload cache, peephole optimization, RIE).
+| Level | What it means |
+| --- | --- |
+| `-O0` | No optimization. Only jumps that lead nowhere new and code that is never reached are removed. |
+| `-O1` | All passes that do not make the program larger. Small functions are inlined. |
+| `-O2` | The default. More functions are inlined, also recursive ones into themselves. Loops with up to 8 iterations become straight code. The starts of loops are aligned. |
+| `-O3` | Loops over arrays do four iterations at once, loops with up to 16 iterations become straight code, larger functions are inlined. The program can grow a lot. |
+| `-Os` | As small as possible: functions are only inlined if that saves code, nothing is aligned. |
 
-## 32-Bit Native Arithmetic
+Between `-O0` and `-O1` is by far the largest step. [Benchmarks](../Benchmarks.md) has the numbers for all levels.
 
-Since AXIS integers are `i32`, AXCC generates native 32-bit x86 instructions for all integer operations. The 32-bit form is shorter, faster to decode, and implicitly zero-extends the upper 32 bits.
+**Scripts** do not have levels. They are always optimized like `-O1`, but every function on its own: nothing is inlined, and calls stay calls. That takes a few milliseconds for a usual script. A script with more than about 6,000 lines is not optimized, so that it still starts at once.
 
-- **`mov`** — 5-byte encoding (`mov r32, imm32`) instead of 10-byte (`movabs r64, imm64`)
-- **`add`, `sub`, `imul`, `idiv`, `cmp`** — 32-bit operand size, no REX.W prefix
-- **`cdq`** replaces `cqo` — sign-extends EAX → EDX:EAX (32-bit) instead of RAX → RDX:RAX (128-bit)
-- **Pointer and stack operations** remain 64-bit (addresses are always 64-bit on x86-64)
+No level changes what a program does. Overflow wraps around, a division by zero is reported, and output comes in the same order. The only exception is code that the language does not define: an index outside of an array can hit other memory at one level than at another.
 
-**Impact on binary size:**
-
-| Benchmark | v1.2.0 | v1.2.1 | Savings |
-| --- | --- | --- | --- |
-| Recursive Fibonacci | 2.5 KB | 2.0 KB | -20% |
-| Prime Count | 3.5 KB | 3.0 KB | -14% |
-
-## IR-Level Passes
-
-### Constant Folding & Propagation
-
-Arithmetic expressions with known values are evaluated at compile time:
+## Order of the Passes
 
 ```text
-# Before:
-t1 = 3
-t2 = 5
-t3 = t1 + t2
-store_var x, t3
-
-# After:
-t3 = 8
-store_var x, t3
+whole program   parameters without a copy → inlining
+each function   tail calls → clean jumps → loop inversion → variables to temps
+  SSA form      constants → copies → arithmetic → equal values → known loads → unused code
+                (short loops are unrolled here, then the line above runs again)
+                loop invariants → induction variables → multiplications → order
+  flat IR       clean jumps → conditional moves → unused code → dead stores
+                → clean jumps → smaller stack frame
+machine code    see "x64 Code Generation"
 ```
 
-Applies to `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>` and comparison operators.
+## The Whole Program
 
-### Dead Code Elimination
+**Parameters without a copy** (`opt_params.c`). An array or field that is passed to a function is copied, so that the function cannot change the variable of its caller. With `update`, it is copied back at the end. The function works on the variable itself if nobody can see a difference: without `update` if it never changes its copy, with `update` if no other argument in any call belongs to the same variable. A function that reads one element of a large array does not copy all of it any more.
 
-Unreachable code after `return`, `stop`, or `break` is removed from the IR. Constant conditions (`if true:`, `if false:`) are resolved — the dead branch is eliminated entirely.
+**Inlining** (`opt_inline.c`). The body of a function takes the place of its call. The pass works from the bottom of the call graph upwards and writes every function once, so long chains of calls are no problem. Functions that nobody calls any more are dropped. Limits for the size of the function, the caller and the whole program depend on the level.
 
-### Copy Propagation
+**Tail calls** (`opt_tailcall.c`). A function whose last action is a call of itself becomes a loop.
 
-When a value is copied between temporaries or registers (`mov rbx, rax`), subsequent uses of `rbx` are replaced with `rax` where possible. This exposes more opportunities for dead code elimination.
+## Jumps and Loops
 
-### Function Inlining
+**Clean jumps** (`opt_jumps.c`). A jump to a jump goes to its target at once, a jump to the next instruction goes away, and so does code that is never reached.
 
-Small leaf functions (no calls, small body) are inlined at the call site, eliminating call/return overhead and enabling cross-function optimization.
-
-### Loop-Invariant Code Motion (LICM)
-
-Expressions whose operands don't change inside a loop are hoisted before the loop header. Avoids redundant recomputation on every iteration.
-
-### Variables in Registers
-
-Variables that are never reached through an index, a field or an `update` argument are moved from the stack into temporaries. The register allocator can then keep them in a register, which matters most for loop variables.
-
-### Loop Inversion
-
-The condition of a `while` or `for` loop is moved to the end of the loop. This saves one jump per iteration.
-
-### Load-Store Elimination
-
-Tracks which values are stored in stack variables. If a value is stored and re-loaded without an intervening modification, the load is replaced by a reference to the already-known temporary:
+**Loop inversion** (`opt_loop.c`). The condition moves to the end of the loop. That saves one jump per iteration, and gives calculations a place where they can move to:
 
 ```text
-# Before:
-store_var [rbp-8], t5
-...                       # no store to [rbp-8]
-load_var  t10, [rbp-8]
-
-# After:
-store_var [rbp-8], t5
-...
-mov       t10, t5
+top:                             top:
+   condition                        condition
+   jump to exit if false            jump to exit if false
+   body                          body:
+   jmp top                          body
+exit:                               condition
+                                    jump to body if true
+                                 exit:
 ```
 
-A known value is forgotten as soon as anything may change it: a store to the same bytes, a function call or indexed store that can reach the variable, a new value for the temporary, or a label that other code jumps to.
+**Loop invariants** (`ssa_loop.c`). What has the same value in every iteration is calculated once, before the loop. This includes loads from memory that nothing in the loop writes to.
 
-## x64-Level Passes
+**Induction variables** (`ssa_steps.c`). In `b[k * 120 + j]`, the index grows by 120 in every iteration of a loop over `k`. The multiplication becomes an addition.
 
-### Register Allocation
+**Unrolling** (`opt_unroll.c`). A loop with a small, known number of iterations becomes straight code (`-O2` and `-O3`). At `-O3`, loops that access arrays do four iterations between two checks of their condition.
 
-Linear-scan allocation over all 16 general-purpose x86-64 registers. Virtual IR temporaries are assigned to physical registers based on live ranges. When all registers are occupied, the value that is needed for the longest time is spilled to the stack.
+## Variables and Memory
 
-### Strength Reduction
+**Variables to temps** (`opt_slots.c`). A variable, a member of a field or an array element with a constant index does not have to be in memory. It becomes a temp, which can live in a register. Copies of whole arrays and fields are taken apart. In memory stays what is accessed with a variable index, and what is passed to a function by address.
 
-Expensive operations are replaced by cheaper equivalents when one operand is a known constant:
+**Known loads** (`ssa_mem.c`). If the value of an element or member is known from a load or store before, it is not loaded again.
 
-| Pattern | Replacement | Condition |
-| --- | --- | --- |
-| `x * 2^n` | `x << n` | Power-of-two multiplier |
-| `x / 2^n` (unsigned) | `x >> n` | Power-of-two divisor |
-| `x / c` (32-bit) | multiply + shift | Constant divisor |
-| `x % 2^n` (unsigned) | `x & (2^n - 1)` | Power-of-two modulus |
-| `x * 3` | `lea r, [r + r*2]` | — |
-| `x * 5` | `lea r, [r + r*4]` | — |
-| `x * 9` | `lea r, [r + r*8]` | — |
+**Dead stores** (`opt_elim.c`). A store to memory that nothing reads any more is removed.
 
-LEA-multiply uses 1 cycle latency vs 3 cycles for `IMUL`.
+These passes, and the loop invariants, have to know which accesses can touch the same memory (`opt_alias.c`). AXIS has no pointers, so an address always belongs to one known variable, or to a parameter.
 
-### CMP+Branch Fusion
+**Smaller stack frame** (`irmem.c`). Variables that are not in memory any more lose their place in the stack frame.
 
-Comparison and conditional jump are fused into a single `CMP` + `Jcc` sequence. Without fusion, a conditional branch materializes a boolean:
+## Calculations
 
-```asm
-; Before (v1.1.0):
-cmp  eax, ebx
-setl al
-movzx eax, al
-mov  [rbp-X], eax
-mov  eax, [rbp-X]
-test eax, eax
-jz   .else
+**Constants** (`ssa_opt.c`). Results that are always the same are calculated by the compiler, also if they are only constant because a condition always has the same result.
 
-; After (v1.2.1):
-cmp  eax, ebx
-jge  .else
+**Copies and equal values** (`ssa_opt.c`). Two calculations with the same operands have the same result. The second one is removed.
+
+**Arithmetic** (`ssa_arith.c`). Simpler ways to the same result, for example:
+
+| Source | Becomes |
+| --- | --- |
+| `x * 8` | a shift |
+| `x * 10` | shifts and additions |
+| `x / 10`, `x % 10` | a multiplication and shifts instead of a division, which takes several times as long |
+| `x % 10 == 0` | one multiplication and one comparison |
+| `x + 3 - 1` | `x + 2` |
+| `a[i + 1]` | an access with the offset 4 bytes, without the addition |
+
+A division by a variable stays a division: only that can report a division by zero.
+
+**Value ranges** (`ssa_range.c`). Inside of `while i < n:`, `i + 1` cannot overflow. In `x % 8` with an `x` that is never negative, the remainder is just the lowest 3 bits. This is not a pass of its own, the others ask for it.
+
+**Conditional moves** (`opt_select.c`). If both ways after a condition only choose a value, no jump is needed. Minimum, maximum and absolute value end up like this:
+
+```text
+when a > m:                  cmp   ecx, eax
+    m = a                    cmovg eax, ecx
 ```
 
-This eliminates ~5 instructions per branch.
+A jump costs a lot when the CPU guesses its direction wrong. With random data, an absolute value or a sum with a condition is about five times as fast without it. With data that is easy to predict, the jump would have been a little faster.
 
-### Spill-Reload Cache
+**Order** (`ssa_place.c`). A result that is only needed in one of the ways after a condition is calculated there. Between a calculation and the next one that waits for it goes one that does not have to wait.
 
-When a spilled temporary is loaded back into a register, the code generator records the mapping. On subsequent accesses to the same spill slot, it emits a `MOV reg, reg` instead of `MOV reg, [rbp-offset]`. The cache is invalidated at register clobbers, branch targets, and complex instructions (`INDEX_LOAD`, etc.).
+**Unused code** (`ssa_opt.c`, `opt_elim.c`). Calculations whose result nobody reads are removed. A division that could report an error stays.
 
-### Register-Aware Instruction Selection
+## What Is Not There
 
-The x64 backend uses physical register assignments directly:
+- **Vector instructions (SIMD).** gcc processes four or eight numbers at once in simple loops over arrays. That is where it is still clearly faster.
+- **Values in two places.** A value has one register for its whole life, or none. In a loop with more values than registers, some are in memory even where a register is free for a while.
+- **Optimization between scripts and their functions.** See [Script Mode](../guide/10-script-mode.md).
 
-- Values already in the target register are not reloaded
-- Redundant `MOV` instructions are suppressed
-- For commutative operations (ADD, MUL, AND, OR, XOR), operands are swapped to match the destination register, avoiding an extra move
+Tail merging and live range splitting, which existed before version 1.3.1, did not come back. Address mode selection and the detection of minimum and maximum are not passes of their own any more: the code generator and the conditional moves do that.
 
-### Peephole Optimization
+## How Correctness Is Tested
 
-Scans the emitted instruction stream and eliminates redundant patterns: `mov rax, rax` (self-moves), `add rax, 0` (identity arithmetic), back-to-back complementary operations.
-
-### Redundant Instruction Elimination
-
-Post-emission pass that removes instructions whose results are immediately overwritten or never used.
-
-## Impact
-
-See [Benchmarks](../Benchmarks.md) for measurements. In summary:
-
-| Benchmark | v1.1.0 → v1.2.1 | vs GCC `-O0` |
-| --- | --- | --- |
-| Fibonacci | 1.88× faster | 1.11× slower |
-| Primes | 2.09× faster | ~parity |
-| Nested Loops | 1.85× faster | 1.09× slower |
-| GCD Stress | 1.52× faster | **0.96× faster** |
+- Every program in `code/tests/` runs at all five levels and has to print the same.
+- For version 1.4.0, random programs ran at all levels on Windows and Linux, and their results were compared with `-O0`.
+- The compiler itself runs with checks for memory errors and undefined behaviour (ASan, UBSan).
 
 ## Next
 

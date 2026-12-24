@@ -1,312 +1,86 @@
-﻿# SSA-Based IR Optimization Architecture
+# SSA-IR Architecture
 
-AXCC implements a 6-tier SSA-based optimization pipeline (`ssa.c` ~1010 LOC, `ssa_opt.c` ~1600 LOC). It has 27 passes. Version 1.3.0 listed 34, but seven of them were empty or repeated other passes and were removed in v1.3.1. The goal: beat GCC `-O3` and LLVM `-O3` on every benchmark — with zero external dependencies.
+Most passes of the optimizer work on **SSA form** (static single assignment): every temp gets its value in exactly one place. Then a pass can look at that place and knows everything about the value, without searching through the function.
 
-## Why AXIS Wins
+![The way of a function through the optimizer](img/ssa-tiers.svg)
 
-AXIS has **structural advantages** over C/C++ that no amount of analysis can replicate in GCC or LLVM:
+## From Flat IR to SSA Form
 
-| AXIS Property | Compiler Advantage | What GCC/LLVM Must Do Instead |
-| --- | --- | --- |
-| **No pointers** | Perfect alias information — free | Points-to analysis, alias analysis (expensive, imprecise) |
-| **Explicit aliases** (`x: i32 = alias y`) | Compiler knows ALL shared storage at parse time | Must conservatively assume aliasing |
-| **Explicit copies** (`copy y`) | Compiler knows independence — guaranteed | Escape analysis, copy-on-write heuristics |
-| **Stack-only** | All memory has known lifetime, no escape | Heap analysis, GC interaction, escape analysis |
-| **`const` is absolute** | Values propagate everywhere, guaranteed | `const` in C can be cast away — not trustworthy |
-| **No function pointers** | Every call target is known — inlining is exact | Devirtualization, indirect call profiling (PGO) |
-| **Fixed `i32` width** | Native 32-bit encoding everywhere | Integer promotion rules, mixed-width arithmetic |
-| **No undefined behavior** | Every optimization is sound — no UB exploitation needed | Entire optimization classes rely on UB (signed overflow, strict aliasing) |
+The IR generator writes flat IR: a list of instructions with labels and jumps ([IR Generation](05-ir-generation.md)). `ssa_construct` in `ssa.c` turns it into SSA form:
 
-**These advantages compound at every tier.** A simple constant propagation in AXIS is as powerful as SCCP + alias analysis + escape analysis combined in LLVM — because the language guarantees what LLVM must prove.
-
----
-
-## Pipeline Overview
-
-![SSA optimization tiers — 6-tier pipeline from IR to binary](img/ssa-tiers.svg)
+1. **Basic blocks**: runs of instructions without jumps in between, and the edges that lead from one to another.
+2. **Dominators**: block A dominates block B if every way to B leads through A. What A has calculated is known in B.
+3. **Phis**: where two ways meet, a temp can have two values. A phi at the start of the block chooses the one that belongs to the way that was taken. They are only inserted where the value is still needed.
+4. **Names**: every definition of a temp gets a number of its own.
+5. **Loops**: an edge back to a block that dominates its start makes a loop.
 
 ```text
-Source → AST → Semantic Analysis → IR Generation
-                                        ↓
-                              ┌─────────────────────┐
-                              │   TIER 1: SSA Build  │  Dominators, φ-functions, alias resolution
-                              └──────────┬──────────┘
-                                         ↓
-                              ┌─────────────────────┐
-                              │  TIER 2: Scalar Opt  │  SCCP, GVN, DCE, Inlining
-                              └──────────┬──────────┘
-                                         ↓
-                              ┌─────────────────────┐
-                              │  TIER 3: Loop Opt    │  LICM
-                              └──────────┬──────────┘
-                                         ↓
-                              ┌─────────────────────┐
-                              │  TIER 4: Lowering    │  SSA → Machine IR, Instruction Selection
-                              └──────────┬──────────┘
-                                         ↓
-                              ┌─────────────────────┐
-                              │  TIER 5: RegAlloc    │  Graph Coloring on SSA, Spill Optimization
-                              └──────────┬──────────┘
-                                         ↓
-                              ┌─────────────────────┐
-                              │  TIER 6: Emission    │  Peephole, Scheduling, Binary Output
-                              └──────────┬──────────┘
-                                         ↓
-                                   ELF / PE Binary
+# flat IR                      # SSA form
+    load_imm  i, 0             B0: i1 = 0
+L1: cmp_lt    c, i, n          B1: i2 = phi(B0: i1, B2: i3)
+    jz        c, L2                c1 = i2 < n
+    add       i, i, 1              if not c1 goto B3
+    jmp       L1               B2: i3 = i2 + 1
+L2: ret       i                    goto B1
+                               B3: ret i2
 ```
 
----
+Before that, `opt_frame_to_temps` (`opt_slots.c`) has moved variables, members and elements from the stack frame into temps, so they get names as well.
 
-## Tier 1 — SSA Construction & Normalization
+`ssa_destruct` turns SSA form back into flat IR. Every phi becomes copies at the ends of the blocks before it. The register allocator gives most of these temps the same register, and the copies go away.
 
-**Purpose:** Transform the linear IR into Static Single Assignment form. Every variable is defined exactly once. Control-flow merges are resolved with φ-functions. This is the foundation — every subsequent tier operates on SSA.
+## Files
 
-**Implementation:** `ssa_construct()` in `ssa.c` (~1010 LOC). Active at `-O1` and above.
-
-### Implemented Components
-
-| Component | Function | Description | Why It Beats GCC/LLVM |
-| --- | --- | --- | --- |
-| **Basic Block Construction** | `build_basic_blocks()` | Split linear IR into basic blocks at branch/label boundaries | Standard — AXIS CFGs are simpler (no computed goto, no longjmp) |
-| **CFG Construction** | `build_cfg()` | Build predecessor/successor edges between basic blocks | Standard CFG construction |
-| **Dominator Tree** | `compute_dominators()` | Compute immediate dominators (Cooper-Harvey-Kennedy iterative algorithm) | Same as GCC/LLVM — but AXIS CFGs are simpler |
-| **Dominance Frontiers** | `compute_dom_frontiers()` | Identify φ-function insertion points | Standard SSA construction |
-| **φ-Function Insertion** | `insert_phis()` | Place φ-functions at dominance frontiers (Cytron's algorithm) | Same algorithm, but fewer φ-functions because AXIS has no pointer-induced defs |
-| **SSA Renaming** | `ssa_rename()` | Rename all variable versions (def-use chains become trivial) | Standard. Before it, `opt_vars_to_temps()` moves variables whose address is never used from the stack into temps, so they get SSA names too |
-| **Loop Detection** | `detect_loops()` | Identify natural loops via back-edges for loop optimization passes | Required by Tier 3 loop optimizations |
-| **Alias Resolution** | Implicit | `x: i32 = alias y` → x and y share the same stack slot and SSA name. `x: i32 = y` → x gets a fresh SSA name | **Free — language semantics give perfect alias info. GCC/LLVM can never achieve this.** |
-| **Const Propagation** | Implicit | `const` variables propagate as SSA invariants — never redefined | `const` in AXIS is absolute. In C, `const` can be cast away — LLVM must verify. |
-
-### AXIS Advantage at Tier 1
-
-AXIS generates **fewer φ-functions** and **smaller SSA graphs** than equivalent C programs because:
-
-- No pointer writes → no may-defs → no φ-functions from aliased stores
-- Explicit aliases collapse to shared SSA names → fewer variables to track
-- Stack-only → no heap-induced φ-functions at call boundaries
-
----
-
-## Tier 2 — Scalar Optimizations (SSA-Based)
-
-**Purpose:** High-level scalar transforms on the SSA IR. These are the "big wins" — they eliminate redundant computation, propagate constants, remove dead code, and inline functions.
-
-**Implementation:** All passes active at `-O1` and above. Inlining runs pre-SSA on flat IR.
-
-### Implemented Passes
-
-| Pass | Function | Description | Minimum Level |
-| --- | --- | --- | --- |
-| **SCCP** | `ssa_sccp()` | Sparse Conditional Constant Propagation — propagates constants through φ-functions AND resolves unreachable branches simultaneously | `-O1` |
-| **Copy Propagation** | `ssa_copyprop()` | Follows SSA use-def chains directly, eliminates φ-copies. O(n) instead of O(n²) | `-O1` |
-| **GVN** | `ssa_gvn()` | Global Value Numbering — assigns identical values the same number, eliminates redundant computations across basic blocks | `-O1` |
-| **φ-Elimination** | `ssa_phi_elim()` | Remove trivial φ-functions (φ(x, x) → x) and dead φ-nodes | `-O1` |
-| **ADCE** | `ssa_adce()` | Aggressive Dead Code Elimination — marks live instructions, deletes everything else. Works on SSA def-use | `-O1` |
-| **Function Inlining** | `ssa_inline()` | Pre-SSA inlining with cost model. 7 passes at `-O3`, 5 at all other levels | `-O1` |
-| **Tail-Call Optimization** | `opt_tail_call()` | Converts self-recursive calls to loops before SSA construction | `-O1` |
-
-### AXIS Advantage at Tier 2
-
-- **SCCP is maximally powerful:** No pointer-based control flow → all branches are analyzable. `const` variables propagate globally without proof obligations.
-- **GVN is always sound:** No aliasing uncertainty → two expressions with same operands ALWAYS produce the same value. GCC/LLVM must insert `may-alias` checks.
-- **Inlining is exact:** Every call target is statically known. No indirect calls, no virtual dispatch. The compiler makes optimal inline decisions — GCC/LLVM must guess.
-- **ADCE is more aggressive:** No side effects through pointers → more code is provably dead.
-
----
-
-## Tier 3 — Loop Optimizations
-
-**Purpose:** Transform loops for maximum throughput. AXIS loops are simple (no pointer iteration, no aliased loop counters) — every loop optimization is safe by construction.
-
-**Implementation:** LICM active at `-O1`+. Loop inversion (`opt_loop_invert()`) runs later on flat IR and moves the condition to the end of the loop.
-
-### Implemented Passes
-
-| Pass | Function | Description | Minimum Level |
-| --- | --- | --- | --- |
-| **LICM** | `ssa_licm()` | Loop-Invariant Code Motion — checks if operand SSA defs dominate loop header. Trivially correct on SSA. | `-O1` |
-
-### AXIS Advantage at Tier 3
-
-- **No pointer-based loop iteration:** C loops often iterate through pointer arithmetic (`*p++`). AXIS loops use integer ranges → IV analysis is trivial.
-- **No aliased loop state:** Loop body cannot modify external state through pointers → LICM can hoist more aggressively.
-- **`for i in range(a, b)` is a canonical IV:** The compiler already knows the loop variable, start, end, and step. GCC/LLVM must reconstruct this from pointer arithmetic and integer comparisons.
-
----
-
-## Tier 4 — Lowering & Instruction Selection
-
-**Purpose:** Lower SSA IR to machine-level IR. Select x86-64 instructions, apply machine-specific strength reductions, and prepare for register allocation.
-
-**Implementation:** Flat-IR lowering passes active at `-O1`+. Instruction scheduling runs on SSA form.
-
-### Implemented Passes
-
-| Pass | Function | Description | Minimum Level |
-| --- | --- | --- | --- |
-| **Strength Reduction** | flat-IR pass | Replace `imul` with LEA/shift: LEA-multiply (`*3`, `*5`, `*9`), shift for powers-of-2. | `-O1` |
-| **CMP+Branch Fusion** | flat-IR pass | CMP result feeds directly into Jcc, no boolean materialization. Eliminates ~5 instructions per branch. | `-O1` |
-| **Register-Aware ISel** | flat-IR pass | Suppress redundant MOVs, swap commutative operands. SSA def-use makes this trivial. | `-O1` |
-| **Load-Store Elimination** | flat-IR pass | Stack slots are SSA-renamed — redundant loads impossible by construction. | `-O1` |
-| **32-bit Native Encoding** | flat-IR pass | All i32 ops use shorter 32-bit x86 encoding. 20% smaller binaries. | `-O1` |
-| **Instruction Scheduling** | `ssa_insn_schedule()` | Reorder independent instructions to avoid pipeline stalls. No memory-ordering constraints (no pointers). | `-O1` |
-
-### AXIS Advantage at Tier 4
-
-- **Load-Store elimination is structural:** In SSA, each variable has one definition. No need to track "which store last wrote this slot" — the SSA name IS the answer.
-- **No memory ordering constraints:** No `volatile`, no atomics, no pointer-aliased stores → instruction scheduling is unconstrained.
-- **Instruction selection is simpler:** Fixed `i32` type means no type-width decisions. Every integer op maps to exactly one x86 instruction form.
-
----
-
-## Tier 5 — Register Allocation
-
-**Purpose:** Map SSA values to physical x86-64 registers. AXIS uses all 16 general-purpose registers. Spills go to the stack with caching.
-
-**Implementation:** Linear scan and φ-deconstruction active at `-O1`+.
-
-### Implemented Passes
-
-| Pass | Function | Description | Minimum Level |
-| --- | --- | --- | --- |
-| **Linear Scan** | `opt_regalloc()` | Live ranges come from a backward data-flow analysis over the basic blocks. | `-O1` |
-| **Spill-Reload Cache** | regalloc in `x64.c` | Spilled SSA names are tracked; reloads reuse registers if the SSA name is still valid. | `-O1` |
-| **φ-Function Deconstruction** | `ssa_destruct()` | Convert φ-functions to parallel copies, coalesce where possible. Part of SSA destruction. | `-O1` |
-
-### Future: Graph Coloring
-
-The SSA form enables **chordal graph coloring** — a polynomial-time optimal register allocation algorithm. SSA interference graphs are always chordal (no odd cycles ≥ 5), which means:
-
-- Optimal coloring in O(V + E) instead of NP-hard general graph coloring
-- GCC uses graph coloring but on non-SSA IR → NP-hard heuristics
-- LLVM uses greedy allocation → not optimal
-- AXIS on SSA → **provably optimal register allocation in polynomial time**
-
-### AXIS Advantage at Tier 5
-
-- **All 16 GP registers available:** No registers reserved for special purposes (no frame pointer by default, no thread-local pointers).
-- **Small live ranges:** Stack-only + explicit copies → values don't escape, live ranges are short.
-- **Chordal interference graphs:** SSA guarantees this — enables optimal coloring that GCC/LLVM cannot achieve on their IRs.
-
----
-
-## Tier 6 — Post-RA Machine Finalization
-
-**Purpose:** Final machine code polishing. Runs after register allocation on the physical instruction stream.
-
-**Implementation:** All passes active at `-O1`+.
-
-### Implemented Passes
-
-| Pass | Function | Description | Minimum Level |
-| --- | --- | --- | --- |
-| **Post-Peephole** | `ssa_post_peephole()` | Eliminate `mov rax, rax`, `add rax, 0`, complementary op pairs on the final instruction stream. | `-O1` |
-| **Branch Relaxation** | `ssa_branch_relax()` | Replace `jmp rel32` with `jmp rel8` where target is within ±127 bytes. Smaller binary. | `-O1` |
-| **Post-RA Scheduling** | `ssa_post_schedule()` | Final instruction reordering after physical register assignment, respecting true dependencies. | `-O1` |
-
-### AXIS Advantage at Tier 6
-
-- **Shorter instruction stream:** Earlier tiers eliminate more code (no aliasing uncertainty) → fewer instructions to polish.
-- **Simpler dependency tracking:** No memory-order dependencies → scheduling only needs to consider register dependencies.
-
----
-
-## Complete Pass Mapping
-
-The table below shows each of the 27 passes, its implementation, and the minimum optimization level at which it activates.
-
-| # | Tier | Pass | Implementation | Min Level |
-| --- | --- | --- | --- | --- |
-| 1 | 1 | Basic Block Construction | `build_basic_blocks()` | `-O1` |
-| 2 | 1 | CFG Construction | `build_cfg()` | `-O1` |
-| 3 | 1 | Dominator Tree | `compute_dominators()` | `-O1` |
-| 4 | 1 | Dominance Frontiers | `compute_dom_frontiers()` | `-O1` |
-| 5 | 1 | φ-Insertion | `insert_phis()` | `-O1` |
-| 6 | 1 | SSA Renaming | `ssa_rename()` | `-O1` |
-| 7 | 1 | Loop Detection | `detect_loops()` | `-O1` |
-| 8 | 2 | SCCP | `ssa_sccp()` | `-O1` |
-| 9 | 2 | Copy Propagation | `ssa_copyprop()` | `-O1` |
-| 10 | 2 | GVN | `ssa_gvn()` | `-O1` |
-| 11 | 2 | φ-Elimination | `ssa_phi_elim()` | `-O1` |
-| 12 | 2 | ADCE | `ssa_adce()` | `-O1` |
-| 13 | 2 | Function Inlining | `ssa_inline()` | `-O1` (5×), `-O3` (7×) |
-| 14 | 2 | Tail-Call Optimization | `opt_tail_call()` | `-O1` |
-| 15 | 3 | LICM | `ssa_licm()` | `-O1` |
-| 16 | 4 | Strength Reduction | flat-IR pass | `-O1` |
-| 17 | 4 | CMP+Branch Fusion | flat-IR pass | `-O1` |
-| 18 | 4 | Register-Aware ISel | flat-IR pass | `-O1` |
-| 19 | 4 | Load-Store Elimination | flat-IR pass | `-O1` |
-| 20 | 4 | 32-bit Encoding | flat-IR pass | `-O1` |
-| 21 | 4 | Instruction Scheduling | `ssa_insn_schedule()` | `-O1` |
-| 22 | 5 | Linear Scan | `opt_regalloc()` | `-O1` |
-| 23 | 5 | Spill-Reload Cache | regalloc in `x64.c` | `-O1` |
-| 24 | 5 | φ-Deconstruction | `ssa_destruct()` | `-O1` |
-| 25 | 6 | Post-Peephole | `ssa_post_peephole()` | `-O1` |
-| 26 | 6 | Branch Relaxation | `ssa_branch_relax()` | `-O1` |
-| 27 | 6 | Post-RA Scheduling | `ssa_post_schedule()` | `-O1` |
-
-> **Note:** In addition to these SSA-pipeline passes, `-O1` and above also runs 17 flat-IR passes: variables to temps, reassociate, constant folding, forward propagation, strength reduction, peephole, load-store elimination, copy propagation, jump threading, CFG simplification, if-conversion, DCE, VRP, loop inversion, redundant instruction elimination, dead store elimination, and sinking. Some of them run more than once.
-
-**Total: 27 passes in the SSA pipeline + 17 flat-IR passes.**
-
----
-
-## Optimization Levels
-
-AXCC has 5 optimization levels. They only apply to compile mode; scripts are not optimized.
-
-| Level | What runs |
+| File | Contents |
 | --- | --- |
-| `-O0` | Basic dead code elimination on flat IR. No SSA construction. |
-| `-O1` | All 27 SSA-pipeline passes and all 17 flat-IR passes, 5 inlining passes. |
-| `-O2` | **Default.** The same as `-O1` at the moment. |
-| `-O3` | The same as `-O2` with 7 inlining passes. |
-| `-Os` | The same as `-O2` at the moment. |
+| `ssa.c` | SSA form: construction and destruction |
+| `ssa_opt.c` | the order of all passes; constants, copies, equal values, unused code |
+| `ssa_arith.c` | simpler arithmetic, division and multiplication by constants |
+| `ssa_range.c` | which values a temp can have |
+| `ssa_mem.c` | loads whose result is already known |
+| `ssa_loop.c` | what does not change in a loop goes in front of it |
+| `ssa_steps.c` | indices that grow with a loop variable |
+| `ssa_place.c` | the place and order of calculations |
+| `opt_params.c`, `opt_inline.c`, `opt_tailcall.c` | functions and their calls, on flat IR |
+| `opt_jumps.c`, `opt_loop.c`, `opt_unroll.c`, `opt_select.c` | jumps and loops, on flat IR |
+| `opt_slots.c`, `opt_elim.c`, `opt_alias.c`, `irmem.c` | variables in the stack frame, on flat IR |
 
-`-O1`, `-O2` and `-Os` used to differ in the passes that were removed in v1.3.1: loop unrolling, address mode selection, live range splitting and NOP alignment.
+[Optimizations](08-optimizations.md) describes what each pass does.
 
-### Comparison with GCC/LLVM
+Some passes work on flat IR because it is simpler there. For example, unrolling copies the instructions of a loop. In flat IR a temp has the same name in all copies, so what comes after the loop does not have to know which copy was the last one.
 
-| AXCC Level | GCC Equivalent | LLVM Equivalent | AXIS Advantage |
-| --- | --- | --- | --- |
-| `-O0` | `-O0` | `-O0` | Faster compilation (no optimizer overhead) |
-| `-O1` | `-O1` (≈50 Passes) | `-O1` (≈70 Passes) | 27 SSA + 17 flat-IR passes. AXIS semantics replace analysis. |
-| `-O2` | `-O2` (≈90 Passes) | `-O2` (≈120 Passes) | Same passes as `-O1`. Perfect alias info = every pass is more aggressive. |
-| `-O3` | `-O3` (≈100 Passes) | `-O3` (≈140 Passes) | Same passes as O2 but more aggressive inlining (7×). |
-| `-Os` | `-Os` | `-Oz` | Same passes as `-O2`. |
+## The Main Passes on SSA Form
 
-> **GCC needs 100+ passes because the language is unsafe.**
-> **AXIS needs ~45 passes because the language is safe.**
-> **Fewer passes, better results.**
+**Constants** (`ssa_sccp`) assumes that every temp is constant and that no block is reached, and only gives that up where it finds a reason. So it also finds constants that depend on conditions, which depend on the constants.
 
----
+**Equal values** (`ssa_gvn`) goes down the dominator tree and remembers every calculation. If the same one comes again, its result is already there.
 
-## Why This Beats GCC and LLVM
+**Unused code** (`ssa_adce`) marks what has an effect (output, stores, calls, returns, divisions that can fail) and everything that is needed for it. The rest goes.
 
-### GCC `-O3` Weaknesses AXIS Exploits
+**Arithmetic** (`ssa_arith`) looks at each instruction together with the ones that set its operands, until nothing gets simpler any more. A multiplication by a constant stays one until the very end, because other passes can do more with it. Then `ssa_expand_mul` replaces it by shifts and additions if they are faster.
 
-1. **Alias analysis is imprecise.** GCC's alias oracle (`alias.c`, ~5000 LOC) still produces may-alias results that block optimizations. AXIS has zero aliasing ambiguity.
-2. **Register allocation is heuristic.** GCC uses IRA (Integrated Register Allocator) on non-SSA IR — NP-hard graph coloring with heuristics. AXIS uses linear scan with exact live ranges.
-3. **Inlining is speculative.** GCC's inliner uses size heuristics and profile data. AXIS knows every call target statically — inlining decisions are exact.
-4. **Loop analysis fights pointer arithmetic.** GCC must untangle `*p++` patterns into induction variables. AXIS has explicit `for i in range()`.
+## What the Passes Know
 
-### LLVM `-O3` Weaknesses AXIS Exploits
+Two questions come up everywhere, and each one has its own module:
 
-1. **LLVM IR is too general.** LLVM must handle any language (C, C++, Rust, Swift) — its passes are conservative. AXIS has ONE language with simple semantics.
-2. **Memory SSA is expensive.** LLVM uses MemorySSA to track memory state — heavyweight for alias analysis. AXIS doesn't need MemorySSA because there are no pointers.
-3. **Register allocation is SSA-aware.** LLVM's regalloc is greedy graph coloring on destructed SSA. AXIS uses a linear scan after SSA destruction, which is much faster to compile.
-4. **Phase ordering problem.** LLVM runs passes in a fixed order, missing cross-pass opportunities. AXIS's 6-tier pipeline is designed for AXIS-specific pass interactions.
+**Which values can a temp have?** `ssa_range.c` answers from the instruction that sets it, and from the conditions that must have been true to get to a block. `ssa_arith` needs this for example to know that `a[i + 1]` can use an offset: if `i + 1` could overflow, `a[(i + 1) % 2^32]` would be another element.
 
-### The Fundamental Argument
+**Can two accesses touch the same memory?** `opt_alias.c` follows every address back to where it comes from. There are only two kinds: the address of a variable of this function, and one that was passed as a parameter. An address never leaves its variable, because an index outside of an array is not valid. Two elements of the same array are different if their distance cannot be a multiple of the step of the index.
 
-> GCC and LLVM must **prove** properties that AXIS **guarantees by language design**.
->
-> Every cycle GCC spends on alias analysis, AXIS spends on optimization.
-> Every conservative assumption LLVM makes, AXIS makes the aggressive (correct) decision.
->
-> The language IS the optimizer.
+This is easier than in a language with pointers. But `alias` variables and `update` parameters exist, so the same memory can still have two names.
 
----
+## Time
+
+Compiling must not take longer than linear time if that can be avoided, because scripts are compiled when they start. All passes for one function share one block of memory (an arena), which is emptied before the next function. Searches have limits: a pass that would have to look at thousands of instructions gives up instead.
+
+`axis build file.axis -v` prints the functions and the number of instructions after the optimizer, and `--dump-ir` prints the IR after it.
+
+## Writing a New Pass
+
+1. Does it make a real program faster or smaller? Measure first, with the programs in `code/benchmarks/` or one of your own. A pass that changes nothing costs time and can be wrong.
+2. Write down when it is correct. Overflow, the smallest number of a type, unsigned types, a loop that runs zero times and a division by zero are the usual places where it is not.
+3. Add tests to `code/tests/` that fail if the condition is missing. `run_tests.py` runs them at all levels.
+4. Add the call in `ssa_optimize_func` (`ssa_opt.c`).
 
 ## Navigation
 

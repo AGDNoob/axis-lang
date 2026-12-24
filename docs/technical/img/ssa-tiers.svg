@@ -1,72 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 600" width="520" height="600" font-family="Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 582" width="520" height="582" font-family="Arial, sans-serif">
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
       <path d="M0,1L9,5L0,9z" fill="#6B7280"/>
     </marker>
   </defs>
 
-  <!-- Input pill -->
   <rect x="130" y="6" width="260" height="32" rx="16" fill="#F3F4F6" stroke="#6B7280" stroke-width="1.5"/>
-  <text x="260" y="27" text-anchor="middle" font-size="12" font-weight="bold" fill="#374151">Linear IR (from irgen.c)</text>
-
-  <!-- Arrow -->
+  <text x="260" y="27" text-anchor="middle" font-size="12" font-weight="bold" fill="#374151">Flat IR (from irgen.c)</text>
   <line x1="260" y1="38" x2="260" y2="52" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- Tier 1: SSA Build -->
-  <rect x="60" y="56" width="400" height="62" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
-  <text x="80" y="78" font-size="13" font-weight="bold" fill="#1E40AF">Tier 1 — SSA Build</text>
-  <text x="80" y="100" font-size="10" fill="#374151">Dominators · φ-functions · Alias resolution · Loop detection</text>
-  <text x="430" y="78" text-anchor="end" font-size="10" fill="#93C5FD">ssa.c</text>
-
-  <!-- Arrow -->
-  <line x1="260" y1="118" x2="260" y2="132" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- Tier 2: Scalar Opt -->
-  <rect x="60" y="136" width="400" height="62" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
-  <text x="80" y="158" font-size="13" font-weight="bold" fill="#1E40AF">Tier 2 — Scalar Opt</text>
-  <text x="80" y="180" font-size="10" fill="#374151">SCCP · GVN · ADCE · Copy Propagation · Inlining</text>
-  <text x="430" y="158" text-anchor="end" font-size="10" fill="#93C5FD">ssa_opt.c</text>
-
-  <!-- Arrow -->
-  <line x1="260" y1="198" x2="260" y2="212" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- Tier 3: Loop Opt -->
-  <rect x="60" y="216" width="400" height="62" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
-  <text x="80" y="238" font-size="13" font-weight="bold" fill="#065F46">Tier 3 — Loop Opt</text>
-  <text x="80" y="260" font-size="10" fill="#374151">LICM · Loop Inversion</text>
-  <text x="430" y="238" text-anchor="end" font-size="10" fill="#6EE7B7">ssa_opt.c</text>
-
-  <!-- Arrow -->
-  <line x1="260" y1="278" x2="260" y2="292" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- Tier 4: Lowering -->
-  <rect x="60" y="296" width="400" height="62" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
-  <text x="80" y="318" font-size="13" font-weight="bold" fill="#92400E">Tier 4 — Lowering</text>
-  <text x="80" y="340" font-size="10" fill="#374151">SSA → Machine IR · Instruction Selection · CMP fusion</text>
-  <text x="430" y="318" text-anchor="end" font-size="10" fill="#FCD34D">opt.c</text>
-
-  <!-- Arrow -->
-  <line x1="260" y1="358" x2="260" y2="372" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- Tier 5: RegAlloc -->
-  <rect x="60" y="376" width="400" height="62" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
-  <text x="80" y="398" font-size="13" font-weight="bold" fill="#92400E">Tier 5 — RegAlloc</text>
-  <text x="80" y="420" font-size="10" fill="#374151">Linear Scan · Spill Cache · φ-Deconstruction</text>
-  <text x="430" y="398" text-anchor="end" font-size="10" fill="#FCD34D">opt.c</text>
-
-  <!-- Arrow -->
-  <line x1="260" y1="438" x2="260" y2="452" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- Tier 6: Emission -->
-  <rect x="60" y="456" width="400" height="62" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
-  <text x="80" y="478" font-size="13" font-weight="bold" fill="#991B1B">Tier 6 — Emission</text>
-  <text x="80" y="500" font-size="10" fill="#374151">Peephole · Branch Relaxation · Scheduling</text>
-  <text x="430" y="478" text-anchor="end" font-size="10" fill="#FCA5A5">x64.c</text>
-
-  <!-- Arrow -->
-  <line x1="260" y1="518" x2="260" y2="536" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- Output pill -->
-  <rect x="130" y="540" width="260" height="32" rx="16" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
-  <text x="260" y="561" text-anchor="middle" font-size="12" font-weight="bold" fill="#065F46">ELF / PE Binary</text>
+  <rect x="60" y="56" width="400" height="58" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <text x="80" y="78" font-size="13" font-weight="bold" fill="#92400E">Whole program</text>
+  <text x="445" y="78" text-anchor="end" font-size="10" fill="#D97706">opt_params.c, opt_inline.c</text>
+  <text x="80" y="98" font-size="10" fill="#374151">Parameters without a copy · Inlining · Tail calls</text>
+  <line x1="260" y1="114" x2="260" y2="128" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
+  <rect x="60" y="132" width="400" height="58" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <text x="80" y="154" font-size="13" font-weight="bold" fill="#92400E">Flat IR of one function</text>
+  <text x="445" y="154" text-anchor="end" font-size="10" fill="#D97706">opt_*.c</text>
+  <text x="80" y="174" font-size="10" fill="#374151">Clean jumps · Loop inversion · Variables to temps</text>
+  <line x1="260" y1="190" x2="260" y2="204" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
+  <rect x="60" y="208" width="400" height="74" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="80" y="230" font-size="13" font-weight="bold" fill="#1E40AF">SSA form: calculations</text>
+  <text x="445" y="230" text-anchor="end" font-size="10" fill="#2563EB">ssa_opt.c, ssa_arith.c, ssa_mem.c</text>
+  <text x="80" y="250" font-size="10" fill="#374151">Constants · Copies · Arithmetic · Equal values · Known loads</text>
+  <text x="80" y="266" font-size="10" fill="#374151">Unused code · (unrolling, then the same again)</text>
+  <line x1="260" y1="282" x2="260" y2="296" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
+  <rect x="60" y="300" width="400" height="74" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="80" y="322" font-size="13" font-weight="bold" fill="#065F46">SSA form: loops and order</text>
+  <text x="445" y="322" text-anchor="end" font-size="10" fill="#059669">ssa_loop.c, ssa_steps.c, ssa_place.c</text>
+  <text x="80" y="342" font-size="10" fill="#374151">Loop invariants · Induction variables</text>
+  <text x="80" y="358" font-size="10" fill="#374151">Multiplications · Place and order</text>
+  <line x1="260" y1="374" x2="260" y2="388" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
+  <rect x="60" y="392" width="400" height="58" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <text x="80" y="414" font-size="13" font-weight="bold" fill="#92400E">Flat IR again</text>
+  <text x="445" y="414" text-anchor="end" font-size="10" fill="#D97706">opt_select.c, opt_elim.c</text>
+  <text x="80" y="434" font-size="10" fill="#374151">Conditional moves · Dead stores · Smaller stack frame</text>
+  <line x1="260" y1="450" x2="260" y2="464" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
+  <rect x="60" y="468" width="400" height="58" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+  <text x="80" y="490" font-size="13" font-weight="bold" fill="#991B1B">Machine code</text>
+  <text x="445" y="490" text-anchor="end" font-size="10" fill="#DC2626">x64.c, regalloc.c</text>
+  <text x="80" y="510" font-size="10" fill="#374151">Select · Register allocation · Emit · Short jumps</text>
+  <line x1="260" y1="526" x2="260" y2="540" stroke="#6B7280" stroke-width="1.5" marker-end="url(#a)"/>
+  <rect x="130" y="544" width="260" height="32" rx="16" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="260" y="565" text-anchor="middle" font-size="12" font-weight="bold" fill="#065F46">ELF / PE file</text>
 </svg>
