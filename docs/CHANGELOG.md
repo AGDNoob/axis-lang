@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- Programs with several files. `export` in front of a function, field or enum makes it available to other files; `import geometry` uses it as `geometry.length2`, `import length2 from geometry` as `length2`. `as` gives a file or a name another name. Everything without `export` is private to its file
+- Imports are paths that start at the folder of the importing file: `import shapes/circle`, `import ../common/text`. Files can import each other
+- `axis check` checks all imported files too, and shows the file name for every error. A file that is only imported can be checked without a `main()` function
+- `axis check --unused` warns about unused imports
+- `axis check --stdin path/file.axis` reads the text of the file from standard input, for editors with unsaved text
+- New guide chapter: Multiple Files
+- New example: `31_multiple_files/`
+
+### Changed
+
+- The script cache compares the contents of the script and of all files it imports. Before, it compared the time of the last change
+
+---
+
 ## [1.3.1] - 2026-12-24
 
 Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimizer passes changed what programs do. All scripts and programs should be rebuilt with this version.
