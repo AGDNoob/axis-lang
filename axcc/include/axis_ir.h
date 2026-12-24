@@ -26,7 +26,8 @@ typedef enum {
     IR_LOAD_VAR,        /* dest = [rbp + src1.stack_off]     */
     IR_STORE_VAR,       /* [rbp + dest.stack_off] = src1     */
 
-    /* ── Arithmetic ──────────────────────────────────────── */
+    /* ── Arithmetic: operands of 8 bytes for a result of 8 bytes, otherwise
+     * operands of up to 4 bytes that are extended to 32 bits ── */
     IR_ADD,             /* dest = src1 + src2                */
     IR_SUB,             /* dest = src1 - src2                */
     IR_MUL,             /* dest = src1 * src2                */
@@ -76,11 +77,15 @@ typedef enum {
     IR_INDEX_STORE,     /* *(dest + src1 * scale + disp) = src2; size via extra */
     IR_FIELD_LOAD,      /* dest = *(base + offset)           */
     IR_FIELD_STORE,     /* *(base + offset) = src1           */
-    IR_LEA,             /* dest = effective address of stack slot (src1) */
+    IR_LEA,             /* dest = src1 + src2 * scale + disp as an address, with a
+                         * stack slot or pointer src1 and an optional index src2;
+                         * extra: it is only used for that many bytes from
+                         * src1 on, 0 = for the whole object */
 
     /* ── Array copy / indirect store ────────────────────── */
     IR_MEMCPY,          /* memcpy(dest_addr, src1_addr, src2.imm bytes);
-                         * src1 = immediate 0 clears the bytes instead */
+                         * src1 = immediate 0 clears the bytes instead.  Both
+                         * places are the same or do not overlap. */
     IR_STORE_IND,       /* *dest = src1  (store src1 through pointer dest, extra=size) */
 
     /* ── Conversion ──────────────────────────────────────── */
@@ -138,11 +143,20 @@ typedef struct {
     IROper   src1;
     IROper   src2;
     int      extra;         /* misc: elem_size, write-type, etc. */
-    int      scale;         /* INDEX_*: what the index is multiplied by: 1, 2, 4
-                             * or 8; 0 means the element size */
-    int      disp;          /* INDEX_*: bytes added to the address */
+    int      scale;         /* INDEX_*, LEA: what the index is multiplied by: 1,
+                             * 2, 4 or 8; 0 means the element size */
+    int      disp;          /* INDEX_*, LEA: bytes added to the address */
     SrcLoc   loc;
 } IRInstr;
+
+/* extra of MUL, SHL and ADD: the result is only used as the index of an access,
+ * and is right whenever the access is valid.  So the operands and the result
+ * are not negative, and nothing wraps around.  Does not hold any more when the
+ * operands are replaced by others that wrap. */
+#define IR_IN_RANGE  1
+
+/* extra of ARG: the callee only reads what the address points to */
+#define IR_READ_ONLY 1
 
 /* ═════════════════════════════════════════════════════════════
  * IR Function / Program

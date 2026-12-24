@@ -142,8 +142,8 @@ static int new_label(IRGen *g)
 
 /* ── Emit instruction ─────────────────────────────────────── */
 
-static void emit(IRGen *g, IROpcode op, IROper dest, IROper src1,
-                 IROper src2, int extra, SrcLoc loc)
+static IRInstr *emit(IRGen *g, IROpcode op, IROper dest, IROper src1,
+                     IROper src2, int extra, SrcLoc loc)
 {
     IRFunc *f = g->cur;
     if (f->instr_count >= f->instr_cap) {
@@ -163,6 +163,7 @@ static void emit(IRGen *g, IROpcode op, IROper dest, IROper src1,
     ins->scale = 0;
     ins->disp  = 0;
     ins->loc   = loc;
+    return ins;
 }
 
 #define EMIT(op, d, s1, s2)  emit(g, (op), (d), (s1), (s2), 0, e->loc)
@@ -331,6 +332,15 @@ static IROper load_slot(IRGen *g, int off, int size, bool uns, SrcLoc loc)
     return oper_temp(t, size);
 }
 
+/* The value of a variable or member in a slot of its own */
+static IROper read_slot(IRGen *g, int off, int size, bool uns, SrcLoc loc)
+{
+    /* The back-end sign-extends stack operands, so small unsigned
+     * variables always need a load of their own. */
+    if (g->direct && (!uns || size == 8)) return oper_stack(off, size);
+    return load_slot(g, off, size, uns, loc);
+}
+
 /* Move a variable operand into a temp, so that later writes to the variable
  * do not change the value. */
 static IROper to_temp(IRGen *g, IROper v, SrcLoc loc)
@@ -365,6 +375,18 @@ static bool may_assign(const ASTExpr *e)
     default:
         return false;
     }
+}
+
+/* Is e a number that is written in the source? */
+static bool const_int(const ASTExpr *e, int64_t *v)
+{
+    if (e->kind == EXPR_INT_LIT) { *v = e->int_lit.value; return true; }
+    if (e->kind == EXPR_UNARY && e->unary.op == TOK_MINUS &&
+        e->unary.operand->kind == EXPR_INT_LIT) {
+        *v = (int64_t)(0 - (uint64_t)e->unary.operand->int_lit.value);
+        return true;
+    }
+    return false;
 }
 
 /* Evaluate e before 'later', which is evaluated next */
@@ -442,59 +464,102 @@ static IROper convert(IRGen *g, IROper v, int from, bool from_uns,
  * Addresses
  * ═════════════════════════════════════════════════════════════ */
 
-/* A place in memory: a slot of the frame, or a pointer in a temp + offset */
+/* A place in memory: base + index * scale + off */
 typedef struct {
-    IROper base;
+    IROper base;        /* a slot of the frame, or a pointer in a temp; with an
+                         * index, its size says how long the array is */
+    IROper index;       /* OPER_NONE for a place that is known */
+    int    scale;       /* 1, 2, 4 or 8 */
     int    off;
 } Place;
 
-static void gen_store(IRGen *g, Place dst, ASTTypeNode *type, ASTExpr *v,
-                      SrcLoc loc);
+static Place gen_place(IRGen *g, ASTExpr *e);
+static void  gen_store(IRGen *g, Place dst, ASTTypeNode *type, ASTExpr *v,
+                       SrcLoc loc);
 
 static Place stack_place(int off)
 {
-    Place p = { oper_stack(off, 8), 0 };
-    return p;
+    return (Place){ .base = oper_stack(off, 8) };
 }
 
+/* The offset stays apart from the base of an indexed array, whose start and
+ * end the optimizer has to know. */
 static Place place_at(Place p, int off)
 {
-    if (p.base.kind == OPER_STACK) p.base.stack_off += off;
-    else                           p.off += off;
+    if (p.base.kind == OPER_STACK && p.index.kind == OPER_NONE)
+        p.base.stack_off += off;
+    else
+        p.off += off;
     return p;
 }
 
-/* The address of a place as a pointer value */
-static IROper place_ptr(IRGen *g, Place p, SrcLoc loc)
+/* The address of size bytes as a pointer value */
+static IROper place_ptr(IRGen *g, Place p, int size, SrcLoc loc)
 {
-    if (p.base.kind == OPER_TEMP && p.off == 0) return p.base;
-    int t = new_temp(g, 8);
-    if (p.base.kind == OPER_STACK)
-        emit(g, IR_LEA, oper_temp(t, 8), p.base, oper_none(), 0, loc);
-    else
-        emit(g, IR_ADD, oper_temp(t, 8), p.base, oper_imm(p.off, 8), 0, loc);
-    return oper_temp(t, 8);
-}
-
-/* Base operand for IR_INDEX_LOAD / IR_INDEX_STORE */
-static IROper index_base(IRGen *g, Place p, int elem_size, SrcLoc loc)
-{
-    if (p.base.kind == OPER_STACK) {
-        p.base.size = elem_size;
+    if (p.base.kind == OPER_TEMP && p.index.kind == OPER_NONE && p.off == 0)
         return p.base;
-    }
-    return place_ptr(g, p, loc);
+    int extent = p.index.kind == OPER_NONE ? size : p.base.size;
+    p.base.size = 8;
+    IROper t = oper_temp(new_temp(g, 8), 8);
+    IRInstr *lea = emit(g, IR_LEA, t, p.base, p.index, extent, loc);
+    lea->scale = p.scale;
+    lea->disp  = p.off;
+    return t;
 }
 
-static Place element_place(IRGen *g, Place arr, IROper idx, int elem_size,
-                           SrcLoc loc)
+/* Part of the address of a valid element: the result is in range */
+static IROper gen_index_op(IRGen *g, IROpcode op, IROper a, IROper b, SrcLoc loc)
 {
-    int scaled = new_temp(g, 8);
-    emit(g, IR_MUL, oper_temp(scaled, 8), idx, oper_imm(elem_size, 8), 0, loc);
-    IROper base = place_ptr(g, arr, loc);
-    int t = new_temp(g, 8);
-    emit(g, IR_ADD, oper_temp(t, 8), base, oper_temp(scaled, 8), 0, loc);
-    Place p = { oper_temp(t, 8), 0 };
+    IROper t = oper_temp(new_temp(g, 4), 4);
+    emit(g, op, t, a, b, IR_IN_RANGE, loc);
+    return t;
+}
+
+static IROper scale_index(IRGen *g, IROper index, int factor, SrcLoc loc)
+{
+    if (factor == 1) return index;
+    return gen_index_op(g, IR_MUL, index, oper_imm(factor, 4), loc);
+}
+
+/* The index of a valid element in 32 bits, arrays are small enough for that */
+static IROper narrow_index(IRGen *g, IROper index, SrcLoc loc)
+{
+    if (index.size != 8) return index;
+    index = to_temp(g, index, loc);
+    if (index.kind == OPER_IMM) return oper_imm(ir_canon(index.imm, 4, false), 4);
+    IROper low = oper_temp(new_temp(g, 4), 4);
+    emit(g, IR_TRUNC, low, index, oper_none(), 0, loc);
+    return low;
+}
+
+/* An element of the array with 'count' elements at arr.  The CPU multiplies
+ * the index by up to 8, the rest of the element size is done before. */
+static Place element_place(IRGen *g, Place arr, IROper index, int elem_size,
+                           int count, SrcLoc loc)
+{
+    if (index.kind == OPER_IMM && index.imm >= 0 && index.imm < count)
+        return place_at(arr, (int)index.imm * elem_size);
+
+    int scale = 1;
+    while (scale < 8 && elem_size % (scale * 2) == 0) scale *= 2;
+    int factor = elem_size / scale;
+
+    bool nested = arr.index.kind != OPER_NONE;
+    if (factor > 1 || nested) index = narrow_index(g, index, loc);
+
+    Place p = arr;
+    if (nested) {
+        /* An array in an element: two indexes become one */
+        p.scale = AXIS_MIN(arr.scale, scale);
+        IROper outer = scale_index(g, narrow_index(g, arr.index, loc),
+                                   arr.scale / p.scale, loc);
+        index = scale_index(g, index, elem_size / p.scale, loc);
+        p.index = gen_index_op(g, IR_ADD, outer, index, loc);
+    } else {
+        p.scale = scale;
+        p.index = scale_index(g, index, factor, loc);
+        if (p.base.kind == OPER_STACK) p.base.size = count * elem_size;
+    }
     return p;
 }
 
@@ -504,6 +569,33 @@ static int member_offset(IRGen *g, const ASTExpr *object, const char *member)
     ASTFieldMember *m = fd ? type_find_member(fd, member) : NULL;
     if (!m) ir_error(g, object->loc, "Unknown member '%s'", member);
     return type_member_offset(&g->types, fd, m);
+}
+
+/* Evaluate the index of an element.  A constant that is in range stays one. */
+static IROper gen_index(IRGen *g, const ASTExpr *e)
+{
+    int64_t v;
+    if (const_int(e->index.index, &v) && v >= 0 &&
+        v < e->index.array->type_node->array.size)
+        return oper_imm(v, 4);
+    return gen_expr(g, e->index.index);
+}
+
+static Place index_place(IRGen *g, Place arr, const ASTExpr *e, IROper index)
+{
+    const ASTTypeNode *type = e->index.array->type_node;
+    return element_place(g, arr, index, type_node_size(&g->types, type->array.elem),
+                         type->array.size, e->loc);
+}
+
+/* Where a scalar element or member lives, for an access that follows at once:
+ * in direct mode, the index may be a variable that is read by the access. */
+static Place gen_scalar_place(IRGen *g, ASTExpr *e)
+{
+    if (e->kind != EXPR_INDEX) return gen_place(g, e);
+    Place  arr   = gen_place(g, e->index.array);
+    IROper index = gen_index(g, e);
+    return index_place(g, arr, e, index);
 }
 
 /* Where an array or field lives */
@@ -519,11 +611,9 @@ static Place gen_place(IRGen *g, ASTExpr *e)
                         member_offset(g, e->field_access.object,
                                       e->field_access.member));
     case EXPR_INDEX: {
-        Place  arr = gen_place(g, e->index.array);
-        IROper idx = gen_expr(g, e->index.index);
-        int    esz = type_node_size(&g->types,
-                                    e->index.array->type_node->array.elem);
-        return element_place(g, arr, idx, esz, e->loc);
+        Place  arr   = gen_place(g, e->index.array);
+        IROper index = to_temp(g, gen_index(g, e), e->loc);
+        return index_place(g, arr, e, index);
     }
     default: {
         /* A literal or constructor without a variable of its own */
@@ -538,18 +628,40 @@ static Place gen_place(IRGen *g, ASTExpr *e)
 static void emit_copy(IRGen *g, Place dst, Place src, int size, bool is_inline,
                       SrcLoc loc)
 {
-    IROper s = place_ptr(g, src, loc);
-    IROper d = place_ptr(g, dst, loc);
+    IROper s = place_ptr(g, src, size, loc);
+    IROper d = place_ptr(g, dst, size, loc);
     emit(g, IR_MEMCPY, d, s, oper_imm(size, 4), is_inline ? 1 : 0, loc);
+}
+
+static IROper load_scalar(IRGen *g, Place src, int size, bool uns, SrcLoc loc)
+{
+    if (src.index.kind == OPER_NONE && src.base.kind == OPER_STACK)
+        return read_slot(g, src.base.stack_off, size, uns, loc);
+
+    IROper t = oper_temp(new_temp(g, size), size);
+    int extra = size | (uns ? 0x100 : 0);
+    if (src.index.kind == OPER_NONE) {
+        emit(g, IR_FIELD_LOAD, t, src.base, oper_imm(src.off, 4), extra, loc);
+        return t;
+    }
+    IRInstr *load = emit(g, IR_INDEX_LOAD, t, src.base, src.index, extra, loc);
+    load->scale = src.scale;
+    load->disp  = src.off;
+    return t;
 }
 
 static void store_scalar(IRGen *g, Place dst, IROper v, int size, SrcLoc loc)
 {
-    if (dst.base.kind == OPER_STACK)
+    if (dst.index.kind != OPER_NONE) {
+        IRInstr *store = emit(g, IR_INDEX_STORE, dst.base, dst.index, v, size, loc);
+        store->scale = dst.scale;
+        store->disp  = dst.off;
+    } else if (dst.base.kind == OPER_STACK) {
         emit(g, IR_STORE_VAR, oper_stack(dst.base.stack_off, size), v,
              oper_none(), 0, loc);
-    else
+    } else {
         emit(g, IR_FIELD_STORE, dst.base, oper_imm(dst.off, 4), v, size, loc);
+    }
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -595,7 +707,7 @@ static void gen_default(IRGen *g, Place dst, ASTTypeNode *type, SrcLoc loc)
     int size = type_node_size(&g->types, type);
 
     if (count_scalars(g, type) > MAX_UNROLLED && default_is_zero(g, type)) {
-        emit(g, IR_MEMCPY, place_ptr(g, dst, loc), oper_imm(0, 8),
+        emit(g, IR_MEMCPY, place_ptr(g, dst, size, loc), oper_imm(0, 8),
              oper_imm(size, 4), 0, loc);
         return;
     }
@@ -705,11 +817,7 @@ static IROper gen_ident(IRGen *g, ASTExpr *e)
 {
     int  sz    = type_size_of(&g->types, expr_type(e));
     int  off   = irgen_name_lookup(g, e->ident.name, e->loc);
-    bool uns   = is_unsigned(g, expr_type(e));
-    /* The back-end sign-extends stack operands, so small unsigned
-     * variables always need a load of their own. */
-    if (g->direct && (!uns || sz == 8)) return oper_stack(off, sz);
-    return load_slot(g, off, sz, uns, e->loc);
+    return read_slot(g, off, sz, is_unsigned(g, expr_type(e)), e->loc);
 }
 
 /* Short-circuit 'and' / 'or' */
@@ -834,14 +942,14 @@ static IROper gen_call(IRGen *g, ASTExpr *e)
 
         if (is_aggregate(g, expr_type(arg))) {
             /* Passed by address; the callee makes its own copy */
-            Place src = gen_place(g, arg);
+            Place src  = gen_place(g, arg);
+            int   size = type_node_size(&g->types, expr_type_node(g, arg));
             if (assigned_later) {
-                int size = type_node_size(&g->types, expr_type_node(g, arg));
                 Place tmp = stack_place(alloc_hidden(g, size));
                 emit_copy(g, tmp, src, size, false, e->loc);
                 src = tmp;
             }
-            arg_vals[i] = place_ptr(g, src, e->loc);
+            arg_vals[i] = place_ptr(g, src, size, e->loc);
         } else {
             arg_vals[i] = gen_expr(g, arg);
             if (assigned_later)
@@ -851,11 +959,15 @@ static IROper gen_call(IRGen *g, ASTExpr *e)
     for (int i = 0, hidden = nargs; i < nargs; i++)
         if (e->call.update_flags[i])
             arg_vals[hidden++] = place_ptr(g, gen_place(g, e->call.args[i]),
-                                           e->loc);
+                type_node_size(&g->types, expr_type_node(g, e->call.args[i])),
+                e->loc);
 
     /* The back-end expects the IR_ARGs directly before their call */
-    for (int i = 0; i < total_args; i++)
-        emit(g, IR_ARG, oper_imm(i, 4), arg_vals[i], oper_none(), 0, e->loc);
+    for (int i = 0; i < total_args; i++) {
+        bool copied = i < nargs && is_aggregate(g, expr_type(e->call.args[i]));
+        emit(g, IR_ARG, oper_imm(i, 4), arg_vals[i], oper_none(),
+             copied ? IR_READ_ONLY : 0, e->loc);
+    }
 
     int sz = type_size_of(&g->types, expr_type(e));
     int t  = new_temp(g, sz);
@@ -864,30 +976,11 @@ static IROper gen_call(IRGen *g, ASTExpr *e)
     return oper_temp(t, sz);
 }
 
-static IROper gen_index_access(IRGen *g, ASTExpr *e)
+/* Read an array element or a member */
+static IROper gen_element_access(IRGen *g, ASTExpr *e)
 {
-    int    sz   = type_size_of(&g->types, expr_type(e));
-    IROper base = index_base(g, gen_place(g, e->index.array), sz, e->loc);
-    IROper idx  = gen_expr(g, e->index.index);
-    int    t    = new_temp(g, sz);
-
-    emit(g, IR_INDEX_LOAD, oper_temp(t, sz), base, idx,
-         sz | (is_unsigned(g, expr_type(e)) ? 0x100 : 0), e->loc);
-    return oper_temp(t, sz);
-}
-
-static IROper gen_field_access(IRGen *g, ASTExpr *e)
-{
-    int   sz  = type_size_of(&g->types, expr_type(e));
-    Place obj = gen_place(g, e->field_access.object);
-    int   off = obj.off + member_offset(g, e->field_access.object,
-                                        e->field_access.member);
-    int   t   = new_temp(g, sz);
-
-    obj.base.size = obj.base.kind == OPER_STACK ? sz : 8;
-    emit(g, IR_FIELD_LOAD, oper_temp(t, sz), obj.base, oper_imm(off, 4),
-         sz | (is_unsigned(g, expr_type(e)) ? 0x100 : 0), e->loc);
-    return oper_temp(t, sz);
+    return load_scalar(g, gen_scalar_place(g, e), type_size_of(&g->types, expr_type(e)),
+                       is_unsigned(g, expr_type(e)), e->loc);
 }
 
 static IROper gen_enum_access(IRGen *g, ASTExpr *e)
@@ -971,8 +1064,8 @@ static IROper gen_expr(IRGen *g, ASTExpr *e)
     case EXPR_BINARY:       return gen_binop(g, e);
     case EXPR_UNARY:        return gen_unary(g, e);
     case EXPR_CALL:         return gen_call(g, e);
-    case EXPR_INDEX:        return gen_index_access(g, e);
-    case EXPR_FIELD_ACCESS: return gen_field_access(g, e);
+    case EXPR_INDEX:
+    case EXPR_FIELD_ACCESS: return gen_element_access(g, e);
     case EXPR_ENUM_ACCESS:  return gen_enum_access(g, e);
     case EXPR_COPY:         return gen_expr(g, e->copy.expr);
     case EXPR_COPY_CAST:    return gen_copy_cast(g, e);
@@ -1058,19 +1151,9 @@ static void gen_element_assign(IRGen *g, ASTExpr *target, ASTExpr *value,
         return;
     }
 
-    int    sz  = type_size_of(&g->types, type);
     IROper val = gen_before(g, value, target);
-    if (target->kind == EXPR_INDEX) {
-        IROper base = index_base(g, gen_place(g, target->index.array), sz, loc);
-        IROper idx  = gen_expr(g, target->index.index);
-        emit(g, IR_INDEX_STORE, base, idx, val, sz, loc);
-    } else {
-        Place obj = gen_place(g, target->field_access.object);
-        int   off = obj.off + member_offset(g, target->field_access.object,
-                                            target->field_access.member);
-        obj.base.size = obj.base.kind == OPER_STACK ? sz : 8;
-        emit(g, IR_FIELD_STORE, obj.base, oper_imm(off, 4), val, sz, loc);
-    }
+    store_scalar(g, gen_scalar_place(g, target), val,
+                 type_size_of(&g->types, type), loc);
 }
 
 static void gen_compound_assign(IRGen *g, ASTStmt *st)
@@ -1081,41 +1164,24 @@ static void gen_compound_assign(IRGen *g, ASTStmt *st)
     const char *vtype  = expr_type(value);
     int         sz     = type_size_of(&g->types, type);
     bool        uns    = is_unsigned(g, type);
-    int         load_x = sz | (uns ? 0x100 : 0);
     IROpcode    op     = binary_opcode(g, st->compound_assign.op, st->loc);
 
     /* Locate the target once, so that its index is evaluated only once */
-    IROper base = oper_none(), where = oper_none(), old;
+    Place  place;
+    IROper old;
     if (target->kind == EXPR_IDENT) {
-        old = gen_ident(g, target);
-    } else if (target->kind == EXPR_INDEX) {
-        base  = index_base(g, gen_place(g, target->index.array), sz, st->loc);
-        where = gen_before(g, target->index.index, value);
-        old   = oper_temp(new_temp(g, sz), sz);
-        emit(g, IR_INDEX_LOAD, old, base, where, load_x, st->loc);
+        place = gen_place(g, target);
+        old   = gen_ident(g, target);
     } else {
-        Place obj = gen_place(g, target->field_access.object);
-        base  = obj.base;
-        base.size = base.kind == OPER_STACK ? sz : 8;
-        where = oper_imm(obj.off + member_offset(g, target->field_access.object,
-                                                 target->field_access.member), 4);
-        old   = oper_temp(new_temp(g, sz), sz);
-        emit(g, IR_FIELD_LOAD, old, base, where, load_x, st->loc);
+        place = may_assign(value) ? gen_place(g, target) : gen_scalar_place(g, target);
+        old   = load_scalar(g, place, sz, uns, st->loc);
     }
     if (may_assign(value)) old = to_temp(g, old, st->loc);
 
     IROper v = gen_expr(g, value);
     v = convert(g, v, type_size_of(&g->types, vtype), is_unsigned(g, vtype),
                 sz, uns, st->loc);
-    IROper r = gen_arith(g, op, old, v, sz, uns, st->loc);
-
-    if (target->kind == EXPR_IDENT)
-        emit(g, IR_STORE_VAR,
-             oper_stack(irgen_name_lookup(g, target->ident.name, st->loc), sz),
-             r, oper_none(), 0, st->loc);
-    else
-        emit(g, target->kind == EXPR_INDEX ? IR_INDEX_STORE : IR_FIELD_STORE,
-             base, where, r, sz, st->loc);
+    store_scalar(g, place, gen_arith(g, op, old, v, sz, uns, st->loc), sz, st->loc);
 }
 
 static void gen_write(IRGen *g, ASTStmt *st)
@@ -1141,7 +1207,7 @@ static void emit_update_writeback(IRGen *g, SrcLoc loc)
 
         IROper addr = load_slot(g, p->wb_offset, 8, false, loc);
         if (p->is_field) {
-            Place dst = { addr, 0 };
+            Place dst = { .base = addr };
             emit_copy(g, dst, stack_place(p->offset), p->field_size, false, loc);
         } else {
             IROper v = load_slot(g, p->offset, p->size, p->is_unsigned, loc);
@@ -1241,17 +1307,6 @@ static void gen_repeat(IRGen *g, ASTStmt *st)
     emit_label(g, end_lbl, st->loc);
 
     leave_loop(g, outer);
-}
-
-static bool const_int(const ASTExpr *e, int64_t *v)
-{
-    if (e->kind == EXPR_INT_LIT) { *v = e->int_lit.value; return true; }
-    if (e->kind == EXPR_UNARY && e->unary.op == TOK_MINUS &&
-        e->unary.operand->kind == EXPR_INT_LIT) {
-        *v = (int64_t)(0 - (uint64_t)e->unary.operand->int_lit.value);
-        return true;
-    }
-    return false;
 }
 
 static void gen_for_range(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
@@ -1356,15 +1411,13 @@ static void gen_for_each(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
                               loc), loc);
 
     idx = load_slot(g, idx_off, 4, false, loc);
-    if (is_aggregate(g, type_node_name(elem))) {
-        emit_copy(g, stack_place(off), element_place(g, arr, idx, esz, loc),
-                  esz, false, loc);
-    } else {
-        IROper v = oper_temp(new_temp(g, esz), esz);
-        emit(g, IR_INDEX_LOAD, v, index_base(g, arr, esz, loc), idx,
-             esz | (is_unsigned(g, elem->simple.name) ? 0x100 : 0), loc);
-        emit(g, IR_STORE_VAR, oper_stack(off, esz), v, oper_none(), 0, loc);
-    }
+    Place src = element_place(g, arr, idx, esz, st->for_loop.array_count, loc);
+    if (is_aggregate(g, type_node_name(elem)))
+        emit_copy(g, stack_place(off), src, esz, false, loc);
+    else
+        store_scalar(g, stack_place(off),
+                     load_scalar(g, src, esz, is_unsigned(g, elem->simple.name), loc),
+                     esz, loc);
 
     irgen_scope_add(g, st->for_loop.var_name, off);
     gen_block(g, st->for_loop.body, st->for_loop.body_count);
