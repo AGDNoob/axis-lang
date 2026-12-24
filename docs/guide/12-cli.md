@@ -74,15 +74,17 @@ axis program.axis -o out # compile → builds it
 
 | Flag | Description |
 | ---- | ----------- |
-| `-O0` | Minimal passes only. Debug-friendly, no SSA. |
-| `-O1` | SSA + scalar optimizations + inlining + flat-IR passes. |
-| `-O2` | **Default.** Currently the same as `-O1`. |
-| `-O3` | Like `-O2` with more inlining. |
-| `-Os` | Currently the same as `-O2`. |
+| `-O0` | No optimization. The code follows the source line by line. |
+| `-O1` | Optimize, but keep the program small. |
+| `-O2` | **Default.** Optimize for speed: more functions are inlined, short loops become straight code. |
+| `-O3` | Faster loops over arrays and more inlining. The program can grow a lot. |
+| `-Os` | Optimize for size. |
 
-![Optimization level hierarchy](img/cli-opt-levels.svg)
+![Optimization levels](img/cli-opt-levels.svg)
 
-Default is `-O2`. Optimization only applies to compile-mode files; scripts skip it.
+A program does the same at every level, only faster or slower. The step from `-O0` to `-O1` is the largest, `-O3` helps mostly programs that work on arrays ([Benchmarks](../Benchmarks.md)).
+
+The levels are for compile mode. Scripts are always optimized in the same way, with what takes no noticeable time ([Script Mode](10-script-mode.md#performance)).
 
 ---
 
