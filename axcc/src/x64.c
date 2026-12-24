@@ -89,6 +89,8 @@ typedef struct {
     int           first_reloc;
     int           div_zero_label;   /* -1 = not needed */
     int           end_label;
+    int          *label_at;          /* instruction with a label           */
+    int           skip;              /* jump that is not needed any more   */
 } Gen;
 
 _Noreturn static void x64_error(const char *what, int value)
@@ -1063,26 +1065,69 @@ static void gen_cmov(Gen *g, const IRInstr *ins)
     finish(g, ins, d);
 }
 
-/* Does the label come next, so that a jump to it is not needed? */
-static bool falls_into(const Gen *g, int label)
+/* First instruction from i on that needs machine code.  Copies between two
+ * temps that ended up in the same place do not. */
+static int next_code(const Gen *g, int i)
 {
-    for (int i = g->cur + 1; i < g->fn->instr_count; i++) {
+    for (; i < g->fn->instr_count; i++) {
         const IRInstr *ins = &g->fn->instrs[i];
-        if (ins->op == IR_LABEL && ins->dest.label_id == label) return true;
-        if (ins->op != IR_LABEL && ins->op != IR_NOP) return false;
+        if (g->info[i].at != i || ins->op == IR_LABEL) continue;
+        if (ins->op == IR_MOV && (same_reg(g, &ins->dest, &ins->src1) ||
+                                  same_slot(g, ins, &ins->src1)))
+            continue;
+        break;
     }
-    return false;
+    return i;
+}
+
+/* Where does a jump to the label end up, if it leads to other jumps? */
+static int jump_target(const Gen *g, int label)
+{
+    for (int hops = 0; hops < 16; hops++) {
+        int i = next_code(g, g->label_at[label]);
+        if (i >= g->fn->instr_count || g->fn->instrs[i].op != IR_JMP) break;
+        label = g->fn->instrs[i].dest.label_id;
+    }
+    return label;
+}
+
+/* Does the code after instruction i start at the label? */
+static bool falls_into(const Gen *g, int i, int label)
+{
+    return next_code(g, i + 1) == next_code(g, g->label_at[label]);
+}
+
+static void gen_jump(Gen *g, int label)
+{
+    label = jump_target(g, label);
+    if (!falls_into(g, g->cur, label)) emit_jump(g, label);
 }
 
 static void gen_branch(Gen *g, const IRInstr *ins)
 {
     bool if_zero = ins->op == IR_JZ;
+    int  label   = jump_target(g, ins->dest.label_id);
     if (ins->src1.kind == OPER_IMM) {
-        if ((ins->src1.imm == 0) == if_zero) emit_jump(g, ins->dest.label_id);
+        if ((ins->src1.imm == 0) == if_zero) gen_jump(g, label);
         return;
     }
+    if (falls_into(g, g->cur, label)) return;
+
+    /* A jump over a jump: the opposite condition needs only one */
+    int next = next_code(g, g->cur + 1);
+    if (next < g->fn->instr_count && g->fn->instrs[next].op == IR_JMP &&
+        falls_into(g, next, label)) {
+        bool labelled = false;
+        for (int i = g->cur + 1; i < next; i++)
+            labelled |= g->fn->instrs[i].op == IR_LABEL;
+        if (!labelled) {
+            label   = jump_target(g, g->fn->instrs[next].dest.label_id);
+            if_zero = !if_zero;
+            g->skip = next;
+        }
+    }
     CondCode cc = emit_condition(g, &ins->src1, DROP_SRC1);
-    emit_branch(g, if_zero ? cc ^ 1 : cc, ins->dest.label_id);
+    emit_branch(g, if_zero ? cc ^ 1 : cc, label);
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -1370,7 +1415,7 @@ static void gen_instr(Gen *g, int i)
         set_label(g->ctx, ins->dest.label_id, g->cb->len);
         break;
     case IR_JMP:
-        if (!falls_into(g, ins->dest.label_id)) emit_jump(g, ins->dest.label_id);
+        if (i != g->skip) gen_jump(g, ins->dest.label_id);
         break;
     case IR_JZ: case IR_JNZ:
         gen_branch(g, ins);
@@ -1643,8 +1688,8 @@ static void emit_prologue(Gen *g)
  * One function
  * ═════════════════════════════════════════════════════════════ */
 
-/* Labels that something further down jumps back to */
-static bool *find_loop_heads(Gen *g)
+/* Find the labels, and those that something further down jumps back to */
+static bool *find_labels(Gen *g)
 {
     const IRFunc *fn = g->fn;
     int max = -1;
@@ -1653,14 +1698,16 @@ static bool *find_loop_heads(Gen *g)
             max = AXIS_MAX(max, fn->instrs[i].dest.label_id);
     g->end_label = max + 1;
 
-    bool *seen = arena_alloc(g->arena, (size_t)(max + 1) * sizeof(bool));
+    g->label_at = arena_alloc(g->arena, (size_t)(max + 1) * sizeof(int));
+    for (int i = 0; i < fn->instr_count; i++)
+        if (fn->instrs[i].op == IR_LABEL)
+            g->label_at[fn->instrs[i].dest.label_id] = i;
+
     bool *head = arena_alloc(g->arena, (size_t)(max + 1) * sizeof(bool));
     for (int i = 0; i < fn->instr_count; i++) {
         const IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_LABEL)
-            seen[ins->dest.label_id] = true;
-        else if ((ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ) &&
-                 seen[ins->dest.label_id])
+        if ((ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ) &&
+            g->label_at[ins->dest.label_id] < i)
             head[ins->dest.label_id] = true;
     }
     return head;
@@ -1672,6 +1719,7 @@ static void emit_body(Gen *g, const bool *loop_head)
     int first_end_label = g->end_label;
     g->retry          = false;
     g->div_zero_label = -1;
+    g->skip           = -1;
     emit_prologue(g);
 
     for (int i = 0; i < fn->instr_count; i++) {
@@ -1721,7 +1769,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn)
         if (fn->instrs[i].op == IR_ARG)      g.info[i].at = call;
         else if (fn->instrs[i].op != IR_NOP) call = i;
     }
-    const bool *loop_head = find_loop_heads(&g);
+    const bool *loop_head = find_labels(&g);
     select_params(&g);
     select_parts(&g);
     find_clobbers(&g);
