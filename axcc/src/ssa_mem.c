@@ -49,7 +49,7 @@ static bool same_oper(const IROper *a, const IROper *b)
 
 static bool same_place(const MemAccess *a, const MemAccess *b)
 {
-    int at_a = a->disp, at_b = b->disp;
+    int64_t at_a = a->disp, at_b = b->disp;
     if (a->base.kind == OPER_STACK && b->base.kind == OPER_STACK) {
         at_a += a->base.stack_off;
         at_b += b->base.stack_off;
