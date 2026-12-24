@@ -1474,7 +1474,7 @@ static void gen_update_cast(IRGen *g, ASTStmt *st)
     v = convert(g, v, old_sz, old_uns, new_sz, is_unsigned(g, to), st->loc);
     ir_add_object(g->cur, st->update_cast.new_offset, new_sz);
     emit(g, IR_STORE_VAR, oper_stack(st->update_cast.new_offset, new_sz), v,
-         oper_none(), 0, st->loc);
+         oper_none(), is_unsigned(g, to) ? IR_IS_UNSIGNED : IR_IS_SIGNED, st->loc);
 
     IRLocal *local = irgen_scope_lookup(g, st->update_cast.var_name);
     if (local) local->stack_off = st->update_cast.new_offset;

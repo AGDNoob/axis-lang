@@ -158,6 +158,11 @@ typedef struct {
  * operands are replaced by others that wrap. */
 #define IR_IN_RANGE  1
 
+/* extra of STORE_VAR, if other instructions may use the same bytes with a type
+ * of the other kind: how the value was extended */
+#define IR_IS_UNSIGNED 1
+#define IR_IS_SIGNED   2
+
 /* extra of ARG: the callee only reads what the address points to */
 #define IR_READ_ONLY 1
 

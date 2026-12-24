@@ -334,6 +334,7 @@ static bool find_slots(Frame *f)
         if (ins->op == IR_STORE_VAR && ins->dest.kind == OPER_STACK &&
             ins->src1.kind != OPER_STACK) {
             Slot *s = add_slot(f, ins->dest.stack_off, ins->dest.size);
+            if (ins->extra) set_sign(s, ins->extra == IR_IS_UNSIGNED);
             if (ins->src1.kind != OPER_IMM &&
                 (ins->src1.kind != OPER_TEMP || ins->src1.size < ins->dest.size))
                 s->ok = false;

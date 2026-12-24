@@ -1,0 +1,50 @@
+// INPUT: 1
+// OUTPUT: 65000
+// OUTPUT: -3
+// OUTPUT: -536
+// OUTPUT: 253
+// OUTPUT: 65000
+// OUTPUT: -3
+// OUTPUT: -536
+// OUTPUT: 253
+// OUTPUT: 65000
+// OUTPUT: -3
+// OUTPUT: -536
+// OUTPUT: 253
+// OUTPUT: 65002
+// OUTPUT: 65002
+// OUTPUT: 65002
+// OUTPUT: 65001
+// OUTPUT: -4
+// A variable whose type changes from u16 to i16 has the same bytes, but as a
+// larger number it is another one.  The loop starts again with the old type.
+mode compile
+
+func change(update p: u16, update q: i8):
+    update p as i16
+    update q as u8
+
+func main() -> i32:
+    n: i32 = input()
+    x: u16 = 65000
+    y: i8 = -3
+    i: i32 = 0
+    while i < 3:
+        writeln(x)
+        writeln(y)
+        update x as i16
+        update y as u8
+        writeln(x)
+        writeln(y)
+        i += n
+    z: u16 = 65002
+    while i > 0:
+        writeln(z)
+        update z as i16
+        i -= n
+    v: u16 = 65001
+    w: i8 = -4
+    change(v, w)
+    writeln(v)
+    writeln(w)
+    return 0
