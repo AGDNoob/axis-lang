@@ -832,9 +832,6 @@ static void load_into(Gen *g, int reg, const IROper *op)
     case OPER_IMM:
         load_const(g, reg, op->imm);
         return;
-    case OPER_STACK:
-        asm_extend(g->cb, reg, var_mem(g, op->stack_off), op->size, true, true);
-        return;
     case OPER_NONE:
         load_const(g, reg, 0);
         return;
@@ -860,8 +857,6 @@ static RM use_rm(Gen *g, const IROper *op, bool wide)
     if (load) return access_mem(g, load);
     if (in_slot(g, op) && (!wide || g->ra.wide[op->temp_id]))
         return slot_mem(g, op->temp_id);
-    if (op->kind == OPER_STACK && op->size == (wide ? 8 : 4))
-        return var_mem(g, op->stack_off);
     return rm_reg(use_reg(g, op));
 }
 
@@ -1328,14 +1323,10 @@ static CondCode emit_condition(Gen *g, const IROper *value, int dropped)
     }
     if (g->info[g->cur].drop & dropped) return g->cc;
 
-    if (value->kind == OPER_STACK && value->size != 2) {
-        asm_alu_imm(g->cb, ALU_CMP, var_mem(g, value->stack_off), 0, value->size);
-    } else {
-        bool wide = value->size == 8;
-        RM x = use_rm(g, value, wide);
-        if (x.is_mem) asm_alu_imm(g->cb, ALU_CMP, x, 0, wide ? 8 : 4);
-        else          asm_test(g->cb, x, x.reg, wide);
-    }
+    bool wide = value->size == 8;
+    RM x = use_rm(g, value, wide);
+    if (x.is_mem) asm_alu_imm(g->cb, ALU_CMP, x, 0, wide ? 8 : 4);
+    else          asm_test(g->cb, x, x.reg, wide);
     return CC_NE;
 }
 
@@ -1434,10 +1425,6 @@ static void gen_load(Gen *g, const IRInstr *ins, RM from, int size, bool sign)
 static void gen_mov(Gen *g, const IRInstr *ins)
 {
     const IROper *v = &ins->src1;
-    if (ins->dest.kind == OPER_STACK) {
-        store_value(g, var_mem(g, ins->dest.stack_off), v, ins->dest.size);
-        return;
-    }
     if (same_reg(g, &ins->dest, v) || same_slot(g, ins, v)) return;
     if (in_slot(g, &ins->dest)) {
         int size = g->ra.wide[ins->dest.temp_id] ? 8 : 4;
@@ -1466,10 +1453,9 @@ static void gen_convert(Gen *g, const IRInstr *ins)
     int from = ins->op == IR_TRUNC ? 4 : ins->extra;
     const IROper  *v    = &ins->src1;
     const IRInstr *load = loaded_by(g, v);
-    RM x = load                                         ? access_mem(g, load)
-         : in_slot(g, v)                                ? slot_mem(g, v->temp_id)
-         : v->kind == OPER_STACK && v->size >= from ? var_mem(g, v->stack_off)
-                                                    : rm_reg(use_reg(g, v));
+    RM x = load          ? access_mem(g, load)
+         : in_slot(g, v) ? slot_mem(g, v->temp_id)
+                         : rm_reg(use_reg(g, v));
     gen_load(g, ins, x, from, ins->op == IR_SEXT);
 }
 
