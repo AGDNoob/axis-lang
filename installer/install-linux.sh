@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# AXIS Language — Linux/macOS Installer
+# AXIS Language — Linux Installer
 # ============================================================
 set -euo pipefail
 
@@ -59,14 +59,12 @@ detect_platform() {
 
     case "$os" in
         Linux*)  OS="linux" ;;
-        Darwin*) OS="macos" ;;
-        *)       fail "Unsupported OS: $os" ;;
+        *)       fail "Unsupported OS: $os. AXIS builds programs for Windows and Linux." ;;
     esac
 
     case "$arch" in
         x86_64|amd64) ARCH="x86_64" ;;
-        aarch64|arm64) ARCH="aarch64" ;;
-        *)             fail "Unsupported architecture: $arch" ;;
+        *)            fail "Unsupported architecture: $arch. AXIS builds x86-64 programs." ;;
     esac
 
     info "Detected: ${OS} ${ARCH}"

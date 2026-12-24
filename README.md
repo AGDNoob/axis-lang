@@ -41,7 +41,7 @@ working in the same space.
 **Windows** — run the NSIS installer from [Releases](https://github.com/AGDNoob/axis-lang/releases).  
 It installs `axis.exe` + `ax` alias and optionally adds AXIS to your PATH.
 
-**Linux / macOS** — one-liner:
+**Linux** (x86-64, also in WSL) — one-liner:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AGDNoob/axis-lang/main/installer/install-linux.sh | bash
@@ -58,7 +58,7 @@ If you prefer to build manually:
 cd axcc
 mingw32-make CC=gcc
 
-# Linux / macOS
+# Linux
 cd axcc
 make CC=gcc
 ```
