@@ -422,114 +422,109 @@ static void compute_dom_frontiers(SSAFunc *sf)
  * For each variable that is defined in multiple blocks,
  * insert a phi function at the dominance frontier of each
  * defining block. Iterate until no more phis are inserted.
+ *
+ * Only blocks that need the old value of the variable get a phi.
+ * Most variables are used close to where they are set, so without
+ * this there would be far more phis than instructions.
  * ═════════════════════════════════════════════════════════════ */
 
-/* Collect which temps are defined in which blocks */
-static void find_defs_per_temp(SSAFunc *sf, int **def_blocks, int *def_counts,
-                               int *def_caps, int n_temps)
-{
-    IRFunc *fn = sf->ir_func;
+/* The blocks that belong to each temp */
+typedef struct { int *blocks, count, cap; } BlockList;
 
+/* Blocks do not come twice, because they are added in ascending order */
+static void add_block(BlockList *l, int b, Arena *arena)
+{
+    if (l->count == 0 || l->blocks[l->count - 1] != b)
+        int_array_push(&l->blocks, &l->count, &l->cap, b, arena);
+}
+
+static void find_defs_and_uses(SSAFunc *sf, BlockList *defs, BlockList *uses)
+{
     for (int b = 0; b < sf->block_count; b++) {
-        SSABlock *blk = &sf->blocks[b];
+        const SSABlock *blk = &sf->blocks[b];
         for (int i = blk->instr_start; i < blk->instr_end; i++) {
-            IRInstr *ins = &fn->instrs[i];
-            /* Skip instructions where dest is a USE (address), not a DEF */
-            if (instr_dest_is_use(ins->op)) continue;
-            if (ins->dest.kind == OPER_TEMP) {
-                int t = ins->dest.temp_id;
-                if (t >= 0 && t < n_temps) {
-                    if (!int_array_contains(def_blocks[t], def_counts[t], b)) {
-                        int_array_push(&def_blocks[t], &def_counts[t],
-                                       &def_caps[t], b, sf->arena);
-                    }
-                }
+            const IRInstr *ins = &sf->ir_func->instrs[i];
+            bool reads_dest = instr_dest_is_use(ins->op);
+            const IROper *src[] = { &ins->src1, &ins->src2, &ins->dest };
+            for (int k = 0; k < (reads_dest ? 3 : 2); k++) {
+                if (src[k]->kind != OPER_TEMP) continue;
+                /* Set earlier in the same block? */
+                const BlockList *d = &defs[src[k]->temp_id];
+                if (d->count > 0 && d->blocks[d->count - 1] == b) continue;
+                add_block(&uses[src[k]->temp_id], b, sf->arena);
             }
+            if (ins->dest.kind == OPER_TEMP && !reads_dest)
+                add_block(&defs[ins->dest.temp_id], b, sf->arena);
         }
     }
 }
 
+static void add_phi(SSAFunc *sf, int b, int temp)
+{
+    SSABlock *blk = &sf->blocks[b];
+    size_t size = (size_t)blk->pred_count * sizeof(int);
+    SSAPhi phi = { .dest = -1, .original = temp };     /* renamed later */
+    phi.arg_count  = phi.arg_cap = blk->pred_count;
+    phi.arg_blocks = blk->preds;
+    phi.args       = (int *)arena_alloc(sf->arena, size);
+    memset(phi.args, 0xFF, size);                      /* -1: no value */
+    phi_array_push(&blk->phis, &blk->phi_count, &blk->phi_cap, phi, sf->arena);
+}
+
 static void insert_phis(SSAFunc *sf)
 {
-    int n_temps = sf->ir_func->temp_count;
+    int n_temps = sf->ir_func->temp_count, n = sf->block_count;
     if (n_temps == 0) return;
 
-    /* Allocate per-temp definition lists */
-    int **def_blocks = (int **)arena_alloc(sf->arena,
-                                           (size_t)n_temps * sizeof(int *));
-    int *def_counts = (int *)arena_alloc(sf->arena,
-                                          (size_t)n_temps * sizeof(int));
-    int *def_caps = (int *)arena_alloc(sf->arena,
-                                        (size_t)n_temps * sizeof(int));
-    memset(def_blocks, 0, (size_t)n_temps * sizeof(int *));
-    memset(def_counts, 0, (size_t)n_temps * sizeof(int));
-    memset(def_caps, 0, (size_t)n_temps * sizeof(int));
+    BlockList *defs = (BlockList *)arena_alloc(sf->arena, (size_t)n_temps * sizeof(BlockList));
+    BlockList *uses = (BlockList *)arena_alloc(sf->arena, (size_t)n_temps * sizeof(BlockList));
+    find_defs_and_uses(sf, defs, uses);
 
-    find_defs_per_temp(sf, def_blocks, def_counts, def_caps, n_temps);
-
-    /* Phi insertion worklist (Cytron's algorithm) */
-    bool *has_phi = (bool *)arena_alloc(sf->arena,
-                                        (size_t)sf->block_count * sizeof(bool));
-    bool *in_worklist = (bool *)arena_alloc(sf->arena,
-                                            (size_t)sf->block_count * sizeof(bool));
-    /* A block can be queued twice: as a definition and for its phi */
-    int *worklist = (int *)arena_alloc(sf->arena,
-                                       (size_t)sf->block_count * 2 * sizeof(int));
+    /* Marks hold the number of the temp they are for, so nobody clears them */
+    int *is_def   = (int *)xmalloc((size_t)n * sizeof(int));
+    int *live_in  = (int *)xmalloc((size_t)n * sizeof(int));
+    int *has_phi  = (int *)xmalloc((size_t)n * sizeof(int));
+    int *worklist = (int *)xmalloc((size_t)n * 2 * sizeof(int));
+    for (int b = 0; b < n; b++) is_def[b] = live_in[b] = has_phi[b] = -1;
 
     for (int t = 0; t < n_temps; t++) {
-        if (def_counts[t] < 2) continue; /* single-def → no phi needed */
+        if (defs[t].count < 2 || uses[t].count == 0) continue;
+        for (int d = 0; d < defs[t].count; d++) is_def[defs[t].blocks[d]] = t;
 
-        memset(has_phi, 0, (size_t)sf->block_count * sizeof(bool));
-        memset(in_worklist, 0, (size_t)sf->block_count * sizeof(bool));
-        int wl_count = 0;
-
-        /* Initialize worklist with all definition blocks */
-        for (int d = 0; d < def_counts[t]; d++) {
-            int b = def_blocks[t][d];
-            worklist[wl_count++] = b;
-            in_worklist[b] = true;
+        /* Go back from the uses to where the value comes from */
+        int count = 0;
+        for (int u = 0; u < uses[t].count; u++) {
+            live_in[uses[t].blocks[u]] = t;
+            worklist[count++] = uses[t].blocks[u];
+        }
+        while (count > 0) {
+            const SSABlock *blk = &sf->blocks[worklist[--count]];
+            for (int p = 0; p < blk->pred_count; p++) {
+                int pred = blk->preds[p];
+                if (is_def[pred] == t || live_in[pred] == t) continue;
+                live_in[pred] = t;
+                worklist[count++] = pred;
+            }
         }
 
-        /* Process worklist */
-        int wl_idx = 0;
-        while (wl_idx < wl_count) {
-            int b = worklist[wl_idx++];
-            in_worklist[b] = false;
-
-            SSABlock *blk = &sf->blocks[b];
-            for (int df = 0; df < blk->df_count; df++) {
-                int y = blk->dom_frontier[df];
-                if (has_phi[y]) continue;
-                has_phi[y] = true;
-
-                /* Insert phi for temp t at block y */
-                SSAPhi phi;
-                memset(&phi, 0, sizeof(phi));
-                phi.original = t;
-                phi.dest = -1; /* will be assigned during renaming */
-                phi.arg_count = sf->blocks[y].pred_count;
-                phi.arg_cap = phi.arg_count;
-                phi.args = (int *)arena_alloc(sf->arena,
-                               (size_t)phi.arg_count * sizeof(int));
-                phi.arg_blocks = (int *)arena_alloc(sf->arena,
-                               (size_t)phi.arg_count * sizeof(int));
-                for (int p = 0; p < phi.arg_count; p++) {
-                    phi.args[p] = -1; /* filled during renaming */
-                    phi.arg_blocks[p] = sf->blocks[y].preds[p];
-                }
-                phi.eliminated = false;
-
-                phi_array_push(&sf->blocks[y].phis, &sf->blocks[y].phi_count,
-                               &sf->blocks[y].phi_cap, phi, sf->arena);
-
-                /* If y was not initially a definition site, add to worklist */
-                if (!in_worklist[y]) {
-                    worklist[wl_count++] = y;
-                    in_worklist[y] = true;
-                }
+        /* A block can be queued twice: as a definition and for its phi */
+        for (int d = 0; d < defs[t].count; d++) worklist[count++] = defs[t].blocks[d];
+        while (count > 0) {
+            const SSABlock *blk = &sf->blocks[worklist[--count]];
+            for (int f = 0; f < blk->df_count; f++) {
+                int y = blk->dom_frontier[f];
+                if (has_phi[y] == t || live_in[y] != t) continue;
+                has_phi[y] = t;
+                add_phi(sf, y, t);
+                if (is_def[y] != t) worklist[count++] = y;
             }
         }
     }
+
+    free(is_def);
+    free(live_in);
+    free(has_phi);
+    free(worklist);
 }
 
 /* ═════════════════════════════════════════════════════════════
