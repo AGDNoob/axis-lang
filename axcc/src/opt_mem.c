@@ -54,6 +54,137 @@ int opt_read_base(const IRInstr *ins, int escape_base)
 }
 
 /* ═════════════════════════════════════════════════════════════
+ * Variables to Temps
+ *
+ * Turns LOAD_VAR and STORE_VAR of a slot into copies from and to a temp, so
+ * that the variable can live in a register, above all in loops.  A slot
+ * qualifies if
+ *   - no array, field or address of a variable starts at or below it
+ *   - every access has the same offset, size and signedness
+ * ═════════════════════════════════════════════════════════════ */
+
+typedef struct {
+    int  offset, size;
+    int  is_unsigned;           /* -1: not loaded so far */
+    int  temp_id;
+    bool ok;
+} VarSlot;
+
+/* The slot operand of a LOAD_VAR or STORE_VAR, or NULL */
+static const IROper *var_access(const IRInstr *ins)
+{
+    if (ins->op == IR_LOAD_VAR && ins->src1.kind == OPER_STACK) return &ins->src1;
+    if (ins->op == IR_STORE_VAR && ins->dest.kind == OPER_STACK) return &ins->dest;
+    return NULL;
+}
+
+/* Fill in slots and slot_at (the slot that owns the byte at -1 - index) */
+static int find_var_slots(const IRFunc *fn, VarSlot *slots, int *slot_at)
+{
+    int limit = 0, count = 0;   /* limit: may be reached through an address */
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        const IROper *ops[] = { &ins->dest, &ins->src1, &ins->src2 };
+        for (int k = 0; k < 3; k++)
+            if (ops[k]->kind == OPER_STACK && ops[k] != var_access(ins))
+                limit = AXIS_MIN(limit, ops[k]->stack_off);
+    }
+
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        const IROper *var = var_access(ins);
+        if (!var) continue;
+
+        int first = -(var->stack_off + var->size);  /* index of the top byte */
+        if (slot_at[first] < 0) {
+            slot_at[first] = count;
+            slots[count++] = (VarSlot){ var->stack_off, var->size, -1, -1,
+                                        var->stack_off + var->size <= limit };
+        }
+        VarSlot *slot = &slots[slot_at[first]];
+        for (int b = first; b < first + var->size; b++) {
+            if (slot_at[b] < 0) slot_at[b] = slot_at[first];
+            if (slot_at[b] != slot_at[first])
+                slot->ok = slots[slot_at[b]].ok = false;
+        }
+        if (slot->offset != var->stack_off || slot->size != var->size)
+            slot->ok = false;
+
+        if (ins->op == IR_LOAD_VAR) {
+            int is_unsigned = ins->extra != 0;
+            if (slot->is_unsigned < 0) slot->is_unsigned = is_unsigned;
+            if (slot->is_unsigned != is_unsigned || ins->dest.size != var->size)
+                slot->ok = false;
+        } else if (ins->src1.kind != OPER_IMM &&
+                   (ins->src1.kind != OPER_TEMP || ins->src1.size < var->size)) {
+            slot->ok = false;
+        }
+    }
+    return count;
+}
+
+void opt_vars_to_temps(IRFunc *fn)
+{
+    int n = fn->instr_count;
+    if (n <= 0 || fn->stack_size <= 0) return;
+
+    VarSlot *slots = (VarSlot *)xmalloc((size_t)n * sizeof(VarSlot));
+    int *slot_at = (int *)xmalloc((size_t)fn->stack_size * sizeof(int));
+    for (int i = 0; i < fn->stack_size; i++) slot_at[i] = -1;
+    int count = find_var_slots(fn, slots, slot_at);
+
+    IRInstr *out = (IRInstr *)xmalloc((size_t)(n + count) * sizeof(IRInstr));
+    int w = 0;
+
+    /* The slot of a parameter has its value from the start.  For all other
+     * variables this load is never used and removed later on. */
+    for (int s = 0; s < count; s++) {
+        VarSlot *v = &slots[s];
+        if (!v->ok) continue;
+        v->temp_id = fn->temp_count++;
+        out[w++] = (IRInstr){ .op = IR_LOAD_VAR,
+            .dest = { .kind = OPER_TEMP, .size = v->size, .temp_id = v->temp_id },
+            .src1 = { .kind = OPER_STACK, .size = v->size, .stack_off = v->offset },
+            .extra = v->is_unsigned > 0 };
+    }
+
+    for (int i = 0; i < n; i++) {
+        IRInstr ins = fn->instrs[i];
+        const IROper *var = var_access(&ins);
+        const VarSlot *v = var ? &slots[slot_at[-(var->stack_off + var->size)]] : NULL;
+        if (v && v->ok) {
+            IROper temp = { .kind = OPER_TEMP, .size = v->size, .temp_id = v->temp_id };
+            bool is_unsigned = v->is_unsigned > 0;
+            if (ins.op == IR_LOAD_VAR) {
+                ins.op = IR_MOV;
+                ins.src1 = temp;
+                ins.extra = 0;
+            } else {
+                ins.dest = temp;
+                ins.extra = 0;
+                if (ins.src1.kind == OPER_IMM) {
+                    ins.op = IR_LOAD_IMM;
+                    ins.src1.imm = ir_canon(ins.src1.imm, v->size, is_unsigned);
+                } else if (ins.src1.size == v->size) {
+                    ins.op = IR_MOV;
+                } else if (v->size == 4) {
+                    ins.op = IR_TRUNC;
+                } else {
+                    ins.op = is_unsigned ? IR_ZEXT : IR_SEXT;
+                    ins.extra = v->size;
+                }
+            }
+        }
+        out[w++] = ins;
+    }
+
+    fn->instrs = out;
+    fn->instr_count = fn->instr_cap = w;
+    free(slots);
+    free(slot_at);
+}
+
+/* ═════════════════════════════════════════════════════════════
  * Load-Store Elimination
  *
  * Remembers which temp holds the value of a stack slot, and turns a

@@ -1489,6 +1489,8 @@ static void ssa_optimize_func(IRFunc *fn, Arena *arena, bool verbose)
         fprintf(stderr, "[ssa] optimizing '%s' (%d instrs)...\n",
                 fn->name ? fn->name : "<top level>", fn->instr_count);
 
+    opt_vars_to_temps(fn);
+
     SSAFunc sf;
     ssa_construct(&sf, fn, arena);
     if (verbose)
