@@ -319,6 +319,40 @@ def test_check_has_no_needless_errors(f):
     f.axis("check", "main.axis").expect(1, "", "'mode' has to be the first line", "1 error found")
 
 
+def test_check_import_lines(f):
+    """Every wrong import line gets one message, and no others because of it"""
+    f.write("geometry.axis", number_file(1))
+    f.write("shapes/circle.axis", number_file(1))
+    for line, message in (
+        ("import geometry", "write 'import geometry.axis', with the ending of the file"),
+        ("import geometry    // the file", "write 'import geometry.axis', with"),
+        ("import geometry.", "write 'import geometry.axis', with"),
+        ("import geometry as g", "write 'import geometry.axis as g', with"),
+        ("import shapes/circle", "write 'import shapes/circle.axis', with"),
+        ("import number from geometry", "write 'import number from geometry.axis', with"),
+        ("import number as n, f from geometry.", "write 'import number as n, f from geometry.axis', with"),
+        ("import geometry.AXIS", "write 'import geometry.axis', the ending is always in lower case"),
+        ("import geometry.Axis as g", "write 'import geometry.axis as g', the ending"),
+        ("import geometry.txt", "'geometry.txt' cannot be imported, only files with the ending '.axis'"),
+        ("import geometry.number", "'geometry.number' cannot be imported"),
+        ("import number from geometry.txt", "'geometry.txt' cannot be imported"),
+        ("import geometry.*", "'geometry.*' cannot be imported"),
+        ("import geometry.axis.number", "write 'import number from geometry.axis' for a single name"),
+        ("import number from geometry.axis.number", "unexpected '.' after the import"),
+        ("import geometry.axis number", "unexpected 'number' after the import"),
+        ("import geometry.axis/number.axis", "unexpected '/' after the import"),
+        ("import shapes.circle.axis", "folders are separated by '/': import shapes/circle.axis"),
+        ("import geometry.axis, shapes/circle.axis", "write every file in a line of its own"),
+        ("import Geometry.axis", "did you mean 'geometry.axis'?"),
+        ("import main.axis", "a file cannot import itself"),
+    ):
+        for end in "", "\n", "\nwriteln(geometry.number())\nwriteln(number())\n":
+            f.write("main.axis", "mode script\n" + line + end)
+            f.axis("check", "main.axis").expect(1, "", 'main.axis", line 2\n', message, "1 error found")
+    f.write("main.axis", "mode script\nimport shapes\\circle.axis\nwriteln(circle.number())\n")
+    f.axis("check", "main.axis").expect(1, "", "folders are separated by '/': import shapes/circle.axis", "1 error found")
+
+
 def test_check_library_with_type_main(f):
     """main() is only something special if it is a function"""
     f.write("lib.axis", """

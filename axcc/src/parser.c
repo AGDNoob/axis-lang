@@ -1538,20 +1538,20 @@ static const char *text_between(Parser *p, int first, int last)
 
 /* ".axis" behind the path.  The import starts at token first, the path at
  * token file.  Returns false if something else follows that is no ending. */
-static bool parse_import_ending(Parser *p, int first, int file, bool is_names)
+static bool parse_import_ending(Parser *p, const ASTImport *imp, int first,
+                                int file)
 {
-    const char  *line    = text_between(p, first, p->pos - 1);
-    bool         has_dot = match(p, TOK_DOT);
-    const Token *ending  = peek(p, has_dot);
+    bool         is_names = imp->name_count > 0;
+    bool         has_dot  = match(p, TOK_DOT);
+    const Token *ending   = peek(p, has_dot);
 
     if (has_dot && at_name(p, 1, "axis")) {
         advance(p);
         advance(p);
         if (!is_names && match(p, TOK_DOT) && is_word(peek(p, 1))) {
-            const char *path = text_between(p, file, p->pos - 1);
             advance(p);
-            parse_error(p, "write 'import %.*s from %s' for a single name",
-                        cur(p)->length, cur(p)->start, path);
+            parse_error(p, "write 'import %.*s from %s.axis' for a single name",
+                        cur(p)->length, cur(p)->start, imp->path);
         }
         return true;
     }
@@ -1565,8 +1565,9 @@ static bool parse_import_ending(Parser *p, int first, int file, bool is_names)
         bool has_as = !is_names && next->type == TOK_AS &&
                       next[1].type == TOK_IDENT;
         go_back(p, file);
-        parse_error(p, "write '%s.axis%s%s', %s", line, has_as ? " as " : "",
-                    has_as ? next[1].str_val : "",
+        parse_error(p, "write '%s %s.axis%s%s', %s",
+                    text_between(p, first, file - 1), imp->path,
+                    has_as ? " as " : "", has_as ? next[1].str_val : "",
                     is_upper ? "the ending is always in lower case"
                              : "with the ending of the file");
     }
@@ -1637,7 +1638,7 @@ static ASTImport *parse_import(Parser *p)
     int  file = p->pos;
     imp->loc  = loc(p);
     imp->path = parse_import_path(p, &last);
-    bool has_ending = parse_import_ending(p, first, file, imp->name_count > 0);
+    bool has_ending = parse_import_ending(p, imp, first, file);
     if (imp->name_count == 0)
         imp->local = parse_import_as(p, last);
     if (match(p, TOK_COMMA))
