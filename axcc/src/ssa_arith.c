@@ -1147,12 +1147,27 @@ static void rewrite(Arith *a, SSAFunc *sf, void (*visit)(Arith *a, IRInstr *ins)
  * A constant that is part of an index goes into the address, where it costs
  * nothing: a[i + 1] is the element after a[i].
  *
- * The parts without the constant must not be negative, and they are not: either
- * the instruction says so (IR_IN_RANGE), or their range does.  If x + c wraps
- * around for such an x, the index was not valid anyway.
+ * The parts without the constant must not be negative, and no part may wrap
+ * around: either the instruction says so (IR_IN_RANGE), or the ranges do.  Only
+ * for x + c as the whole index it is enough that x is not negative: if it wraps
+ * around, the index was not valid anyway.
  * ═════════════════════════════════════════════════════════════ */
 
 #define MAX_OFFSET (1 << 20)
+
+/* Is the result of x + y, x * factor or x << factor never negative, and exact? */
+static bool stays_in_range(Arith *a, const IRInstr *ins)
+{
+    if (ins->extra == IR_IN_RANGE) return true;
+    SSARange x = range_of(a, &ins->src1), y = range_of(a, &ins->src2);
+    if (x.lo < 0 || y.lo < 0) return false;
+    int64_t most = INT32_MAX;
+    switch (ins->op) {
+    case IR_ADD: return x.hi + y.hi <= most;
+    case IR_MUL: return y.hi == 0 || x.hi <= most / y.hi;
+    default:     return y.hi < 31 && x.hi <= most >> y.hi;
+    }
+}
 
 /* The operand without the constants in it, *c is what they add to it */
 static IROper split_offset(Arith *a, IROper op, int64_t *c, int depth)
@@ -1174,10 +1189,10 @@ static IROper split_offset(Arith *a, IROper op, int64_t *c, int depth)
         *c += more;
         return x;
     }
-    if (def.extra != IR_IN_RANGE) return op;
 
     int64_t c1 = 0, c2 = 0;
     if (def.op == IR_ADD && def.src2.kind == OPER_TEMP) {
+        if (!stays_in_range(a, &def)) return op;
         IROper x = split_offset(a, def.src1, &c1, depth - 1);
         IROper y = split_offset(a, def.src2, &c2, depth - 1);
         if (c1 == 0 && c2 == 0) return op;
@@ -1187,7 +1202,8 @@ static IROper split_offset(Arith *a, IROper op, int64_t *c, int depth)
     if ((def.op == IR_MUL || def.op == IR_SHL) && is_imm(&def.src2)) {
         int64_t factor = def.op == IR_MUL ? def.src2.imm : (int64_t)1 << def.src2.imm;
         IROper  x = split_offset(a, def.src1, &c1, depth - 1);
-        if (c1 == 0 || factor <= 0 || factor > MAX_OFFSET) return op;
+        if (c1 == 0 || factor <= 0 || factor > MAX_OFFSET || !stays_in_range(a, &def))
+            return op;
         *c = c1 * factor;
         return emit(a, def.op, 4, x, def.src2, IR_IN_RANGE);
     }
