@@ -11,6 +11,20 @@
  * (which could be a branch target).  Then compact the array.
  * ═════════════════════════════════════════════════════════════ */
 
+int *opt_count_uses(const IRFunc *fn)
+{
+    int *uses = (int *)xcalloc((size_t)fn->temp_count + 1, sizeof(int));
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_NOP) continue;
+        if (ins->src1.kind == OPER_TEMP) uses[ins->src1.temp_id]++;
+        if (ins->src2.kind == OPER_TEMP) uses[ins->src2.temp_id]++;
+        if (ins->dest.kind == OPER_TEMP && ir_reads_dest(ins->op))
+            uses[ins->dest.temp_id]++;
+    }
+    return uses;
+}
+
 static void dce_func(IRFunc *fn)
 {
     if (fn->instr_count == 0) return;
@@ -71,57 +85,24 @@ void opt_dce(IRProgram *ir)
  * is no longer used) are turned into IR_NOP and compacted out.
  * ═════════════════════════════════════════════════════════════ */
 
-/* Try to fold a binary or unary IR instruction whose operands are
- * both immediate.  Returns true if the instruction was replaced. */
+/* Try to evaluate an instruction whose operands are all immediate.
+ * Returns true if it was replaced. */
 static bool fold_instr(IRInstr *ins)
 {
-    /* ── Unary: NEG, LOG_NOT ─────────────────────────────── */
-    if (ins->op == IR_NEG && ins->src1.kind == OPER_IMM) {
-        ins->op = IR_LOAD_IMM;
-        ins->src1.imm = -ins->src1.imm;
-        ins->src2 = (IROper){0};
-        return true;
-    }
-    if (ins->op == IR_LOG_NOT && ins->src1.kind == OPER_IMM) {
-        ins->op = IR_LOAD_IMM;
-        ins->src1.imm = ins->src1.imm ? 0 : 1;
-        ins->src2 = (IROper){0};
-        return true;
-    }
-
-    /* ── Binary: both sources must be immediate ──────────── */
-    if (ins->src1.kind != OPER_IMM || ins->src2.kind != OPER_IMM)
+    if (ins->op == IR_LOAD_IMM || ins->dest.kind != OPER_TEMP ||
+        ins->src1.kind != OPER_IMM ||
+        (ins->src2.kind != OPER_IMM && ins->src2.kind != OPER_NONE))
         return false;
 
-    int64_t a = ins->src1.imm;
-    int64_t b = ins->src2.imm;
+    int64_t b = ins->src2.kind == OPER_IMM ? ins->src2.imm : 0;
     int64_t r;
+    if (!ir_fold_instr(ins, ins->src1.imm, b, &r)) return false;
 
-    switch (ins->op) {
-    case IR_ADD:    r = a + b; break;
-    case IR_SUB:    r = a - b; break;
-    case IR_MUL:    r = a * b; break;
-    case IR_DIV:    if (b == 0) return false; r = a / b; break;
-    case IR_MOD:    if (b == 0) return false; r = a % b; break;
-    case IR_BIT_AND: r = a & b; break;
-    case IR_BIT_OR:  r = a | b; break;
-    case IR_BIT_XOR: r = a ^ b; break;
-    case IR_SHL:    r = (int64_t)((uint64_t)a << (b & 63)); break;
-    case IR_SHR:    r = a >> (b & 63); break;
-    case IR_CMP_EQ: r = (a == b) ? 1 : 0; break;
-    case IR_CMP_NE: r = (a != b) ? 1 : 0; break;
-    case IR_CMP_LT: r = (a <  b) ? 1 : 0; break;
-    case IR_CMP_LE: r = (a <= b) ? 1 : 0; break;
-    case IR_CMP_GT: r = (a >  b) ? 1 : 0; break;
-    case IR_CMP_GE: r = (a >= b) ? 1 : 0; break;
-    default:
-        return false;
-    }
-
-    ins->op = IR_LOAD_IMM;
-    ins->src1.kind = OPER_IMM;
+    ins->op        = IR_LOAD_IMM;
     ins->src1.imm  = r;
-    ins->src2 = (IROper){0};
+    ins->src1.size = ins->dest.size;
+    ins->src2      = (IROper){0};
+    ins->extra     = 0;
     return true;
 }
 
@@ -151,121 +132,78 @@ static bool fold_branch(IRInstr *ins)
     return false;
 }
 
-/* Replace OPER_TEMP references with a known constant value. */
-static void replace_oper(IROper *op, int temp_id, int64_t val)
+/* What a temp that is written once holds, if that is a constant */
+typedef struct {
+    int     defs;
+    bool    is_const;
+    int64_t value;
+} ConstDef;
+
+static bool propagate_const(IROper *op, const ConstDef *defs, int tc)
 {
-    if (op->kind == OPER_TEMP && op->temp_id == temp_id) {
-        op->kind = OPER_IMM;
-        op->imm  = val;
+    if (op->kind != OPER_TEMP || op->temp_id < 0 || op->temp_id >= tc)
+        return false;
+    const ConstDef *d = &defs[op->temp_id];
+    if (d->defs != 1 || !d->is_const) return false;
+    op->kind = OPER_IMM;
+    op->imm  = d->value;
+    return true;
+}
+
+/* Remove computations whose result nothing reads */
+static void remove_unused(IRFunc *fn)
+{
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        int *uses = opt_count_uses(fn);
+        for (int i = 0; i < fn->instr_count; i++) {
+            IRInstr *ins = &fn->instrs[i];
+            if ((is_pure_op(ins->op) || ins->op == IR_LOAD_VAR) &&
+                !ir_can_trap(ins) && ins->dest.kind == OPER_TEMP &&
+                uses[ins->dest.temp_id] == (ins->op == IR_CMOV ? 1 : 0)) {
+                ins->op = IR_NOP;
+                changed = true;
+            }
+        }
+        free(uses);
     }
 }
 
 static void constfold_func(IRFunc *fn)
 {
+    int tc = fn->temp_count;
     if (fn->instr_count == 0) return;
 
-    int tc = fn->temp_count;
-    if (tc <= 0) tc = 0;
-
-    /* Iterate until no more changes */
     bool changed = true;
-    int cf_iter = 0;
-    while (changed && cf_iter++ < 100) {
+    while (changed) {
         changed = false;
 
-        /* ── Pass A: Constant Propagation ────────────────── *
-         *                                                     *
-         * A temp is propagatable if it is defined exactly once *
-         * by IR_LOAD_IMM.  We count defs and track the value. */
-        int *def_count = NULL;
-        int64_t *def_val = NULL;
-        if (tc > 0) {
-            def_count = (int *)xcalloc((size_t)tc, sizeof(int));
-            def_val   = (int64_t *)xcalloc((size_t)tc, sizeof(int64_t));
-
-            for (int i = 0; i < fn->instr_count; i++) {
-                IRInstr *ins = &fn->instrs[i];
-                if (ins->dest.kind == OPER_TEMP) {
-                    int id = ins->dest.temp_id;
-                    if (id >= 0 && id < tc) {
-                        def_count[id]++;
-                        if (ins->op == IR_LOAD_IMM)
-                            def_val[id] = ins->src1.imm;
-                        else if (ins->op == IR_MOV && ins->src1.kind == OPER_IMM)
-                            def_val[id] = ins->src1.imm;
-                        else
-                            def_val[id] = 0; /* not a constant def */
-                    }
-                }
-            }
-
-            /* Propagation: replace uses of single-def constant temps */
-            for (int i = 0; i < fn->instr_count; i++) {
-                IRInstr *ins = &fn->instrs[i];
-                for (int t = 0; t < tc; t++) {
-                    if (def_count[t] != 1) continue;
-                    /* Check the single def is IR_LOAD_IMM or IR_MOV imm */
-                    bool is_const = false;
-                    for (int k = 0; k < fn->instr_count; k++) {
-                        IRInstr *d = &fn->instrs[k];
-                        if (d->dest.kind == OPER_TEMP && d->dest.temp_id == t) {
-                            is_const = (d->op == IR_LOAD_IMM) ||
-                                       (d->op == IR_MOV && d->src1.kind == OPER_IMM);
-                            break;
-                        }
-                    }
-                    if (!is_const) continue;
-
-                    /* Don't replace the definition itself */
-                    if (ins->dest.kind == OPER_TEMP && ins->dest.temp_id == t)
-                        continue;
-
-                    int64_t v = def_val[t];
-                    IROper old_src1 = ins->src1;
-                    IROper old_src2 = ins->src2;
-                    replace_oper(&ins->src1, t, v);
-                    replace_oper(&ins->src2, t, v);
-                    if (ins->src1.kind != old_src1.kind || ins->src1.imm != old_src1.imm ||
-                        ins->src2.kind != old_src2.kind || ins->src2.imm != old_src2.imm)
-                        changed = true;
-                }
-            }
-
-            free(def_count);
-            free(def_val);
-        }
-
-        /* ── Pass B: Constant Folding ────────────────────── */
+        ConstDef *defs = (ConstDef *)xcalloc((size_t)tc + 1, sizeof(ConstDef));
         for (int i = 0; i < fn->instr_count; i++) {
             IRInstr *ins = &fn->instrs[i];
-            if (fold_instr(ins))  changed = true;
-            if (fold_branch(ins)) changed = true;
+            if (ins->dest.kind != OPER_TEMP || ins->op == IR_NOP ||
+                !ir_defines(ins, ins->dest.temp_id))
+                continue;
+            ConstDef *d = &defs[ins->dest.temp_id];
+            d->defs++;
+            d->is_const = (ins->op == IR_LOAD_IMM || ins->op == IR_MOV) &&
+                          ins->src1.kind == OPER_IMM;
+            if (d->is_const) d->value = ins->src1.imm;
         }
+
+        for (int i = 0; i < fn->instr_count; i++) {
+            IRInstr *ins = &fn->instrs[i];
+            if (ins->op == IR_NOP) continue;
+            changed |= propagate_const(&ins->src1, defs, tc);
+            changed |= propagate_const(&ins->src2, defs, tc);
+            changed |= fold_instr(ins);
+            changed |= fold_branch(ins);
+        }
+        free(defs);
     }
 
-    /* ── Dead-instruction cleanup ────────────────────────── *
-     * After propagation, some IR_LOAD_IMM / IR_MOV defs may  *
-     * have no remaining uses — turn them into NOP.            */
-    if (tc > 0) {
-        bool *used = (bool *)xcalloc((size_t)tc, sizeof(bool));
-        for (int i = 0; i < fn->instr_count; i++) {
-            IRInstr *ins = &fn->instrs[i];
-            if (ins->src1.kind == OPER_TEMP && ins->src1.temp_id < tc)
-                used[ins->src1.temp_id] = true;
-            if (ins->src2.kind == OPER_TEMP && ins->src2.temp_id < tc)
-                used[ins->src2.temp_id] = true;
-        }
-        for (int i = 0; i < fn->instr_count; i++) {
-            IRInstr *ins = &fn->instrs[i];
-            if ((ins->op == IR_LOAD_IMM || ins->op == IR_MOV) &&
-                ins->dest.kind == OPER_TEMP &&
-                ins->dest.temp_id < tc &&
-                !used[ins->dest.temp_id]) {
-                ins->op = IR_NOP;
-            }
-        }
-        free(used);
-    }
+    remove_unused(fn);
 
     /* Compact out NOP instructions */
     int w = 0;
@@ -305,6 +243,12 @@ static int exact_log2(int64_t v)
     return n;
 }
 
+/* The number an unsigned operand of ins stands for */
+static int64_t unsigned_value(const IRInstr *ins, const IROper *op)
+{
+    return ir_extend(op->imm, ins->dest.size, true);
+}
+
 static void strength_reduce_func(IRFunc *fn)
 {
     for (int i = 0; i < fn->instr_count; i++) {
@@ -331,7 +275,7 @@ static void strength_reduce_func(IRFunc *fn)
 
         /* Unsigned DIV by power-of-2 → SHR (logical) */
         if (ins->op == IR_DIV && ins->extra && ins->src2.kind == OPER_IMM) {
-            int shift = exact_log2(ins->src2.imm);
+            int shift = exact_log2(unsigned_value(ins, &ins->src2));
             if (shift > 0) {
                 ins->op = IR_SHR;
                 ins->src2.imm = shift;
@@ -341,10 +285,11 @@ static void strength_reduce_func(IRFunc *fn)
 
         /* Unsigned MOD by power-of-2 → AND with (n-1) */
         if (ins->op == IR_MOD && ins->extra && ins->src2.kind == OPER_IMM) {
-            int shift = exact_log2(ins->src2.imm);
+            int shift = exact_log2(unsigned_value(ins, &ins->src2));
             if (shift > 0) {
                 ins->op = IR_BIT_AND;
-                ins->src2.imm = ins->src2.imm - 1;
+                ins->src2.imm = ir_canon(unsigned_value(ins, &ins->src2) - 1,
+                                         AXIS_MAX(ins->dest.size, 4), true);
                 ins->extra = 0;
             }
         }
@@ -520,9 +465,9 @@ static void magic_div_func(IRFunc *fn)
         IRInstr *ins = &fn->instrs[i];
         if (ins->op != IR_DIV && ins->op != IR_MOD) continue;
         if (ins->src2.kind != OPER_IMM) continue;
-        int64_t d = ins->src2.imm;
-        if (d == 0 || d == 1 || d == -1) continue;
         int is_unsigned = ins->extra;
+        int64_t d = is_unsigned ? unsigned_value(ins, &ins->src2) : ins->src2.imm;
+        if (d == 0 || d == 1 || d == -1) continue;
         /* Skip cases already converted by strength_reduce_func */
         if (is_unsigned && exact_log2(d) > 0) continue;
         expand += MAGICDIV_MAX_EXPAND;
@@ -539,8 +484,8 @@ static void magic_div_func(IRFunc *fn)
         if ((ins->op == IR_DIV || ins->op == IR_MOD) &&
             ins->src2.kind == OPER_IMM)
         {
-            int64_t d = ins->src2.imm;
             int is_unsigned = ins->extra;
+            int64_t d = is_unsigned ? unsigned_value(ins, &ins->src2) : ins->src2.imm;
             int is_mod = (ins->op == IR_MOD);
             int sz = ins->dest.size;
             SrcLoc loc = ins->loc;
@@ -573,7 +518,7 @@ static void magic_div_func(IRFunc *fn)
                 EMIT_I(IR_SHR, MK_T(t_q), MK_T(t3), MK_I(k), 0);
             }
             /* ── Signed pow2 DIV by negative ─────────────── */
-            else if (!is_unsigned && d < 0 && exact_log2(-d) > 0) {
+            else if (!is_unsigned && d < 0 && d != INT64_MIN && exact_log2(-d) > 0) {
                 int64_t ad = -d;
                 int k = exact_log2(ad);
                 int t1 = fn->temp_count++, t2 = fn->temp_count++;
@@ -671,7 +616,7 @@ static void magic_div_func(IRFunc *fn)
                 EMIT_I(IR_MOV, final_dest, MK_T(t_q), MK_NONE, 0);
             } else {
                 int t_qd = fn->temp_count++;
-                EMIT_I(IR_MUL, MK_T(t_qd), MK_T(t_q), MK_I(d), 0);
+                EMIT_I(IR_MUL, MK_T(t_qd), MK_T(t_q), MK_I(ins->src2.imm), 0);
                 EMIT_I(IR_SUB, final_dest, n_op, MK_T(t_qd), 0);
             }
 
