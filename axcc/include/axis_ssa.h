@@ -164,6 +164,41 @@ void ssa_func_free(SSAFunc *sf);
 struct MemInfo *ssa_mem_analyze(const SSAFunc *sf);
 
 /* ═════════════════════════════════════════════════════════════
+ * What is known about the temps (ssa_range.c)
+ * ═════════════════════════════════════════════════════════════ */
+
+/* How each temp is set.  A pass that changes instructions while it uses this
+ * may keep the old definitions: they still describe the same values. */
+typedef struct {
+    const SSAFunc *sf;
+    IRInstr       *def;          /* temp → instruction, IR_NOP if none */
+    const SSAPhi **phi;          /* temp → phi, NULL if none           */
+    int            temp_cap;     /* temps the arrays have room for     */
+    IRInstr       *branch;       /* block → its last instruction       */
+
+    /* State of a running query */
+    int            steps;
+    int            assumed[4];
+    int            assumed_count;
+} SSADefs;
+
+void ssa_defs_init(SSADefs *d, const SSAFunc *sf);
+void ssa_defs_free(SSADefs *d);
+void ssa_defs_set(SSADefs *d, int temp, const IRInstr *ins);
+
+/* All values that an operand can have.  Operands of up to 4 bytes count as
+ * 32-bit numbers with a sign, 8-byte operands as 64-bit numbers with a sign,
+ * also for unsigned types (this is how immediates are kept). */
+typedef struct { int64_t lo, hi; } SSARange;
+
+/* The values that op can have where block runs */
+SSARange ssa_range(SSADefs *d, const IROper *op, int block);
+
+/* Is op always a multiple of c where block runs?  (c is not 0) */
+bool ssa_is_multiple(SSADefs *d, const IROper *op, int64_t c, bool is_unsigned,
+                     int block);
+
+/* ═════════════════════════════════════════════════════════════
  * Tier 2 – Scalar Optimizations (SSA form)
  * ═════════════════════════════════════════════════════════════ */
 

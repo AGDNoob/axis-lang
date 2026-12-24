@@ -282,6 +282,36 @@ static inline bool ir_can_trap(const IRInstr *ins)
              ins->src2.imm != -1);
 }
 
+static inline bool ir_is_cmp(IROpcode op)
+{
+    return op >= IR_CMP_EQ && op <= IR_CMP_GE;
+}
+
+/* The comparison that is true when cmp is false */
+static inline IROpcode ir_cmp_opposite(IROpcode cmp)
+{
+    switch (cmp) {
+    case IR_CMP_EQ: return IR_CMP_NE;
+    case IR_CMP_NE: return IR_CMP_EQ;
+    case IR_CMP_LT: return IR_CMP_GE;
+    case IR_CMP_LE: return IR_CMP_GT;
+    case IR_CMP_GT: return IR_CMP_LE;
+    default:        return IR_CMP_LT;
+    }
+}
+
+/* The same comparison with its operands exchanged: a < b is b > a */
+static inline IROpcode ir_cmp_mirrored(IROpcode cmp)
+{
+    switch (cmp) {
+    case IR_CMP_LT: return IR_CMP_GT;
+    case IR_CMP_LE: return IR_CMP_GE;
+    case IR_CMP_GT: return IR_CMP_LT;
+    case IR_CMP_GE: return IR_CMP_LE;
+    default:        return cmp;
+    }
+}
+
 /* Constant evaluation (irfold.c) — matches the generated code exactly */
 
 /* Canonical immediate for a value of the given type (see irfold.c) */
