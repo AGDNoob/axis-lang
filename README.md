@@ -104,8 +104,8 @@ axis check program.axis --all       # + dead code + unused variable warnings
 | [Examples](code/examples/) | 30 example programs |
 | [Technical](docs/technical/) | How AXCC works internally |
 | [Benchmarks](docs/Benchmarks.md) | Performance measurements |
-| [Changelog](docs/CHANGELOG.md) | Version history, including the fixes in v1.3.1 |
-| [Release Notes](RELEASE_NOTES_v1.3.0.md) | v1.3.0 changes and design philosophy |
+| [Changelog](docs/CHANGELOG.md) | Version history |
+| [Release Notes](RELEASE_NOTES_v1.3.1.md) | v1.3.1 bug fixes and language changes |
 
 ## License
 
