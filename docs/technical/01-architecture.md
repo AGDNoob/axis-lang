@@ -49,32 +49,21 @@ Source Code (.axis)
      │
      ▼
 ┌──────────────┐
-│ IR Generator │  irgen.c (~1740 lines)
+│ IR Generator │  irgen.c (~1790 lines)
 │              │  AST → Three-address intermediate representation
 └────┬─────────┘
      │
      ▼
-┌──────────────┐
-│ SSA Builder  │  ssa.c (~1010 lines)
-│              │  IR → SSA form (dominators, φ-functions)
-└────┬─────────┘
-     │
-     ▼
 ┌──────────────────┐
-│ SSA Optimizer    │  ssa_opt.c (~1590 lines)
-│                  │  SCCP, GVN, ADCE, LICM, loop opts
+│    Optimizer     │  opt_*.c (~3570 lines): passes on flat IR
+│                  │  ssa.c (~990 lines): SSA form
+│                  │  ssa_*.c (~4230 lines): passes on SSA form
 └────┬─────────────┘
      │
      ▼
-┌──────────────┐
-│  Optimizer   │  opt_*.c (~3360 lines)
-│              │  Pre-RA optimization pipeline
-└────┬─────────┘
-     │
-     ▼
-┌──────────────────┐
-│ x64 Code Generator│  x64.c (~3060 lines)
-│                   │  IR → x86-64 machine code + relocations
+┌───────────────────┐
+│ x64 Code Generator│  x64.c (~2550 lines), regalloc.c (~890 lines), asm.c (~340 lines)
+│                   │  IR → registers → x86-64 machine code + relocations
 └────┬──────────────┘
      │
      ▼
@@ -84,7 +73,7 @@ Source Code (.axis)
 └─────────────┘
 ```
 
-Total: approximately 22,700 lines of C (24 source files, 18 headers).
+Total: approximately 26,700 lines of C (36 source files, 20 headers).
 
 ## Programs with Several Files
 
@@ -116,10 +105,14 @@ Windows opens a file no matter how its name is written. The loader compares ever
 | `semantic.c` | Multi-pass type checker and scope analyzer |
 | `irgen.c` | IR instruction generator |
 | `irfold.c` | Compile-time evaluation of IR operations |
-| `opt_*.c` | Flat-IR optimization passes and register allocation |
-| `ssa.c` | SSA construction (dominators, φ-insertion, renaming) |
-| `ssa_opt.c` | SSA-based optimizations (SCCP, GVN, ADCE, LICM) |
+| `irmem.c` | Variables of the stack frame, functions by name |
+| `opt_*.c` | Optimization passes on flat IR ([list](09-ssa-ir-architecture.md#files)) |
+| `ssa.c` | SSA form: construction and destruction |
+| `ssa_opt.c` | Order of all passes; constants, copies, equal values, unused code |
+| `ssa_*.c` | More passes on SSA form ([list](09-ssa-ir-architecture.md#files)) |
 | `x64.c` | x86-64 native code generator |
+| `regalloc.c` | Register allocation |
+| `asm.c` | Encoding of x86-64 instructions |
 | `pe.c` | Windows PE32+ executable writer |
 | `elf.c` | Linux ELF64 executable writer |
 | `axis_token.h` | Token type definitions, keyword table |
@@ -128,6 +121,8 @@ Windows opens a file no matter how its name is written. The loader compares ever
 | `axis_opt.h` | Optimizer pass declarations |
 | `axis_ssa.h` | SSA construction and optimization declarations |
 | `axis_x64.h` | x64 code generator declarations |
+| `axis_regalloc.h` | Register allocation declarations |
+| `axis_asm.h` | Instruction encoder declarations |
 | `axis_pe.h` | PE format definitions |
 | `axis_elf.h` | ELF format definitions |
 | `axis_lexer.h` | Lexer declarations |
@@ -145,11 +140,14 @@ Windows opens a file no matter how its name is written. The loader compares ever
 
 AXCC uses an arena allocator (bump-pointer allocator) with 1 MiB blocks. All AST nodes, IR instructions, and temporary strings are allocated from the arena. At the end of compilation, a single `arena_free()` releases everything.
 
-This avoids individual `malloc`/`free` calls and eliminates memory leak concerns. The allocator provides three operations:
+The optimizer uses a second arena, which is emptied after each function (`arena_reset`). So the memory it needs depends on the largest function, not on the size of the program. The IR of the finished function is copied to the first arena.
+
+This avoids most `malloc`/`free` calls and memory leaks. The most important operations are:
 
 - `arena_alloc(size)` — allocate a block of memory
 - `arena_strdup(str)` — duplicate a string into the arena
 - `arena_strndup(str, len)` — duplicate a string with length limit
+- `arena_reset()` — empty the arena, but keep its memory for the next use
 
 ## Driver (main.c)
 

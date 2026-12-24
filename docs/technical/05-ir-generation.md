@@ -18,7 +18,7 @@ Operand types (`IROperKind`):
 
 ## IR Opcodes
 
-42 opcodes organized by category:
+50 opcodes organized by category. The generator itself does not need all of them: `MULHI`, `ROL` and `CMOV` come from the optimizer, and `NOP` stands for an instruction that was removed.
 
 ### Data Movement
 
@@ -37,13 +37,15 @@ Operand types (`IROperKind`):
 | --- | --- |
 | `ADD`, `SUB`, `MUL`, `DIV`, `MOD` | Binary arithmetic |
 | `NEG` | Unary negation |
+| `MULHI` | Upper half of a 128-bit product |
 
 ### Bitwise
 
 | Opcode | Description |
 | --- | --- |
 | `BIT_AND`, `BIT_OR`, `BIT_XOR` | Bitwise logic |
-| `SHL`, `SHR` | Shift left, arithmetic shift right |
+| `SHL`, `SHR` | Shift left, shift right (arithmetic or logical, depending on the type) |
+| `ROL` | Rotate left |
 
 ### Comparison
 
@@ -51,6 +53,8 @@ Operand types (`IROperKind`):
 | --- | --- |
 | `CMP_EQ`, `CMP_NE` | Equality |
 | `CMP_LT`, `CMP_LE`, `CMP_GT`, `CMP_GE` | Relational |
+| `LOG_NOT` | Logical negation |
+| `CMOV` | Copy a value if a condition is true |
 
 Each comparison produces 0 or 1 in the destination temporary.
 
@@ -67,7 +71,7 @@ Each comparison produces 0 or 1 in the destination temporary.
 
 | Opcode | Description |
 | --- | --- |
-| `ARG` | Push function argument |
+| `ARG` | Pass an argument: its number and the value. All `ARG`s stand directly before their `CALL` |
 | `CALL` | Call function |
 | `RET` | Return with value |
 | `RET_VOID` | Return without value |
@@ -83,11 +87,11 @@ Each comparison produces 0 or 1 in the destination temporary.
 
 | Opcode | Description |
 | --- | --- |
-| `INDEX_LOAD` | Load array element |
-| `INDEX_STORE` | Store array element |
+| `INDEX_LOAD` | Load from base + index × scale + offset |
+| `INDEX_STORE` | Store to base + index × scale + offset |
 | `FIELD_LOAD` | Load field member |
 | `FIELD_STORE` | Store field member |
-| `LEA` | Load effective address |
+| `LEA` | The address of a variable, element or member |
 | `MEMCPY` | Copy memory block |
 
 ### Type Conversion
@@ -97,6 +101,13 @@ Each comparison produces 0 or 1 in the destination temporary.
 | `SEXT` | Sign-extend to larger type |
 | `ZEXT` | Zero-extend to larger type |
 | `TRUNC` | Truncate to smaller type |
+
+### Strings
+
+| Opcode | Description |
+| --- | --- |
+| `STR_CONCAT` | Join two strings |
+| `STR_EQ` | Compare two strings |
 
 ### System
 
@@ -179,11 +190,17 @@ Arguments are emitted as `ARG` instructions, then a `CALL`:
 result = foo(a, b)
 →
   t0 = LOAD_VAR a
-  ARG t0
   t1 = LOAD_VAR b
-  ARG t1
+  ARG 0, t0
+  ARG 1, t1
   t2 = CALL foo
 ```
+
+Arrays and fields are passed as an address, and the called function starts with a `MEMCPY` of them. An `update` parameter has a hidden second argument, the address where the function writes the value back before it returns. The optimizer often removes these copies ([Optimizations](08-optimizations.md)).
+
+### Scripts
+
+Top-level statements of a script become a function of their own. Everything else is the same in both modes.
 
 ### String Table
 
