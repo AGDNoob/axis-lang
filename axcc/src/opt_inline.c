@@ -35,8 +35,9 @@ static const InlineLimits inline_limits[] = {
     [OPT_Os] = {       0,  300,      0,   3000,  0 },
 };
 
-/* A call takes about this much itself, so nothing gets bigger or slower */
-#define COST_TINY 6
+/* A call and the code around it that saves registers take about this much, and
+ * one more for each argument */
+#define COST_CALL 6
 
 /* Bytes of variables that inlining may add to the frame of a function.  In a
  * recursive function they count for every level. */
@@ -367,6 +368,13 @@ static bool frame_fits(const Node *caller, const Node *callee, int frame)
     return frame + callee->fn->stack_size <= caller->fn->stack_size + allowed;
 }
 
+/* Is the program smaller afterwards?  The function itself is gone then. */
+static bool saves_code(const Node *callee)
+{
+    int64_t call = COST_CALL + callee->fn->param_count;
+    return (int64_t)callee->cost * (callee->callers - 1) <= call * callee->callers;
+}
+
 static bool worth_inlining(Inliner *in, const Node *caller, const Node *callee,
                            int size, int frame)
 {
@@ -385,7 +393,7 @@ static bool worth_inlining(Inliner *in, const Node *caller, const Node *callee,
         return false;
 
     if (callee->callers == 1 && !callee->in_cycle) return callee->cost <= max->once;
-    if (callee->cost <= COST_TINY) return true;
+    if (callee->cost <= COST_CALL || (!callee->in_cycle && saves_code(callee))) return true;
     if (callee->cost > max->small || callee->cost > in->budget) return false;
     in->budget -= callee->cost;
     return true;
