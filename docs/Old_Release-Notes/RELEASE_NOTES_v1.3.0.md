@@ -156,7 +156,7 @@ Narrowing casts produce a warning but compile successfully — the compiler trus
 
 ### Automatic Variable Aliasing
 
-> **Changed in v1.3.1:** This never worked as described, the compiler made a copy. Assignment is now documented as a copy, and `y: i32 = alias x` creates an alias. See the [guide](docs/guide/02-variables-and-types.md#assignment-and-aliasing).
+> **Changed in v1.3.1:** This never worked as described, the compiler made a copy. Assignment is now documented as a copy, and `y: i32 = alias x` creates an alias. See the [guide](../guide/02-variables-and-types.md#assignment-and-aliasing).
 
 Assigning a variable to another variable creates an alias automatically — both names share the same storage. No keyword needed.
 
