@@ -1,13 +1,8 @@
 /*
- * ssa_opt.c – SSA-based Optimization Passes for the AXIS compiler.
+ * ssa_opt.c – The order of all passes, and four of them: constants (SCCP),
+ * copies, results that are calculated twice (GVN) and unused code (ADCE).
  *
- *   Tier 2 – Scalar:   SCCP, Copy Prop, GVN, Phi Elim, ADCE
- *   Tier 3 – Loop:     LICM
- *   Tier 4 – Lowering: Instruction Scheduling
- *   Tier 6 – Final:    Peephole, Branch Relax, Scheduling
- *
- * SSA passes operate on SSAFunc (basic blocks + phis + dominator tree).
- * The final passes operate on the flat IRFunc after SSA destruction.
+ * They work on SSA form: basic blocks, phis and the dominator tree.
  */
 
 #include "axis_ssa.h"
@@ -72,7 +67,7 @@ static bool instr_dest_is_use(IROpcode op)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 2 – Sparse Conditional Constant Propagation (SCCP)
+ * Sparse Conditional Constant Propagation (SCCP)
  *
  * Uses a lattice per SSA temp: TOP → CONST → BOTTOM.
  * Propagates constants through the CFG, evaluating instructions
@@ -371,7 +366,7 @@ void ssa_sccp(SSAFunc *sf)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 2 – SSA Copy Propagation
+ * SSA Copy Propagation
  *
  * Follow chains of IR_MOV temp-to-temp copies. Replace all uses
  * of the destination with the ultimate source in the chain.
@@ -486,7 +481,7 @@ void ssa_copyprop(SSAFunc *sf)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 2 – Aggressive Dead Code Elimination (ADCE)
+ * Aggressive Dead Code Elimination (ADCE)
  *
  * Starting from essential instructions (side effects, returns,
  * branches), mark all contributing definitions as live via
@@ -643,7 +638,7 @@ void ssa_adce(SSAFunc *sf)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 2 – Global Value Numbering (GVN)
+ * Global Value Numbering (GVN)
  *
  * Hash-based value numbering: discover and eliminate redundant
  * computations that produce the same value. Dominator-scoped
@@ -885,7 +880,9 @@ void ssa_gvn(SSAFunc *sf)
  * Top-level Pipeline – ssa_optimize()
  *
  * O0:  opt_clean_jumps only (main.c does not call this)
- * O1, O2, O3, Os:  everything below; they differ in how much is inlined
+ * O1, O2, O3, Os:  everything below.  They differ in how much is inlined
+ *                  (opt_inline.c), which loops are unrolled (opt_unroll.c)
+ *                  and if the start of loops is aligned (x64.c)
  * ═════════════════════════════════════════════════════════════ */
 
 /* Find constants, equal values and simpler ways to calculate them */

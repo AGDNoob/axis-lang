@@ -4,16 +4,11 @@
  * Transforms flat three-address-code IR into SSA form with basic blocks,
  * a control-flow graph, dominator tree, phi functions, and use-def chains.
  *
- * Architecture:
- *   Tier 1 – SSA Construction  (CFG, Dominators, Phi Insertion, Renaming)
- *   Tier 2 – Scalar Opts       (SCCP, Copy Prop, GVN, Phi Elim, ADCE)
- *   Tier 3 – Loop Opts         (LICM)
- *   Tier 4 – Lowering          (Instruction Scheduling)
- *   Tier 5 – Flat-IR passes    (axis_opt.h)
- *   Tier 6 – Final             (Peephole, Branch Relaxation, Scheduling)
- *
- * The SSA pass operates between IR generation and x64 code generation:
- *   AST → IRGen → [SSA Construction → SSA Opts → SSA Destruction] → x64
+ * This runs between IR generation and x64 code generation:
+ *   AST → IRGen → inlining → for each function:
+ *         flat passes (axis_opt.h) → SSA construction → passes on SSA form
+ *         → SSA destruction → flat passes → x64
+ * ssa_optimize_func in ssa_opt.c has the order of the passes.
  */
 #ifndef AXIS_SSA_H
 #define AXIS_SSA_H
@@ -27,10 +22,10 @@
 
 typedef enum {
     OPT_O0,    /* No SSA, only opt_clean_jumps                    */
-    OPT_O1,    /* SSA, inlining and flat-IR passes                */
-    OPT_O2,    /* Same as O1 with more inlining                   */
-    OPT_O3,    /* Same as O1 with even more inlining              */
-    OPT_Os,    /* Same as O1, inlining only what saves code       */
+    OPT_O1,    /* All passes that do not make the program larger  */
+    OPT_O2,    /* More inlining, short loops become straight code */
+    OPT_O3,    /* The program may grow a lot to be a bit faster   */
+    OPT_Os,    /* As small as possible                            */
 } OptLevel;
 
 /* ═════════════════════════════════════════════════════════════
@@ -211,7 +206,7 @@ bool ssa_is_multiple(SSADefs *d, const IROper *op, int64_t c, bool is_unsigned,
                      int block);
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 2 – Scalar Optimizations (SSA form)
+ * Calculations (SSA form)
  * ═════════════════════════════════════════════════════════════ */
 
 /* Sparse Conditional Constant Propagation */
@@ -238,7 +233,7 @@ void ssa_gvn(SSAFunc *sf);
 bool ssa_reuse_loads(SSAFunc *sf);
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 3 – Loop Optimizations (SSA form)
+ * Loops (SSA form)
  * ═════════════════════════════════════════════════════════════ */
 
 typedef struct {
@@ -274,7 +269,7 @@ void ssa_licm(SSAFunc *sf);
 void ssa_reduce_steps(SSAFunc *sf);
 
 /* ═════════════════════════════════════════════════════════════
- * Tier 4 – Lowering
+ * Order (SSA form)
  * ═════════════════════════════════════════════════════════════ */
 
 /* Calculate results where they are needed, and the next value of a loop
@@ -301,8 +296,7 @@ void opt_invert_loops(IRFunc *fn, OptLevel level, Arena *arena);
 bool ssa_can_unroll(SSAFunc *sf, OptLevel level, bool again);
 bool opt_unroll_loops(IRFunc *fn, OptLevel level, bool again, Arena *arena);
 
-/* Run the complete SSA optimization pipeline on an IRProgram.
- * OptLevel decides how much is inlined. */
+/* Run the complete optimization pipeline on an IRProgram */
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose);
 
 /* The same for a script, which has to start at once: each function on its own,
