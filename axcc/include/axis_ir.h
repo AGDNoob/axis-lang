@@ -221,6 +221,14 @@ static inline bool ir_uses(const IRInstr *ins, int t)
             ir_reads_dest(ins->op));
 }
 
+/* Does the instruction run other code, which may change R10 and R11? */
+static inline bool ir_is_call(IROpcode op)
+{
+    return op == IR_CALL || op == IR_WRITE || op == IR_READ ||
+           op == IR_MEMCPY || op == IR_SYSCALL ||
+           op == IR_STR_CONCAT || op == IR_STR_EQ;
+}
+
 /* Could the instruction stop the program?  Such a division must neither be
  * removed nor run where the source would not have run it. */
 static inline bool ir_can_trap(const IRInstr *ins)
