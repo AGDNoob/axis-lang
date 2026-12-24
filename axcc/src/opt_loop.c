@@ -102,6 +102,18 @@ static void loop_invert_func(IRFunc *fn)
                 if (exit_pos >= header && exit_pos <= i) continue;
             }
 
+            /* A jump to the header from outside the loop still has to test
+             * the condition, which moves away from there. */
+            bool outside_jump = false;
+            for (int j = 0; j < fn->instr_count; j++) {
+                IROpcode op = fn->instrs[j].op;
+                if ((j < header || j > i) &&
+                    (op == IR_JMP || op == IR_JZ || op == IR_JNZ) &&
+                    fn->instrs[j].dest.label_id == target_lid)
+                    outside_jump = true;
+            }
+            if (outside_jump) continue;
+
             /* Check if exit label is directly after the back-edge JMP */
             bool need_exit_jmp = true;
             if (i + 1 < fn->instr_count && fn->instrs[i + 1].op == IR_LABEL
@@ -111,74 +123,9 @@ static void loop_invert_func(IRFunc *fn)
             int cond_len = cond_branch - cond_start + 1; /* includes the JZ/JNZ */
             if (cond_len <= 0 || cond_len > 16) continue; /* sanity limit */
 
-            /* ── Build the guard copy of condition instructions ── */
-            /* Temps defined in the condition block need fresh IDs in the guard */
-            int tremap_cap = fn->temp_count + cond_len;
-            int *temp_remap = (int *)xcalloc((size_t)tremap_cap, sizeof(int));
-            for (int k = 0; k < tremap_cap; k++) temp_remap[k] = -1;
-            for (int j = cond_start; j <= cond_branch; j++) {
-                if (fn->instrs[j].dest.kind == OPER_TEMP) {
-                    int tid = fn->instrs[j].dest.temp_id;
-                    if (tid >= 0 && tid < tremap_cap && temp_remap[tid] < 0)
-                        temp_remap[tid] = fn->temp_count++;
-                }
-            }
-
-            IRInstr *guard = (IRInstr *)xmalloc((size_t)cond_len * sizeof(IRInstr));
-            for (int j = 0; j < cond_len; j++) {
-                guard[j] = fn->instrs[cond_start + j];
-                /* Remap temps */
-                if (guard[j].dest.kind == OPER_TEMP) {
-                    int tid = guard[j].dest.temp_id;
-                    if (tid >= 0 && tid < tremap_cap && temp_remap[tid] >= 0)
-                        guard[j].dest.temp_id = temp_remap[tid];
-                }
-                if (guard[j].src1.kind == OPER_TEMP) {
-                    int tid = guard[j].src1.temp_id;
-                    if (tid >= 0 && tid < tremap_cap && temp_remap[tid] >= 0)
-                        guard[j].src1.temp_id = temp_remap[tid];
-                }
-                if (guard[j].src2.kind == OPER_TEMP) {
-                    int tid = guard[j].src2.temp_id;
-                    if (tid >= 0 && tid < tremap_cap && temp_remap[tid] >= 0)
-                        guard[j].src2.temp_id = temp_remap[tid];
-                }
-            }
-            /* ── Bridge MOVs: seed original temps for first iteration ──
-             * When the condition block defines a temp that the body uses,
-             * the guard peels a renamed copy.  On the first iteration the
-             * original temp is undefined → emit MOV orig ← guard_copy. */
             int body_start = cond_branch + 1;
             int body_end   = i - 1;
             int body_len   = body_end - body_start + 1;
-
-            struct { int orig, guard, sz; } li_bridge[16];
-            int li_bridge_n = 0;
-
-            for (int j = cond_start; j <= cond_branch
-                                  && li_bridge_n < 16; j++) {
-                if (fn->instrs[j].dest.kind != OPER_TEMP) continue;
-                int tid = fn->instrs[j].dest.temp_id;
-                if (tid < 0 || tid >= tremap_cap || temp_remap[tid] < 0)
-                    continue;
-                bool used = false;
-                for (int k = body_start; k <= body_end && !used; k++) {
-                    if (fn->instrs[k].src1.kind == OPER_TEMP
-                        && fn->instrs[k].src1.temp_id == tid)
-                        used = true;
-                    if (fn->instrs[k].src2.kind == OPER_TEMP
-                        && fn->instrs[k].src2.temp_id == tid)
-                        used = true;
-                }
-                if (used) {
-                    li_bridge[li_bridge_n].orig  = tid;
-                    li_bridge[li_bridge_n].guard = temp_remap[tid];
-                    li_bridge[li_bridge_n].sz    = fn->instrs[j].dest.size;
-                    li_bridge_n++;
-                }
-            }
-
-            free(temp_remap);
 
             /* Check for inner jumps to header (continue/skip) */
             bool has_inner_continue = false;
@@ -202,11 +149,13 @@ static void loop_invert_func(IRFunc *fn)
 
             /* ── Reassemble instruction stream ──
              * Original: [pre] LABEL_top [cond] JZ/JNZ_exit [body] JMP_top [...]
-             * New:      [pre] [guard] [bridge] LABEL_top [body] [bottom_cond] inv_branch_top [jmp_exit?] [...]
+             * New:      [pre] [cond] JZ/JNZ_exit LABEL_top [body] [bottom_cond] inv_branch_top [jmp_exit?] [...]
+             *
+             * Both copies of the condition set the same temps, because the
+             * body and the code after the loop may use them.
              */
 
             int new_count = fn->instr_count + cond_len - 1
-                            + li_bridge_n
                             + (need_exit_jmp ? 1 : 0)
                             + (has_inner_continue ? 1 : 0);
 
@@ -218,22 +167,10 @@ static void loop_invert_func(IRFunc *fn)
             for (int j = 0; j < header; j++)
                 out[nc++] = fn->instrs[j];
 
-            /* [guard]: duplicated condition with fresh temps */
-            memcpy(&out[nc], guard, (size_t)cond_len * sizeof(IRInstr));
+            /* [guard]: the condition before the first iteration */
+            memcpy(&out[nc], &fn->instrs[cond_start],
+                   (size_t)cond_len * sizeof(IRInstr));
             nc += cond_len;
-
-            /* [bridge MOVs]: seed original temps from guard copies */
-            for (int b = 0; b < li_bridge_n; b++) {
-                memset(&out[nc], 0, sizeof(IRInstr));
-                out[nc].op           = IR_MOV;
-                out[nc].dest.kind    = OPER_TEMP;
-                out[nc].dest.temp_id = li_bridge[b].orig;
-                out[nc].dest.size    = li_bridge[b].sz;
-                out[nc].src1.kind    = OPER_TEMP;
-                out[nc].src1.temp_id = li_bridge[b].guard;
-                out[nc].src1.size    = li_bridge[b].sz;
-                nc++;
-            }
 
             /* LABEL_top (header label, kept) */
             out[nc++] = fn->instrs[header];
@@ -282,7 +219,6 @@ static void loop_invert_func(IRFunc *fn)
             for (int j = i + 1; j < fn->instr_count; j++)
                 out[nc++] = fn->instrs[j];
 
-            free(guard);
             free(bottom);
             /* Note: fn->instrs may be arena-allocated, so don't free it.
              * The arena will reclaim the memory at program exit. */
