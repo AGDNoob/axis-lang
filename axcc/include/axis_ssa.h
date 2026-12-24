@@ -182,7 +182,8 @@ typedef struct {
 
     /* State of a running query */
     int            steps;
-    int            assumed[4];
+    int            assumed[4];   /* phis for which a range is assumed  */
+    int64_t        most[4];      /* ... from 0 to this                 */
     int            assumed_count;
 } SSADefs;
 

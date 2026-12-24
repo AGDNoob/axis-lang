@@ -1,0 +1,161 @@
+// INPUT: 1
+// OUTPUT: -246729
+// OUTPUT: 536910545
+// OUTPUT: 0
+// OUTPUT: 319
+// OUTPUT: 422965514
+// OUTPUT: 0
+// OUTPUT: 93524
+// OUTPUT: 0
+// OUTPUT: -867532405
+// OUTPUT: -7
+// OUTPUT: 792026752
+// OUTPUT: -536875796
+// OUTPUT: 3676031
+// OUTPUT: -202437712
+// OUTPUT: 2073436123
+// OUTPUT: -663911572
+// OUTPUT: 49266
+mode compile
+
+// What the compiler knows about the values of loop counters: divisions of
+// numbers that are never negative, and constants in indices
+func up(first: i32, last: i32, step: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = first
+    while i < last:
+        sum = sum * 3 + i / 4 + i % 8 + (i >> 1)
+        i += step
+    return sum
+
+func from_zero(n: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = 0
+    while i < n:
+        sum = sum * 3 + i / 4 + i % 8 + i / 10
+        i += 3
+    return sum
+
+// Goes below zero before the loop ends
+func down(n: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = n
+    while i > -20:
+        sum = sum * 3 + i / 4 + i % 8
+        i -= 7
+    return sum
+
+func down_to_zero(n: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = n
+    while i >= 0:
+        sum = sum * 3 + i / 4 + i % 8
+        i -= 1
+    return sum * 100 + i / 4 + i % 8
+
+// The counter becomes negative because it does not fit any more
+func wraps(n: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = 0
+    count: i32 = 0
+    while count < n:
+        sum = sum * 3 + i / 4 + i % 8
+        i += 700000000
+        count += 1
+    return sum
+
+func wraps_at_the_end(first: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = first
+    while i > 0:
+        sum = sum * 3 + i / 4 + i % 8
+        i += 1
+    return sum + i / 4
+
+func not_equal(n: i32) -> i32:
+    sum: i32 = 0
+    i: i32 = 0
+    back: i32 = -5
+    while i != n:
+        sum = sum * 3 + i / 4 + i % 8
+        i += 1
+        when i == 3:
+            i = back
+            back = 4
+    return sum
+
+func neighbours(n: i32) -> i32:
+    a: (i32; 12)
+    b: (u8; 12)
+    i: i32 = 0
+    while i < 12:
+        a[i] = i * i - 5
+        b[i] = 7
+        i += 1
+    i = 0
+    while i < 11:
+        a[i] = a[i + 1] - a[i]
+        i += 1
+    i = 1
+    while i < 11:
+        b[i + 1] = b[i - 1] + b[i]
+        i += 1
+    sum: i32 = 0
+    i = 11
+    while i > 1:
+        x: i32 = copy b[i - 2] as i32
+        sum = sum * 3 + a[i] + a[i - 2] + x
+        i -= n
+    // Only the whole index is not negative
+    i = -7
+    while i < 5:
+        sum = sum * 5 + a[i + 7]
+        i += 1
+    i = 14
+    while i > 2:
+        sum = sum * 5 - a[i - 3]
+        a[i - 3] = i
+        i -= 1
+    return sum
+
+func rows(n: i32) -> i32:
+    a: ((i32; 6); 5)
+    i: i32 = 0
+    j: i32 = 0
+    while i < 5:
+        j = 0
+        while j < 6:
+            a[i][j] = i * 7 + j * j
+            j += 1
+        i += 1
+    sum: i32 = 0
+    i = 0
+    while i < 4:
+        j = 0
+        while j < 5:
+            sum = sum * 3 + a[i + 1][j] * 2 - a[i][j + 1]
+            a[i + 1][j + 1] = sum & 63
+            j += n
+        i += 1
+    return sum
+
+func main() -> i32:
+    one: i32 = input()
+    writeln(up(0 - 30 * one, 30 * one, 7))
+    writeln(up(-2147483647 - one, -2147483000, 100 * one))
+    writeln(up(5 * one, 5 * one, 1))
+    writeln(up(-1, 200, 90 * one))
+    writeln(from_zero(100 * one))
+    writeln(from_zero(0 - one))
+    writeln(down(40 * one))
+    writeln(down(-25 * one))
+    writeln(down_to_zero(17 * one))
+    writeln(down_to_zero(-6 * one))
+    writeln(wraps(12 * one))
+    writeln(wraps_at_the_end(2147483640 * one))
+    writeln(not_equal(9 * one))
+    writeln(neighbours(one))
+    writeln(neighbours(one * 2))
+    writeln(rows(one))
+    writeln(rows(one * 4))
+    return 0

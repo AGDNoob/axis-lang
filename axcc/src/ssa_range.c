@@ -76,16 +76,14 @@ void ssa_defs_set(SSADefs *d, int temp, const IRInstr *ins)
  * Conditions
  * ═════════════════════════════════════════════════════════════ */
 
-/* Which comparison decided that block b runs instead of another one?
- * Returns false if there is none. */
-static bool entry_condition(const SSADefs *d, int b, IRInstr *cmp, bool *is_true)
+/* Which comparison decided that block b runs after block 'from' instead of
+ * another one?  Returns false if there is none. */
+static bool edge_condition(const SSADefs *d, int from, int b, IRInstr *cmp, bool *is_true)
 {
-    const SSABlock *blk = &d->sf->blocks[b];
-    if (b == 0 || blk->pred_count != 1) return false;
-    const SSABlock *pred = &d->sf->blocks[blk->preds[0]];
-    const IRInstr *jump = &d->branch[blk->preds[0]];
+    const SSABlock *pred = &d->sf->blocks[from];
+    const IRInstr  *jump = &d->branch[from];
     if ((jump->op != IR_JZ && jump->op != IR_JNZ) || pred->succ_count != 2 ||
-        jump->src1.kind != OPER_TEMP)
+        pred->succs[0] == pred->succs[1] || jump->src1.kind != OPER_TEMP)
         return false;
 
     *is_true = (jump->op == IR_JNZ) == (pred->succs[0] == b);
@@ -95,6 +93,13 @@ static bool entry_condition(const SSADefs *d, int b, IRInstr *cmp, bool *is_true
         *is_true = !*is_true;
     }
     return ir_is_cmp(cmp->op);
+}
+
+/* The same for a block that can only be reached in one way */
+static bool entry_condition(const SSADefs *d, int b, IRInstr *cmp, bool *is_true)
+{
+    const SSABlock *blk = &d->sf->blocks[b];
+    return b != 0 && blk->pred_count == 1 && edge_condition(d, blk->preds[0], b, cmp, is_true);
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -237,6 +242,7 @@ static SSARange range_extend(SSARange x, int n, bool sign, bool wide)
 }
 
 static SSARange oper_range(SSADefs *d, const IROper *op, int block);
+static void narrow(SSARange *r, int temp, bool wide, const IRInstr *cmp, bool is_true);
 
 /* What the instruction that sets a temp can compute */
 static SSARange def_range(SSADefs *d, const IRInstr *ins, bool wide, int block)
@@ -290,30 +296,48 @@ static SSARange def_range(SSADefs *d, const IRInstr *ins, bool wide, int block)
     }
 }
 
-/* What the paths into a block can bring.  Counters of loops depend on
- * themselves.  For them, assume that they never were negative before: if they
- * do not become negative then, they never are. */
-static SSARange phi_range(SSADefs *d, int temp, bool wide)
+/* What the paths into a block can bring, if the temp of the phi itself was
+ * always from 0 to 'most' before */
+static SSARange join_args(SSADefs *d, int temp, int64_t most, bool wide)
 {
-    SSARange full = full_range(wide);
+    SSARange full = full_range(wide), r = { full.hi, full.lo };
     const SSAPhi *phi = d->phi[temp];
-    for (int i = 0; i < d->assumed_count; i++)
-        if (d->assumed[i] == temp) return (SSARange){ 0, full.hi };
-    if (d->assumed_count == (int)AXIS_ARRAY_LEN(d->assumed) ||
-        d->sf->def_block[temp] == 0)
-        return full;
-
-    d->assumed[d->assumed_count++] = temp;
-    SSARange r = { full.hi, full.lo };
-    for (int a = 0; a < phi->arg_count && r.lo >= 0; a++) {
+    d->assumed[d->assumed_count] = temp;
+    d->most[d->assumed_count++]  = most;
+    for (int a = 0; a < phi->arg_count; a++) {
         if (phi->args[a] < 0) continue;     /* never comes this way */
         IROper arg = { .kind = OPER_TEMP, .size = wide ? 8 : 4,
                        .temp_id = phi->args[a] };
         SSARange x = oper_range(d, &arg, phi->arg_blocks[a]);
+        IRInstr  cmp;
+        bool     is_true;
+        if (edge_condition(d, phi->arg_blocks[a], d->sf->def_block[temp], &cmp, &is_true))
+            narrow(&x, phi->args[a], wide, &cmp, is_true);
         r.lo = AXIS_MIN(r.lo, x.lo);
         r.hi = AXIS_MAX(r.hi, x.hi);
     }
     d->assumed_count--;
+    return r;
+}
+
+/* Counters of loops depend on themselves.  For them, assume that they never were
+ * negative or above a limit before: if they do not get there then, they never
+ * do.  The limit is what the condition of the loop allows. */
+static SSARange phi_range(SSADefs *d, int temp, bool wide)
+{
+    SSARange full = full_range(wide);
+    for (int i = 0; i < d->assumed_count; i++)
+        if (d->assumed[i] == temp) return (SSARange){ 0, d->most[i] };
+    if (d->assumed_count == (int)AXIS_ARRAY_LEN(d->assumed) ||
+        d->sf->def_block[temp] == 0)
+        return full;
+
+    SSARange r = join_args(d, temp, full.hi, wide);
+    if (r.lo < 0 && r.hi >= 0 && r.hi < full.hi) {
+        int64_t most = r.hi;
+        r = join_args(d, temp, most, wide);
+        if (r.hi > most) return full;
+    }
     return r.lo >= 0 && r.lo <= r.hi ? r : full;
 }
 
@@ -346,6 +370,21 @@ static bool is_temp(const IROper *op, int temp)
     return op->kind == OPER_TEMP && op->temp_id == temp;
 }
 
+/* Narrow r, the range of temp, down with a condition */
+static void narrow(SSARange *r, int temp, bool wide, const IRInstr *cmp, bool is_true)
+{
+    if ((cmp->src1.size > 4) != wide) return;
+    IROper    x = cmp->src1, y = cmp->src2;
+    IROpcode op = is_true ? cmp->op : ir_cmp_opposite(cmp->op);
+    if (is_temp(&y, temp)) {
+        IROper t = x; x = y; y = t;
+        op = ir_cmp_mirrored(op);
+    }
+    if (!is_temp(&x, temp) || is_temp(&y, temp)) return;
+    SSARange other = y.kind == OPER_IMM ? (SSARange){ y.imm, y.imm } : full_range(wide);
+    apply_condition(r, op, cmp->extra != 0, other);
+}
+
 /* Narrow r down with the conditions that lead to block */
 static void apply_conditions(SSADefs *d, SSARange *r, int temp, bool wide, int block)
 {
@@ -354,19 +393,7 @@ static void apply_conditions(SSADefs *d, SSARange *r, int temp, bool wide, int b
          b = d->sf->blocks[b].idom, n++) {
         IRInstr cmp;
         bool is_true;
-        if (!entry_condition(d, b, &cmp, &is_true) ||
-            (cmp.src1.size > 4) != wide)
-            continue;
-        IROpcode op = is_true ? cmp.op : ir_cmp_opposite(cmp.op);
-        if (is_temp(&cmp.src2, temp)) {
-            IROper t = cmp.src1; cmp.src1 = cmp.src2; cmp.src2 = t;
-            op = ir_cmp_mirrored(op);
-        }
-        if (!is_temp(&cmp.src1, temp) || is_temp(&cmp.src2, temp)) continue;
-
-        SSARange other = cmp.src2.kind == OPER_IMM
-                       ? (SSARange){ cmp.src2.imm, cmp.src2.imm } : full_range(wide);
-        apply_condition(r, op, cmp.extra != 0, other);
+        if (entry_condition(d, b, &cmp, &is_true)) narrow(r, temp, wide, &cmp, is_true);
     }
 }
 
