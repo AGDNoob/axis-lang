@@ -30,7 +30,9 @@ Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimi
 
 ### Removed
 
-- Optimizer passes that changed program behaviour: scalar replacement, switch lowering, min/max/abs detection, tail merging, flat-IR LICM, loop unrolling, loop rotation, induction variable simplification and elimination, loop strength reduction, register promotion, address mode selection, live range splitting, NOP alignment. The benchmarks run at the same speed without them
+- Optimizer passes that changed program behaviour: scalar replacement, switch lowering, min/max/abs detection, tail merging, flat-IR LICM, loop unrolling, register promotion, induction variable strength reduction and elimination
+- Optimizer passes that did nothing or repeated other passes: SSA induction variable simplification, SSA loop strength reduction, SSA loop unrolling, loop rotation, address mode selection, live range splitting, NOP alignment
+- The benchmarks run at the same speed without them
 
 ### Fixed
 
@@ -46,6 +48,7 @@ Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimi
 - **Code generator**: values in registers were lost during calls and string operations, and with more values than registers
 - **Compiler**: no longer hangs on functions that only call each other, and no longer crashes on tail calls in large functions
 - **Build**: files are rebuilt when a header changes
+- **Build**: the prebuilt Linux compiler `axcc/axis` crashed on start, because git changed its line endings
 
 ---
 

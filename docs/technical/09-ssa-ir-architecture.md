@@ -1,6 +1,6 @@
 ﻿# SSA-Based IR Optimization Architecture
 
-AXCC implements a 6-tier SSA-based optimization pipeline (`ssa.c` ~1010 LOC, `ssa_opt.c` ~1600 LOC). It has 27 passes. Version 1.3.0 had 34, but seven of them changed what programs do and were removed in v1.3.1. The goal: beat GCC `-O3` and LLVM `-O3` on every benchmark — with zero external dependencies.
+AXCC implements a 6-tier SSA-based optimization pipeline (`ssa.c` ~1010 LOC, `ssa_opt.c` ~1600 LOC). It has 27 passes. Version 1.3.0 listed 34, but seven of them were empty or repeated other passes and were removed in v1.3.1. The goal: beat GCC `-O3` and LLVM `-O3` on every benchmark — with zero external dependencies.
 
 ## Why AXIS Wins
 
