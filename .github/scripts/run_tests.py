@@ -9,7 +9,7 @@ system it is started on.  What a test expects is in the comments at the top:
     // EXPECT: 7         exit code (0 if missing)
     // INPUT: some text  one line of standard input, can be repeated
     // OUTPUT: 42        one line of standard output, can be repeated
-    // ERROR: some text  the program must not compile, with this in the message
+    // ERROR: some text  "axis build" and "axis check" must fail with this message
 
 The output is only checked if there is at least one OUTPUT line.  Programs
 with "mode script" are started with "axis run", all others are built first.
@@ -73,6 +73,8 @@ def run_test(axis, work, test, level):
     else:
         code, _, err = run([axis, "build", test.path, "-o", base + EXE, "-" + level])
         if test.error is not None:
+            if code == 1 and test.error in err:
+                code, _, err = run([axis, "check", test.path])
             if code == 1 and test.error in err:
                 return None
             return f"expected the error '{test.error}', got ({code}): {err.strip()[:300]}"
