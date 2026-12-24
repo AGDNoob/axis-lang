@@ -16,6 +16,9 @@
  * or NULL, then *error says why. */
 char *file_read(Arena *arena, FILE *f, size_t *len, const char **error);
 
+/* Length of the folder in front of the file name, with the separator */
+size_t path_folder_len(const char *path);
+
 /* Two paths lead to the same file if they have the same FileId. */
 typedef struct { uint64_t device, number; } FileId;
 

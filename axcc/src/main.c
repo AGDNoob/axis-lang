@@ -257,13 +257,22 @@ static void ensure_cache_dir(const char *input_path) {
 /* ═════════════════════════════════════════════════════════════
  * Build cache path for a given input file
  *
- * e.g. "examples/hello.axis" → "examples/__axcache__/hello-1.3.1.exe"
+ * e.g. "examples/hello.axis" → "examples/__axcache__/hello-1.3.1.exe",
+ * and next to it "hello-1.3.1.sources", see write_source_list().
  *
  * The version is part of the name, so that a new compiler does not run
  * programs that an old one has built.
  * ═════════════════════════════════════════════════════════════ */
 
-static void build_cache_path(const char *input_path, char *out, size_t out_size) {
+/* Cache always uses the host OS format */
+#ifdef _WIN32
+#define CACHE_EXE_EXT ".exe"
+#else
+#define CACHE_EXE_EXT ""
+#endif
+
+static void build_cache_path(const char *input_path, const char *cache_ext,
+                             char *out, size_t out_size) {
     /* Extract directory and basename */
     const char *last_sep = strrchr(input_path, PATH_SEP);
 #ifdef _WIN32
@@ -278,13 +287,6 @@ static void build_cache_path(const char *input_path, char *out, size_t out_size)
     const char *dot = strrchr(basename, '.');
     size_t name_len = dot ? (size_t)(dot - basename) : strlen(basename);
 
-    /* Cache always uses the host OS format */
-    const char *cache_ext;
-#ifdef _WIN32
-    cache_ext = ".exe";
-#else
-    cache_ext = "";
-#endif
     int n;
     if (prefix_len > 0) {
         n = snprintf(out, out_size, "%.*s__axcache__%c%.*s-" AXIS_VERSION_STR "%s",
@@ -299,16 +301,86 @@ static void build_cache_path(const char *input_path, char *out, size_t out_size)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Check if cache is fresh (cached exe newer than source file)
+ * Which source files is a cached program made of?
+ *
+ * The list has a line for the main file and for every file that is imported:
+ *
+ *   <size> <hash of the text> <path from the folder of the main file>
+ *
+ * and "end" in the last line.  The cached program is only used if all these
+ * files still have the same text.
  * ═════════════════════════════════════════════════════════════ */
 
-static bool cache_is_fresh(const char *source_path, const char *cache_path) {
-    struct stat src_st, cache_st;
-    if (stat(source_path, &src_st) != 0) return false;
-    if (stat(cache_path, &cache_st) != 0) return false;
-    /* Times are in seconds: if they are equal, the source may have been
-     * changed after the cached program was built. */
-    return cache_st.st_mtime > src_st.st_mtime;
+static uint64_t hash_text(const char *text, size_t len) {     /* FNV-1a */
+    uint64_t hash = 0xcbf29ce484222325u;
+    for (size_t i = 0; i < len; i++)
+        hash = (hash ^ (unsigned char)text[i]) * 0x100000001b3u;
+    return hash;
+}
+
+static void write_source_list(const char *list_path, const Modules *modules) {
+    FILE *f = fopen(list_path, "wb");
+    if (!f) return;     /* then the script is compiled again next time */
+
+    size_t folder_len = path_folder_len(modules->first->file.path);
+    for (const Module *m = modules->first; m; m = m->next)
+        fprintf(f, "%llu %016llx %s\n", (unsigned long long)m->text_len,
+                (unsigned long long)hash_text(m->file.text, m->text_len),
+                m->file.path + folder_len);
+    fprintf(f, "end\n");
+    fclose(f);
+}
+
+/* line is a line of the list, without the line break */
+static bool source_is_unchanged(const char *input_path, const char *line,
+                                bool is_main) {
+    unsigned long long len, hash;
+    int at = 0;
+    if (sscanf(line, "%llu %llx%n", &len, &hash, &at) != 2 || line[at] != ' ')
+        return false;
+    const char *name       = line + at + 1;
+    size_t      folder_len = path_folder_len(input_path);
+    if (is_main && strcmp(name, input_path + folder_len) != 0) return false;
+
+    Arena arena;
+    arena_init(&arena);
+    size_t size = folder_len + strlen(name) + 1, text_len = 0;
+    char  *path = arena_alloc(&arena, size);
+    snprintf(path, size, "%.*s%s", (int)folder_len, input_path, name);
+
+    bool  same = false;
+    FILE *f    = fopen(path, "rb");
+    if (f) {
+        const char *error;
+        const char *text = file_read(&arena, f, &text_len, &error);
+        same = text && text_len == len && hash_text(text, text_len) == hash;
+        fclose(f);
+    }
+    arena_free(&arena);
+    return same;
+}
+
+static bool cache_is_fresh(const char *input_path, const char *exe_path,
+                           const char *list_path) {
+    struct stat st;
+    if (stat(exe_path, &st) != 0) return false;
+    FILE *f = fopen(list_path, "rb");
+    if (!f) return false;
+
+    bool is_complete = false;
+    char line[4096];
+    for (int count = 0; fgets(line, sizeof(line), f); count++) {
+        char *end = strchr(line, '\n');
+        if (!end) break;
+        *end = '\0';
+        if (strcmp(line, "end") == 0) {
+            is_complete = count > 0;
+            break;
+        }
+        if (!source_is_unchanged(input_path, line, count == 0)) break;
+    }
+    fclose(f);
+    return is_complete;
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -362,11 +434,12 @@ static void axis_cleanup(void)
 
 /* ═════════════════════════════════════════════════════════════
  * Compile pipeline (shared by run + build)
+ * list_path: where to write the list of source files, or NULL
  * Returns 0 on success, nonzero on error.
  * ═════════════════════════════════════════════════════════════ */
 
 static int compile_to_exe(const char *input_path, const char *output_path,
-                          const Options *opts) {
+                          const char *list_path, const Options *opts) {
 
     /* ── Arena ──────────────────────────────────────────── */
     Arena arena;
@@ -543,6 +616,8 @@ static int compile_to_exe(const char *input_path, const char *output_path,
         elf_free(&elf);
     }
 
+    if (list_path) write_source_list(list_path, &modules);
+
     /* ── Cleanup ────────────────────────────────────────── */
     axis_cleanup();
 
@@ -555,12 +630,14 @@ static int compile_to_exe(const char *input_path, const char *output_path,
 
 static int run_script(const Options *opts)
 {
-    char cache_path[1024];
-    build_cache_path(opts->input_file, cache_path, sizeof(cache_path));
+    char cache_path[1024], list_path[1024];
+    build_cache_path(opts->input_file, CACHE_EXE_EXT, cache_path, sizeof(cache_path));
+    build_cache_path(opts->input_file, ".sources", list_path, sizeof(list_path));
 
-    if (!cache_is_fresh(opts->input_file, cache_path)) {
+    if (!cache_is_fresh(opts->input_file, cache_path, list_path)) {
         ensure_cache_dir(opts->input_file);
-        int rc = compile_to_exe(opts->input_file, cache_path, opts);
+        remove(list_path);      /* it does not belong to the new program */
+        int rc = compile_to_exe(opts->input_file, cache_path, list_path, opts);
         if (rc != 0) return rc;
     } else if (opts->verbose) {
         fprintf(stderr, "[axis] cache hit: '%s'\n", cache_path);
@@ -751,7 +828,7 @@ int main(int argc, char **argv) {
             default_output_path(opts.input_file, opts.format, out_path, sizeof(out_path));
         }
 
-        int rc = compile_to_exe(opts.input_file, out_path, &opts);
+        int rc = compile_to_exe(opts.input_file, out_path, NULL, &opts);
         if (rc == 0) {
             fprintf(stderr, "%s -> %s\n", opts.input_file, out_path);
         }
@@ -799,7 +876,7 @@ int main(int argc, char **argv) {
                 }
             }
 
-            int rc = compile_to_exe(opts.input_file, out_path, &opts);
+            int rc = compile_to_exe(opts.input_file, out_path, NULL, &opts);
             if (rc == 0) {
                 fprintf(stderr, "%s -> %s\n", opts.input_file, out_path);
             }

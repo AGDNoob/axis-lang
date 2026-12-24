@@ -44,6 +44,17 @@ char *file_read(Arena *arena, FILE *f, size_t *len, const char **error)
     return text;
 }
 
+size_t path_folder_len(const char *path)
+{
+    size_t len = strlen(path);
+#ifdef _WIN32
+    while (len > 0 && !strchr("/\\:", path[len - 1])) len--;
+#else
+    while (len > 0 && path[len - 1] != '/') len--;
+#endif
+    return len;
+}
+
 bool file_id(const char *path, FileId *id)
 {
 #ifdef _WIN32

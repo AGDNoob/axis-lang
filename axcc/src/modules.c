@@ -70,13 +70,7 @@ static char *join(Arena *a, const char *first, ...)
 /* The folder of a path with the separator at the end, "" if there is none */
 static char *folder_of(Arena *a, const char *path)
 {
-    size_t len = strlen(path);
-#ifdef _WIN32
-    while (len > 0 && !strchr("/\\:", path[len - 1])) len--;
-#else
-    while (len > 0 && path[len - 1] != '/') len--;
-#endif
-    return arena_strndup(a, path, len);
+    return arena_strndup(a, path, path_folder_len(path));
 }
 
 /* ═════════════════════════════════════════════════════════════
