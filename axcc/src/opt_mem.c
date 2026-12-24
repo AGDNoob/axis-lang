@@ -342,136 +342,110 @@ void opt_peephole(IRProgram *ir)
 /* ═════════════════════════════════════════════════════════════
  * Copy Propagation
  *
- * When a temp has exactly one definition, and that definition is
- * a MOV from another single-definition temp, replace all uses of
- * the destination with the source and eliminate the MOV.
+ * If a temp is only ever set by one MOV from another temp that is also set
+ * once, use the source in its place and drop the MOV.
  * ═════════════════════════════════════════════════════════════ */
+
+static bool replace_copy(IROper *op, const int *root)
+{
+    if (op->kind != OPER_TEMP || root[op->temp_id] == op->temp_id) return false;
+    op->temp_id = root[op->temp_id];
+    return true;
+}
+
+static bool replace_copies(IRFunc *fn)
+{
+    int  tc   = fn->temp_count;
+    int *defs = opt_count_defs(fn);
+    int *root = (int *)xmalloc((size_t)tc * sizeof(int));
+
+    for (int t = 0; t < tc; t++) root[t] = t;
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_MOV && ins->dest.kind == OPER_TEMP &&
+            ins->src1.kind == OPER_TEMP && defs[ins->dest.temp_id] == 1 &&
+            defs[ins->src1.temp_id] == 1)
+            root[ins->dest.temp_id] = ins->src1.temp_id;
+    }
+    /* Follow chains of copies */
+    for (int t = 0; t < tc; t++)
+        for (int hops = 0; root[t] != root[root[t]] && hops < tc; hops++)
+            root[t] = root[root[t]];
+
+    bool changed = false;
+    for (int i = 0; i < fn->instr_count; i++) {
+        IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_NOP) continue;
+        if (ins->op == IR_MOV && ins->dest.kind == OPER_TEMP &&
+            root[ins->dest.temp_id] != ins->dest.temp_id) {
+            ins->op = IR_NOP;
+            changed = true;
+            continue;
+        }
+        changed |= replace_copy(&ins->src1, root);
+        changed |= replace_copy(&ins->src2, root);
+        if (ir_reads_dest(ins->op)) changed |= replace_copy(&ins->dest, root);
+    }
+
+    free(defs);
+    free(root);
+    return changed;
+}
+
+/* t2 = ...; t1 = t2  becomes  t1 = ...  if t2 is used for nothing else and
+ * both are in one basic block with no use of t1 in between.  This is what
+ * the counter of a loop looks like after SSA. */
+static void merge_copy(IRFunc *fn, int mov, int *defs, int *uses)
+{
+    int dest = fn->instrs[mov].dest.temp_id, src = fn->instrs[mov].src1.temp_id;
+    if (dest == src || defs[src] != 1) return;
+
+    int seen = 1;       /* uses of src found so far; the MOV is one */
+    for (int i = mov - 1; i >= 0; i--) {
+        IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_NOP) continue;
+        if (ir_defines(ins, src)) {
+            if (seen != uses[src] || ins->op == IR_CMOV) return;
+            for (int k = i + 1; k < mov; k++) {
+                IRInstr *user = &fn->instrs[k];
+                if (user->src1.kind == OPER_TEMP && user->src1.temp_id == src)
+                    user->src1.temp_id = dest;
+                if (user->src2.kind == OPER_TEMP && user->src2.temp_id == src)
+                    user->src2.temp_id = dest;
+                if (user->dest.kind == OPER_TEMP && user->dest.temp_id == src)
+                    user->dest.temp_id = dest;
+            }
+            ins->dest.temp_id = dest;
+            fn->instrs[mov].op = IR_NOP;
+            uses[dest] += uses[src] - 1;
+            uses[src] = defs[src] = 0;
+            return;
+        }
+        if (ins->op == IR_LABEL || ins->op == IR_JMP || ins->op == IR_JZ ||
+            ins->op == IR_JNZ || ins->op == IR_RET || ins->op == IR_RET_VOID)
+            return;
+        if (ir_uses(ins, dest) || ir_defines(ins, dest)) return;
+        if (ins->src1.kind == OPER_TEMP && ins->src1.temp_id == src) seen++;
+        if (ins->src2.kind == OPER_TEMP && ins->src2.temp_id == src) seen++;
+        if (ins->dest.kind == OPER_TEMP && ins->dest.temp_id == src) seen++;
+    }
+}
 
 static void copyprop_func(IRFunc *fn)
 {
-    int tc = fn->temp_count;
-    if (tc <= 0) return;
+    if (fn->temp_count <= 0 || fn->instr_count == 0) return;
 
-    bool changed = true;
-    int cp_iter = 0;
-    while (changed && cp_iter++ < 100) {
-        changed = false;
+    replace_copies(fn);
 
-        /* Count definitions per temp and track MOV-from-temp sources */
-        int *def_count = (int *)xcalloc((size_t)tc, sizeof(int));
-        int *mov_src   = (int *)xmalloc((size_t)tc * sizeof(int));
-        for (int i = 0; i < tc; i++) mov_src[i] = -1;
-
-        for (int i = 0; i < fn->instr_count; i++) {
-            IRInstr *ins = &fn->instrs[i];
-            if (ins->dest.kind == OPER_TEMP) {
-                int id = ins->dest.temp_id;
-                if (id >= 0 && id < tc) {
-                    def_count[id]++;
-                    if (ins->op == IR_MOV && ins->src1.kind == OPER_TEMP &&
-                        ins->src1.temp_id >= 0 && ins->src1.temp_id < tc)
-                        mov_src[id] = ins->src1.temp_id;
-                    else
-                        mov_src[id] = -1;
-                }
-            }
-        }
-
-        for (int t = 0; t < tc; t++) {
-            if (def_count[t] != 1 || mov_src[t] < 0) continue;
-            int src = mov_src[t];
-            if (def_count[src] != 1) continue;
-
-            /* Replace all uses of t with src */
-            for (int i = 0; i < fn->instr_count; i++) {
-                IRInstr *ins = &fn->instrs[i];
-                /* Skip the defining MOV itself */
-                if (ins->op == IR_MOV && ins->dest.kind == OPER_TEMP &&
-                    ins->dest.temp_id == t)
-                    continue;
-                if (ins->src1.kind == OPER_TEMP && ins->src1.temp_id == t) {
-                    ins->src1.temp_id = src;
-                    changed = true;
-                }
-                if (ins->src2.kind == OPER_TEMP && ins->src2.temp_id == t) {
-                    ins->src2.temp_id = src;
-                    changed = true;
-                }
-            }
-
-            /* Mark the MOV as dead */
-            for (int i = 0; i < fn->instr_count; i++) {
-                IRInstr *ins = &fn->instrs[i];
-                if (ins->op == IR_MOV && ins->dest.kind == OPER_TEMP &&
-                    ins->dest.temp_id == t) {
-                    ins->op = IR_NOP;
-                    break;
-                }
-            }
-
-            /* Must re-scan: replacements above may have changed MOV
-               sources for later temps, making mov_src[] stale. */
-            if (changed) break;
-        }
-
-        /* Loop-carried coalescing: for MOV tDst=tSrc where tDst has
-         * 2 defs (e.g. pre-loop init + this MOV) and tSrc has 1 def,
-         * rename tSrc → tDst and delete the MOV.  This is safe when
-         * tDst is not used between tSrc's definition and this MOV, so
-         * its old value has already been consumed. */
-        if (!changed) {
-            for (int t = 0; t < tc; t++) {
-                if (def_count[t] != 2 || mov_src[t] < 0) continue;
-                int src = mov_src[t];
-                if (def_count[src] != 1) continue;
-
-                /* find src's definition and the MOV position */
-                int src_def_pos = -1, mov_pos = -1;
-                for (int i = 0; i < fn->instr_count; i++) {
-                    IRInstr *ins = &fn->instrs[i];
-                    if (ins->dest.kind == OPER_TEMP && ins->dest.temp_id == src
-                        && ins->op != IR_NOP)
-                        src_def_pos = i;
-                    if (ins->op == IR_MOV && ins->dest.kind == OPER_TEMP &&
-                        ins->dest.temp_id == t && ins->src1.kind == OPER_TEMP &&
-                        ins->src1.temp_id == src)
-                        mov_pos = i;
-                }
-                if (src_def_pos < 0 || mov_pos < 0 || src_def_pos >= mov_pos)
-                    continue;
-
-                /* Check: tDst is not used between src def and the MOV */
-                bool safe = true;
-                for (int i = src_def_pos + 1; i < mov_pos; i++) {
-                    IRInstr *ins = &fn->instrs[i];
-                    if ((ins->src1.kind == OPER_TEMP && ins->src1.temp_id == t) ||
-                        (ins->src2.kind == OPER_TEMP && ins->src2.temp_id == t)) {
-                        safe = false;
-                        break;
-                    }
-                }
-                if (!safe) continue;
-
-                /* Rename src → t (all occurrences) */
-                for (int i = 0; i < fn->instr_count; i++) {
-                    IRInstr *ins = &fn->instrs[i];
-                    if (ins->dest.kind == OPER_TEMP && ins->dest.temp_id == src)
-                        ins->dest.temp_id = t;
-                    if (ins->src1.kind == OPER_TEMP && ins->src1.temp_id == src)
-                        ins->src1.temp_id = t;
-                    if (ins->src2.kind == OPER_TEMP && ins->src2.temp_id == src)
-                        ins->src2.temp_id = t;
-                }
-                /* MOV is now 'mov t, t' → NOP */
-                fn->instrs[mov_pos].op = IR_NOP;
-                changed = true;
-                break;
-            }
-        }
-
-        free(def_count);
-        free(mov_src);
+    int *defs = opt_count_defs(fn), *uses = opt_count_uses(fn);
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_MOV && ins->dest.kind == OPER_TEMP &&
+            ins->src1.kind == OPER_TEMP)
+            merge_copy(fn, i, defs, uses);
     }
+    free(defs);
+    free(uses);
 
     /* Compact out NOPs */
     int w = 0;
