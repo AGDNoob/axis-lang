@@ -15,8 +15,8 @@
 /* ── Compiler version ─────────────────────────────────────── */
 #define AXIS_VERSION_MAJOR 1
 #define AXIS_VERSION_MINOR 3
-#define AXIS_VERSION_PATCH 0
-#define AXIS_VERSION_STR   "1.3.0"
+#define AXIS_VERSION_PATCH 1
+#define AXIS_VERSION_STR   "1.3.1"
 
 #include <stdarg.h>
 

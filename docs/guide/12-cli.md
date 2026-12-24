@@ -170,7 +170,7 @@ This makes `axis check` useful in CI pipelines and editors.
 | Flag | Description |
 | ---- | ----------- |
 | `-h`, `--help` | Show usage help and exit. |
-| `--version`, `-V` | Print version (`axis 1.3.0`) and exit. |
+| `--version`, `-V` | Print version (`axis 1.3.1`) and exit. |
 
 ---
 
