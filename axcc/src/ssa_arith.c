@@ -1147,7 +1147,7 @@ static IROper put(Arith *a, IROpcode op, IROper dest, IROper x, IROper y)
 static bool is_lea_factor(uint64_t c) { return c == 3 || c == 5 || c == 9; }
 
 /* Two cheap instructions are faster than a multiplication, which takes 3
- * cycles.  The code generator has its own way for 7. */
+ * cycles. */
 static void visit_mul(Arith *a, IRInstr *ins)
 {
     if (ins->op != IR_MUL || !is_imm(&ins->src2) || ins->src1.kind != OPER_TEMP) {
@@ -1159,7 +1159,7 @@ static void visit_mul(Arith *a, IRInstr *ins)
     uint64_t c = (uint64_t)ins->src2.imm;
     if (negative) c = 0 - c;
     if (!wide) c = (uint32_t)c;
-    if (c <= 1 || c == 7 || (!negative && is_lea_factor(c))) {
+    if (c <= 1 || (!negative && is_lea_factor(c))) {
         append(a, ins);
         return;
     }
