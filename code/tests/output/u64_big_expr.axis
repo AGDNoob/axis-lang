@@ -1,0 +1,9 @@
+// OUTPUT: 9223372036854775813
+mode compile
+
+func main() -> i32:
+    x: u64 = 9223372036854775808
+    y: u64 = copy x
+    y += 5
+    writeln(y)
+    return 0

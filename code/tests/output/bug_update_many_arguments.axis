@@ -1,0 +1,16 @@
+// OUTPUT: 4503599627370496
+mode compile
+
+func source() -> i16:
+    return 32766
+
+func nothing(update a: i64, b: i64, copy c: i16, d: i64, copy e: i16, f: i16):
+    unused: i32 = 0
+
+func main() -> i32:
+    v: i64 = 4503599627370496
+    small: i16 = 1
+    other: i16 = copy small
+    nothing(v, -v, other >> 1, 10, small << 4, source())
+    writeln(v)
+    return 0

@@ -1,0 +1,11 @@
+// OUTPUT: gt
+mode compile
+
+func main() -> i32:
+    a: u32 = 4000000000
+    b: u32 = 5
+    when a > b:
+        writeln("gt")
+    else:
+        writeln("le")
+    return 0

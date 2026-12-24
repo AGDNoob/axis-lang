@@ -1,0 +1,10 @@
+// OUTPUT: a	b
+// OUTPUT: q"q
+// OUTPUT: b\s
+mode compile
+
+func main() -> i32:
+    writeln("a\tb")
+    writeln("q\"q")
+    writeln("b\\s")
+    return 0

@@ -1,0 +1,17 @@
+// OUTPUT: 66
+mode compile
+
+Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+func main() -> i32:
+    ps: (Vec2; 4)
+    for i in range(0, 4):
+        ps[i].x = i
+        ps[i].y = i * 10
+    s: i32 = 0
+    for i in range(0, 4):
+        s += ps[i].x + ps[i].y
+    writeln(s)
+    return 0

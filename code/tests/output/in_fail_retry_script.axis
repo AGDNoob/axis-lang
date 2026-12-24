@@ -1,0 +1,17 @@
+// INPUT: abc
+// INPUT: 9
+// OUTPUT: 9
+// OUTPUT: 1
+mode script
+
+x: i32 = 0
+n: i32 = 0
+repeat:
+    x = input()
+    when not x_input_failed():
+        stop
+    n += 1
+    when n > 5:
+        stop
+writeln(x)
+writeln(n)

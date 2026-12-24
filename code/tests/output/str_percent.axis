@@ -1,0 +1,6 @@
+// OUTPUT: 100%d %s %n
+mode compile
+
+func main() -> i32:
+    writeln("100%d %s %n")
+    return 0

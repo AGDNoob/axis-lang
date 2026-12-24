@@ -1,0 +1,12 @@
+// OUTPUT: b
+mode compile
+
+S: enum i64:
+    A
+    B
+
+func main() -> i32:
+    s: S = S.B
+    when s == S.B:
+        writeln("b")
+    return 0

@@ -1,0 +1,20 @@
+// OUTPUT: Alice
+// OUTPUT: 10
+// OUTPUT: 13
+mode compile
+
+team: field:
+    members: (field; 11): [
+        name: str = ""
+        number: i32 = 0
+    ]
+
+func main() -> i32:
+    t: team
+    t.members[0].name = "Alice"
+    t.members[0].number = 10
+    t.members[3].number = 13
+    writeln(t.members[0].name)
+    writeln(t.members[0].number)
+    writeln(t.members[3].number)
+    return 0

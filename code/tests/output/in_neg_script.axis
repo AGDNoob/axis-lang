@@ -1,0 +1,6 @@
+// INPUT: -5
+// OUTPUT: -5
+mode script
+
+x: i32 = input()
+writeln(x)

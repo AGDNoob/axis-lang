@@ -1,0 +1,8 @@
+// INPUT: -5
+// OUTPUT: -5
+mode compile
+
+func main() -> i32:
+    x: i32 = input()
+    writeln(x)
+    return 0

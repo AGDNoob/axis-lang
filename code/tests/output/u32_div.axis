@@ -1,0 +1,10 @@
+// OUTPUT: 1333333333
+// OUTPUT: 1
+mode compile
+
+func main() -> i32:
+    a: u32 = 4000000000
+    b: u32 = 3
+    writeln(a / b)
+    writeln(a % b)
+    return 0

@@ -1,0 +1,12 @@
+// OUTPUT: 0
+// OUTPUT: 1
+// OUTPUT: 3
+// OUTPUT: 4
+mode compile
+
+func main() -> i32:
+    for i in range(0, 5):
+        when i == 2:
+            skip
+        writeln(i)
+    return 0

@@ -1,0 +1,12 @@
+// INPUT:
+// INPUT: x
+// OUTPUT: []
+// OUTPUT: [x]
+mode compile
+
+func main() -> i32:
+    a: str = input()
+    b: str = input()
+    writeln("[" + a + "]")
+    writeln("[" + b + "]")
+    return 0

@@ -1,0 +1,16 @@
+// OUTPUT: b
+mode script
+
+Color: enum:
+    Red
+    Green
+    Blue
+
+c: Color = Color.Blue
+match c:
+    Color.Red:
+        writeln("r")
+    Color.Green:
+        writeln("g")
+    Color.Blue:
+        writeln("b")

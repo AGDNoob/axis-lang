@@ -1,0 +1,6 @@
+// OUTPUT: 45
+mode script
+
+const x: i32 = 42
+const a: (i32; 3) = [1, 2, 3]
+writeln(x + a[2])

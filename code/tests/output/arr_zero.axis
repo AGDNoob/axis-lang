@@ -1,0 +1,10 @@
+// OUTPUT: 0
+// OUTPUT: 0
+// OUTPUT: 0
+mode compile
+
+func main() -> i32:
+    a: (i32; 3)
+    for x in a:
+        writeln(x)
+    return 0

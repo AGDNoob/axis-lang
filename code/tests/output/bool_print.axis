@@ -1,0 +1,14 @@
+// OUTPUT: true
+// OUTPUT: false
+// OUTPUT: false
+// OUTPUT: true
+mode compile
+
+func main() -> i32:
+    a: bool = True
+    b: bool = False
+    writeln(a)
+    writeln(b)
+    writeln(not a)
+    writeln(3 > 2)
+    return 0

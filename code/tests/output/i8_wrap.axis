@@ -1,0 +1,8 @@
+// OUTPUT: -128
+mode compile
+
+func main() -> i32:
+    x: i8 = 127
+    x += 1
+    writeln(x)
+    return 0

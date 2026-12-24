@@ -1,0 +1,13 @@
+// OUTPUT: 0
+// OUTPUT: 10
+mode compile
+
+func main() -> i32:
+    @o for i in range(0, 3):
+        for j in range(0, 3):
+            when j == 1:
+                skip @o
+            when i == 2:
+                stop @o
+            writeln(i * 10 + j)
+    return 0

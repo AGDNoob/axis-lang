@@ -1,0 +1,15 @@
+// OUTPUT: 1
+// OUTPUT: 3
+// OUTPUT: yes
+mode compile
+
+func f(x: i32) -> i32:
+    writeln(x)
+    return x
+
+func main() -> i32:
+    when f(1) == 0 and f(2) == 2:
+        writeln("no")
+    when f(3) == 3 or f(4) == 4:
+        writeln("yes")
+    return 0

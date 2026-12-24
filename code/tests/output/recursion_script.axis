@@ -1,0 +1,9 @@
+// OUTPUT: 6765
+mode script
+
+func fib(n: i32) -> i32:
+    when n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+writeln(fib(20))

@@ -1,0 +1,13 @@
+// OUTPUT: e
+// OUTPUT: o
+mode compile
+
+func even(a: i32) -> bool:
+    return a % 2 == 0
+
+func main() -> i32:
+    when even(4):
+        writeln("e")
+    when not even(3):
+        writeln("o")
+    return 0

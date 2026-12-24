@@ -1,0 +1,12 @@
+// OUTPUT: eq
+// OUTPUT: ne
+mode compile
+
+func main() -> i32:
+    a: str = "x"
+    b: str = "x"
+    when a == b:
+        writeln("eq")
+    when a != "y":
+        writeln("ne")
+    return 0

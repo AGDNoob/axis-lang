@@ -1,0 +1,28 @@
+// OUTPUT: true
+// OUTPUT: 4
+// OUTPUT: 9
+mode compile
+
+// The new value of an update parameter is written back at every return
+func answer() -> u64:
+    writeln(True)
+    return 12314157973725826837
+
+func unused_result(update a: u64):
+    v: u64 = answer()
+    w: u64 = copy a
+
+func maybe(p: u8, q: i16, update a: u8, stop_now: bool):
+    when stop_now:
+        return
+    a = 9
+
+func main() -> i32:
+    x: u64 = 18
+    unused_result(x)
+    y: u8 = 4
+    maybe(1, 2, y, True)
+    writeln(y)
+    maybe(1, 2, y, False)
+    writeln(y)
+    return 0

@@ -1,0 +1,7 @@
+// OUTPUT: 4294967295
+mode compile
+
+func main() -> i32:
+    x: u32 = 4294967295
+    writeln(x)
+    return 0

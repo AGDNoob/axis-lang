@@ -1,0 +1,8 @@
+// INPUT: 10
+// INPUT: 20
+// OUTPUT: 30
+mode script
+
+a: i32 = input()
+b: i32 = input()
+writeln(a + b)

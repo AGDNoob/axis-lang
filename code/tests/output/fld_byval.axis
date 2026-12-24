@@ -1,0 +1,16 @@
+// OUTPUT: 1
+mode compile
+
+Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+func move(copy pos: Vec2, dx: i32):
+    pos.x = pos.x + dx
+
+func main() -> i32:
+    p: Vec2
+    p.x = 1
+    move(p, 10)
+    writeln(p.x)
+    return 0

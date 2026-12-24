@@ -1,0 +1,11 @@
+// OUTPUT: -1061685177
+mode compile
+
+// The number on the right only fits into u64
+func main() -> i32:
+    a: i32 = -1061685177
+    b: i32 = copy a
+    when 1 > 9281908373664045968:
+        b = 1
+    writeln(b)
+    return 0

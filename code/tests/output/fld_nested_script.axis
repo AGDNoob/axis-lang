@@ -1,0 +1,23 @@
+// OUTPUT: Alice
+// OUTPUT: 50
+// OUTPUT: 100
+// OUTPUT: 100
+mode script
+
+Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+Player: field:
+    name: str = ""
+    position: Vec2
+    hp: i64 = 100
+
+p: Player
+p.name = "Alice"
+p.position.x = 50
+p.position.y = 100
+writeln(p.name)
+writeln(p.position.x)
+writeln(p.position.y)
+writeln(p.hp)

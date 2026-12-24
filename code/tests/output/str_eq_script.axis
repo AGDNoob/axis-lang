@@ -1,0 +1,10 @@
+// OUTPUT: eq
+// OUTPUT: ne
+mode script
+
+a: str = "x"
+b: str = "x"
+when a == b:
+    writeln("eq")
+when a != "y":
+    writeln("ne")

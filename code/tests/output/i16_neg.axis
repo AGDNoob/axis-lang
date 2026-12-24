@@ -1,0 +1,7 @@
+// OUTPUT: -300
+mode compile
+
+func main() -> i32:
+    x: i16 = -300
+    writeln(x)
+    return 0

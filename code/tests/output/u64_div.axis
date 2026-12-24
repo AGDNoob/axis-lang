@@ -1,0 +1,10 @@
+// OUTPUT: 1844674407370955161
+// OUTPUT: 5
+mode compile
+
+func main() -> i32:
+    a: u64 = 18446744073709551615
+    b: u64 = 10
+    writeln(a / b)
+    writeln(a % b)
+    return 0

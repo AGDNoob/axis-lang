@@ -1,0 +1,9 @@
+// OUTPUT: ababababab
+mode script
+
+s: str = ""
+i: i32 = 0
+while i < 5:
+    s = s + "ab"
+    i += 1
+writeln(s)

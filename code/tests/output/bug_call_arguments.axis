@@ -1,0 +1,21 @@
+// OUTPUT: true
+// OUTPUT: false
+// OUTPUT: 1
+// OUTPUT: 7
+mode compile
+
+// Arguments that are computed while others are already in place
+func check(copy a: i32, b: i32, copy c: i32, d: bool, e: i32, f: bool) -> i32:
+    writeln(b != c)
+    writeln(f)
+    writeln(a)
+    return a
+
+func main() -> i32:
+    x: i32 = -1073114677
+    y: i32 = copy x
+    z: i32 = 1
+    small: bool = x > z
+    z = check(z, x, 1, y != 19, x, True and small)
+    writeln(z + 6)
+    return 0

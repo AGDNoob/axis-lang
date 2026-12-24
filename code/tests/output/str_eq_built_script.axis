@@ -1,0 +1,9 @@
+// OUTPUT: yes
+mode script
+
+a: str = "foo"
+b: str = a + "bar"
+when b == "foobar":
+    writeln("yes")
+else:
+    writeln("no")

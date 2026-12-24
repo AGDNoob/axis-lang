@@ -1,0 +1,32 @@
+// OUTPUT: true
+// OUTPUT: 0
+// OUTPUT: -2147483648
+// OUTPUT: 0
+// OUTPUT: -8
+// OUTPUT: true
+// OUTPUT: 0
+// OUTPUT: -2147483648
+// OUTPUT: 0
+// OUTPUT: -8
+mode compile
+
+// More values than registers, needed again after calls
+
+func f27(p28: i16, p29: i8, p30: i16, p31: i16):
+    k32: i8 = copy p30 as i8
+    writeln((p29 < k32))
+    q33: i32 = 0
+    while q33 < 1 and True:
+        q33 += 1
+        writeln(p30)
+        for q36 in range(2, 3):
+            writeln(((q33 << 30) * (q36 % 15)))
+            writeln((q33 / (-9)))
+    writeln(p29)
+
+func main() -> i32:
+    v42: i8 = (-8)
+    v44: i16 = (-8326)
+    f27((v44 % 16), (v42 << 0), (v44 - v44), (v44 & v44))
+    f27((v44 % 16), (v42 << 0), (v44 - v44), (v44 & v44))
+    return 0

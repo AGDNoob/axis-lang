@@ -1,0 +1,14 @@
+// OUTPUT: 2
+// OUTPUT: 1
+mode script
+
+func swap(update a: i32, update b: i32):
+    temp: i32 = a
+    a = b
+    b = temp
+
+x: i32 = 1
+y: i32 = 2
+swap(x, y)
+writeln(x)
+writeln(y)

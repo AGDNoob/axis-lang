@@ -1,0 +1,9 @@
+// OUTPUT: 10000000000
+mode compile
+
+func f(a: i64, b: i64) -> i64:
+    return a * b
+
+func main() -> i32:
+    writeln(f(5000000000, 2))
+    return 0

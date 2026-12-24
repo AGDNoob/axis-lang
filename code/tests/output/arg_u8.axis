@@ -1,0 +1,10 @@
+// OUTPUT: 200
+mode compile
+
+func f(a: u8) -> u8:
+    return a
+
+func main() -> i32:
+    x: u8 = 200
+    writeln(f(x))
+    return 0

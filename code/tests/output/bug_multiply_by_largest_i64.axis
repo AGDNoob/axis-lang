@@ -1,0 +1,12 @@
+// OUTPUT: -5
+// OUTPUT: 9223372036854775807
+mode compile
+
+// The compiler never finished
+func times(v: i64) -> i64:
+    return v * 9223372036854775807
+
+func main() -> i32:
+    writeln(times(5) - 9223372036854775807 - 1 + 0 * times(1) - times(5) - 9223372036854775807 - 4 - 2)
+    writeln(times(1))
+    return 0

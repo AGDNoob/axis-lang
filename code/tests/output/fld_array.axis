@@ -1,0 +1,24 @@
+// OUTPUT: Bob
+// OUTPUT: Charlie
+// OUTPUT: 21
+mode compile
+
+Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+Player: field:
+    name: str = ""
+    position: Vec2
+    hp: i64 = 100
+
+func main() -> i32:
+    ps: (Player; 5)
+    ps[0].name = "Bob"
+    ps[0].position.x = 10
+    ps[1].name = "Charlie"
+    ps[1].position.x = 11
+    writeln(ps[0].name)
+    writeln(ps[1].name)
+    writeln(ps[0].position.x + ps[1].position.x)
+    return 0

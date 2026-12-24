@@ -1,0 +1,19 @@
+// OUTPUT: 15
+// OUTPUT: 255
+// OUTPUT: 0
+// OUTPUT: 4
+mode compile
+
+func main() -> i32:
+    x: i32 = 255
+    x &= 15
+    writeln(x)
+    x |= 240
+    writeln(x)
+    x ^= 255
+    writeln(x)
+    x = 1
+    x <<= 4
+    x >>= 2
+    writeln(x)
+    return 0

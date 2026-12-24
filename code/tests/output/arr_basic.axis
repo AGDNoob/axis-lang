@@ -1,0 +1,13 @@
+// OUTPUT: 15
+// OUTPUT: 40
+// OUTPUT: 20
+mode compile
+
+func main() -> i32:
+    a: (i32; 3) = [10, 20, 30]
+    a[0] += 5
+    a[1] *= 2
+    a[2] -= 10
+    for x in a:
+        writeln(x)
+    return 0

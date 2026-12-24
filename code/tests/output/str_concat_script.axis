@@ -1,0 +1,9 @@
+// OUTPUT: Hello, World
+// OUTPUT: Hello, World!
+mode script
+
+a: str = "Hello, "
+b: str = "World"
+c: str = a + b
+writeln(c)
+writeln(a + b + "!")

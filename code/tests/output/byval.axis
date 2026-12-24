@@ -1,0 +1,11 @@
+// OUTPUT: 5
+mode compile
+
+func t(copy x: i32):
+    x = x * 2
+
+func main() -> i32:
+    v: i32 = 5
+    t(v)
+    writeln(v)
+    return 0
