@@ -279,8 +279,9 @@ static void use_variable(IRFunc *fn, int p, int pointer)
 
         bool    stores = ins->op == IR_STORE_VAR || ins->op == IR_INDEX_STORE;
         IROper *place  = stores ? &ins->dest : &ins->src1;
-        int     at     = place->stack_off - info->copy_offset;
-        if (place->kind != OPER_STACK || at < 0 || at >= info->copy_size) continue;
+        if (place->kind != OPER_STACK) continue;
+        int at = place->stack_off - info->copy_offset;
+        if (at < 0 || at >= info->copy_size) continue;
 
         IROper offset = { .kind = OPER_IMM, .size = 4, .imm = at };
         if (ins->op == IR_LOAD_VAR) {
