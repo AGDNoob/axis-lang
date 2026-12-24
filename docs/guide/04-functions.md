@@ -24,7 +24,7 @@ writeln(result)    # 30
 
 ## The `update` Modifier
 
-By default, parameters are passed by value — the function gets a copy. To modify the caller's variable, use `update`:
+By default, parameters are passed by value and are read-only. To modify the caller's variable, use `update`:
 
 ![Normal parameter vs update parameter](img/update-modifier.svg)
 
@@ -37,10 +37,10 @@ double(val)
 writeln(val)    # 10
 ```
 
-Without `update`, the original variable wouldn't change:
+A parameter without a modifier cannot be changed inside the function, the compiler reports an error. To change it without touching the caller's variable, use `copy`:
 
 ```axis
-func try_double(x: i32):
+func try_double(copy x: i32):
     x = x * 2    # modifies local copy only
 
 val: i32 = 5
