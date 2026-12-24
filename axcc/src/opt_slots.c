@@ -242,7 +242,8 @@ typedef struct {
     Slot    *slots;
     int      count, cap;
     int     *slot_at;           /* byte of the frame → its slot, or -1 */
-    bool    *in_memory;         /* byte of the frame → must stay there? */
+    int     *in_memory;         /* byte of the frame → must stay there?  Before
+                                 * sum_ranges: ranges that start or end there */
     bool    *is_read;           /* byte of the frame → needed in memory? */
     IRInstr *out;
     int      out_count, out_cap;
@@ -279,8 +280,17 @@ static bool keep_in_memory(Frame *f, int offset, int extent)
         end   = o->offset + o->size;
     }
     start = AXIS_MAX(start, -f->fn->stack_size);
-    for (int b = start; b < AXIS_MIN(end, 0); b++) f->in_memory[byte_index(b)] = true;
+    end   = AXIS_MIN(end, 0);
+    if (start >= end) return true;
+    f->in_memory[byte_index(end - 1)]++;
+    f->in_memory[byte_index(start) + 1]--;
     return true;
+}
+
+/* A large array can have many accesses, so its bytes are only marked once */
+static void sum_ranges(Frame *f)
+{
+    for (int b = 1; b < f->fn->stack_size; b++) f->in_memory[b] += f->in_memory[b - 1];
 }
 
 /* The slot with this offset and size.  Slots that overlap in another way
@@ -355,6 +365,7 @@ static bool find_slots(Frame *f)
             if (!keep_in_memory(f, ops[k]->stack_off, extent)) return false;
         }
     }
+    sum_ranges(f);
     return true;
 }
 
@@ -380,7 +391,7 @@ static bool mirror_slots(Frame *f, int from, int to, int size)
         if (!other || other->offset != at || other->size != s->size) {
             for (int b = at; b < at + s->size; b++) {
                 other = slot_of(f, b);
-                in_memory |= f->in_memory[byte_index(b)];
+                in_memory |= f->in_memory[byte_index(b)] > 0;
                 if (!other) continue;
                 is_new = false;                 /* divided in another way there */
                 changed |= other->ok;
@@ -427,7 +438,7 @@ static void choose_slots(Frame *f)
     const IRFunc *fn = f->fn;
     for (int s = 0; s < f->count; s++)
         for (int b = f->slots[s].offset; b < f->slots[s].offset + f->slots[s].size; b++)
-            if (f->in_memory[byte_index(b)]) f->slots[s].ok = false;
+            if (f->in_memory[byte_index(b)] > 0) f->slots[s].ok = false;
 
     for (bool changed = true; changed; ) {
         changed = false;
@@ -453,7 +464,7 @@ static void find_read_bytes(Frame *f)
     const IRFunc *fn = f->fn;
     for (int b = 0; b < fn->stack_size; b++) {
         int s = f->slot_at[b];
-        f->is_read[b] = f->in_memory[b] || (s >= 0 && !f->slots[s].ok);
+        f->is_read[b] = f->in_memory[b] > 0 || (s >= 0 && !f->slots[s].ok);
     }
     for (bool changed = true; changed; ) {
         changed = false;
@@ -669,7 +680,7 @@ static int frame_to_temps(IRFunc *fn, Arena *arena)
     size_t bytes = (size_t)fn->stack_size;
     Frame  f = { .fn = fn };
     f.slot_at   = (int *)xmalloc(bytes * sizeof(int));
-    f.in_memory = (bool *)xcalloc(bytes, sizeof(bool));
+    f.in_memory = (int *)xcalloc(bytes + 1, sizeof(int));
     f.is_read   = (bool *)xcalloc(bytes, sizeof(bool));
     memset(f.slot_at, -1, bytes * sizeof(int));
 
