@@ -77,16 +77,14 @@ static void tco_func(IRFunc *fn)
         if (entry_label < 0) {
             entry_label = func_max_label(fn) + 1;
 
-            /* Make room for label instruction */
+            /* Make room for label instruction.  The old array belongs to the
+             * arena, so it can neither be resized nor freed. */
             int new_count = fn->instr_count + 1;
-            if (new_count > fn->instr_cap) {
-                fn->instr_cap = new_count * 2;
-                fn->instrs = (IRInstr *)xrealloc(fn->instrs,
-                    (size_t)fn->instr_cap * sizeof(IRInstr));
-            }
-            memmove(&fn->instrs[1], &fn->instrs[0],
-                    (size_t)fn->instr_count * sizeof(IRInstr));
-            fn->instr_count = new_count;
+            IRInstr *instrs = (IRInstr *)xmalloc((size_t)new_count * sizeof(IRInstr));
+            memcpy(&instrs[1], fn->instrs,
+                   (size_t)fn->instr_count * sizeof(IRInstr));
+            fn->instrs = instrs;
+            fn->instr_count = fn->instr_cap = new_count;
 
             memset(&fn->instrs[0], 0, sizeof(IRInstr));
             fn->instrs[0].op = IR_LABEL;
