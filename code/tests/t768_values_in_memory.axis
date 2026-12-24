@@ -1,0 +1,111 @@
+// EXPECT: 3
+// INPUT: 2
+// OUTPUT: 5
+// OUTPUT: 7
+// OUTPUT: 9
+// OUTPUT: 9
+// OUTPUT: 0
+// OUTPUT: 0
+// OUTPUT: 91
+// OUTPUT: 100
+// OUTPUT: 50
+// OUTPUT: 200
+// OUTPUT: 107
+// OUTPUT: 14
+// OUTPUT: 9
+// OUTPUT: 100
+// OUTPUT: 200
+// OUTPUT: -56
+// OUTPUT: 100
+// OUTPUT: 100
+mode compile
+
+// A value that was loaded or stored before does not have to be loaded again,
+// but only as long as nothing else can have changed it
+Point: field:
+    x: i32
+    y: i32
+    tag: u8
+
+func bump(update p: Point, n: i32) -> i32:
+    when n > 0:
+        p.y += 1
+        return bump(p, n - 1)
+    return p.x
+
+func pass(list: (i32; 8), n: i32) -> i32:
+    when n == 0:
+        return list[2]
+    return pass(list, n - 1)
+
+func small() -> i32:
+    bytes: (u8; 4)
+    signed: (i8; 4)
+    k: i32 = 1
+    r: i32 = 300
+    while k < 3:
+        r -= 100
+        b: u8 = copy r as u8
+        c: i8 = copy r as i8
+        bytes[k] = b
+        signed[k] = c
+        writeln(bytes[k])
+        writeln(signed[k])
+        k += 1
+    return k
+
+func main() -> i32:
+    list: (i32; 8)
+    k: i32 = input()
+    j: i32 = k + 1
+
+    // Another element, the same element with another index, all elements
+    list[k] = 5
+    list[j] = 6
+    writeln(list[k])
+    list[j - 1] = 7
+    writeln(list[k])
+    i: i32 = 0
+    while i < 8:
+        list[i] += i
+        i += 1
+    writeln(list[k])
+    writeln(list[j])
+
+    // Loaded before a loop that changes it later on
+    first: i32 = copy list[k]
+    i = 0
+    while i < 3:
+        writeln(list[k] - first)
+        when i == 1:
+            list[k] = 100
+        i += 1
+    writeln(pass(list, 2))
+
+    // Changed on one of two ways, and by a function
+    points: (Point; 4)
+    p: Point
+    p.x = 3
+    p.y = copy list[k]
+    points[k] = copy p
+    when k == 2:
+        points[j - 1].y = 50
+    writeln(points[k].y)
+    points[k].tag = 200
+    writeln(points[k].tag)
+    writeln(bump(p, 4) + p.y)
+
+    // Written back unchanged, and written twice
+    points[k].x = copy points[k].x
+    points[k].x = points[k].x + 1
+    points[j].x = 9
+    points[k].x = points[k].x + 1
+    writeln(points[k].x + points[j].x)
+
+    // Swapped
+    t: i32 = copy list[k]
+    list[k] = copy list[j]
+    list[j] = t
+    writeln(list[k])
+    writeln(list[j])
+    return small()

@@ -221,6 +221,10 @@ void ssa_expand_mul(SSAFunc *sf);
 /* Global Value Numbering – eliminate redundant computations */
 void ssa_gvn(SSAFunc *sf);
 
+/* Use a value that is in a temp already instead of loading it from memory again
+ * (ssa_mem.c).  Returns whether there was one. */
+bool ssa_reuse_loads(SSAFunc *sf);
+
 /* Phi Elimination – remove trivial and unnecessary phi functions */
 void ssa_phi_elim(SSAFunc *sf);
 

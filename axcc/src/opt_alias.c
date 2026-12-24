@@ -469,6 +469,30 @@ bool mem_accesses_overlap(const MemInfo *m, const MemAccess *a, const MemAccess 
     return distance < b->size || distance + a->size > step;
 }
 
+/* The part of the frame that an access can touch, everything if it can also be
+ * outside of the frame */
+static Ptr touched(const MemInfo *m, const MemAccess *a)
+{
+    Ptr p = a->base.kind == OPER_STACK ? access_range(m, a) : oper_ptr(m, &a->base);
+    return p.kind == PTR_FRAME ? p : (Ptr){ PTR_ANY, INT_MIN, INT_MAX };
+}
+
+static bool touches_unknown(const IRInstr *ins)
+{
+    return ins->op == IR_CALL || ins->op == IR_SYSCALL || ins->op == IR_MEMCPY;
+}
+
+bool mem_writes(const MemInfo *m, const IRInstr *ins, const MemAccess *a,
+                bool same_values)
+{
+    MemAccess b;
+    if (mem_access(ins, &b))
+        return b.is_store && mem_accesses_overlap(m, a, &b, same_values);
+    Ptr p = touched(m, a);
+    if (p.kind == PTR_ANY) return touches_unknown(ins);
+    return mem_may_write(m, ins, p.start, p.end);
+}
+
 bool mem_conflict(const MemInfo *m, const IRInstr *access, const IRInstr *other,
                   bool same_values)
 {
@@ -477,18 +501,8 @@ bool mem_conflict(const MemInfo *m, const IRInstr *access, const IRInstr *other,
     if (mem_access(other, &b))
         return (a.is_store || b.is_store) &&
                mem_accesses_overlap(m, &a, &b, same_values);
-
-    int start = INT_MIN, end = INT_MAX;
-    if (a.base.kind == OPER_STACK) {
-        Ptr p = access_range(m, &a);
-        start = p.start; end = p.end;
-    } else {
-        Ptr p = oper_ptr(m, &a.base);
-        if (p.kind == PTR_FRAME) { start = p.start; end = p.end; }
-        else if (ir_is_call(other->op))
-            return other->op == IR_CALL || other->op == IR_SYSCALL ||
-                   other->op == IR_MEMCPY;
-    }
-    return mem_may_write(m, other, start, end) ||
-           (a.is_store && mem_may_read(m, other, start, end));
+    Ptr p = touched(m, &a);
+    if (p.kind == PTR_ANY) return touches_unknown(other);
+    return mem_may_write(m, other, p.start, p.end) ||
+           (a.is_store && mem_may_read(m, other, p.start, p.end));
 }

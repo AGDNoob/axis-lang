@@ -192,6 +192,10 @@ bool mem_exact_store(const IRInstr *ins, int *start, int *end);
 bool mem_accesses_overlap(const MemInfo *m, const MemAccess *a, const MemAccess *b,
                           bool same_values);
 
+/* Could ins write one of the bytes that the access touches? */
+bool mem_writes(const MemInfo *m, const IRInstr *ins, const MemAccess *a,
+                bool same_values);
+
 /* Must the load or store 'access' keep its place relative to 'other', any
  * instruction of the function?  True if one writes what the other touches. */
 bool mem_conflict(const MemInfo *m, const IRInstr *access, const IRInstr *other,

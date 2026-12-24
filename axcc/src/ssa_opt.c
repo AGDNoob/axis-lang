@@ -1439,6 +1439,15 @@ static void ssa_optimize_func(IRFunc *fn, OptLevel level, Arena *arena,
     ssa_copyprop(&sf);
     ssa_arith(&sf);
     ssa_gvn(&sf);
+    if (ssa_reuse_loads(&sf)) {
+        /* More values are known now, also addresses of other loads */
+        ssa_sccp(&sf);
+        ssa_copyprop(&sf);
+        ssa_arith(&sf);
+        ssa_gvn(&sf);
+        ssa_reuse_loads(&sf);
+        ssa_copyprop(&sf);
+    }
     ssa_phi_elim(&sf);
     ssa_adce(&sf);
 
