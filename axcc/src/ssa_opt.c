@@ -80,40 +80,6 @@ static void oper_replace_temp(IROper *op, int old_temp, int new_temp)
         op->temp_id = new_temp;
 }
 
-/* Evaluate a binary op on two constants. Returns false if not foldable. */
-static bool eval_binop(IROpcode op, int64_t a, int64_t b, int64_t *result, int extra)
-{
-    switch (op) {
-    case IR_ADD:     *result = a + b; return true;
-    case IR_SUB:     *result = a - b; return true;
-    case IR_MUL:     *result = a * b; return true;
-    case IR_DIV:     if (b == 0) return false; *result = a / b; return true;
-    case IR_MOD:     if (b == 0) return false; *result = a % b; return true;
-    case IR_BIT_AND: *result = a & b; return true;
-    case IR_BIT_OR:  *result = a | b; return true;
-    case IR_BIT_XOR: *result = a ^ b; return true;
-    case IR_SHL:     *result = (int64_t)((uint64_t)a << (b & 63)); return true;
-    case IR_SHR:     *result = extra ? (int64_t)((uint64_t)a >> (b & 63)) : (a >> (b & 63)); return true;
-    case IR_CMP_EQ:  *result = (a == b) ? 1 : 0; return true;
-    case IR_CMP_NE:  *result = (a != b) ? 1 : 0; return true;
-    case IR_CMP_LT:  *result = extra ? ((uint64_t)a <  (uint64_t)b) : (a <  b) ? 1 : 0; return true;
-    case IR_CMP_LE:  *result = extra ? ((uint64_t)a <= (uint64_t)b) : (a <= b) ? 1 : 0; return true;
-    case IR_CMP_GT:  *result = extra ? ((uint64_t)a >  (uint64_t)b) : (a >  b) ? 1 : 0; return true;
-    case IR_CMP_GE:  *result = extra ? ((uint64_t)a >= (uint64_t)b) : (a >= b) ? 1 : 0; return true;
-    default: return false;
-    }
-}
-
-/* Evaluate a unary op on a constant */
-static bool eval_unop(IROpcode op, int64_t a, int64_t *result)
-{
-    switch (op) {
-    case IR_NEG:     *result = -a; return true;
-    case IR_LOG_NOT: *result = a ? 0 : 1; return true;
-    default: return false;
-    }
-}
-
 /* Check if a block dominates another */
 static bool dominates(const SSAFunc *sf, int dom, int block)
 {
@@ -151,13 +117,102 @@ static LatticeVal lattice_const(int64_t v)
     return (LatticeVal){ LATTICE_CONST, v };
 }
 
-/* Get the lattice value for an operand */
-static LatticeVal oper_lattice(const IROper *op, const LatticeVal *lat, int tc)
+typedef struct {
+    SSAFunc    *sf;
+    LatticeVal *lat;            /* per SSA temp */
+    bool       *reachable;      /* per block */
+    int        *ssa_wl;         /* temps whose lattice value changed */
+    bool       *in_ssa_wl;
+    int         ssa_wl_count;
+    int        *cfg_wl;         /* blocks that became reachable */
+    int         cfg_wl_count;
+} Sccp;
+
+static LatticeVal temp_lattice(const Sccp *s, int temp)
 {
-    if (op->kind == OPER_IMM) return lattice_const(op->imm);
-    if (op->kind == OPER_TEMP && op->temp_id >= 0 && op->temp_id < tc)
-        return lat[op->temp_id];
+    if (temp >= 0 && temp < s->sf->ssa_temp_count) return s->lat[temp];
     return (LatticeVal){ LATTICE_BOTTOM, 0 };
+}
+
+static LatticeVal oper_lattice(const Sccp *s, const IROper *op)
+{
+    if (op->kind == OPER_IMM)  return lattice_const(op->imm);
+    if (op->kind == OPER_TEMP) return temp_lattice(s, op->temp_id);
+    return (LatticeVal){ LATTICE_BOTTOM, 0 };
+}
+
+static void sccp_update(Sccp *s, int temp, LatticeVal val)
+{
+    if (temp < 0 || temp >= s->sf->ssa_temp_count) return;
+    LatticeVal old = s->lat[temp];
+    LatticeVal now = lattice_meet(old, val);
+    if (now.kind == old.kind && now.value == old.value) return;
+    s->lat[temp] = now;
+    if (!s->in_ssa_wl[temp]) {
+        s->ssa_wl[s->ssa_wl_count++] = temp;
+        s->in_ssa_wl[temp] = true;
+    }
+}
+
+static void sccp_visit_phi(Sccp *s, const SSAPhi *phi)
+{
+    if (phi->eliminated) return;
+    LatticeVal val = { LATTICE_TOP, 0 };
+    for (int a = 0; a < phi->arg_count; a++)
+        if (s->reachable[phi->arg_blocks[a]])
+            val = lattice_meet(val, temp_lattice(s, phi->args[a]));
+    sccp_update(s, phi->dest, val);
+}
+
+static void sccp_visit_instr(Sccp *s, const IRInstr *ins)
+{
+    if (ins->dest.kind != OPER_TEMP || instr_dest_is_use(ins->op)) return;
+
+    LatticeVal val = { LATTICE_BOTTOM, 0 };
+    if (is_ssa_pure(ins->op)) {
+        LatticeVal a = oper_lattice(s, &ins->src1);
+        LatticeVal b = ins->src2.kind == OPER_NONE ? lattice_const(0)
+                                                   : oper_lattice(s, &ins->src2);
+        int64_t r;
+        if (a.kind == LATTICE_CONST && b.kind == LATTICE_CONST) {
+            if (ir_fold_instr(ins, a.value, b.value, &r)) val = lattice_const(r);
+        } else if (a.kind != LATTICE_BOTTOM && b.kind != LATTICE_BOTTOM) {
+            val.kind = LATTICE_TOP;
+        }
+    }
+    sccp_update(s, ins->dest.temp_id, val);
+}
+
+/* The edge into block 'to' can be taken */
+static void sccp_visit_edge(Sccp *s, int to)
+{
+    if (!s->reachable[to]) {
+        s->reachable[to] = true;
+        s->cfg_wl[s->cfg_wl_count++] = to;
+        return;
+    }
+    /* Visited before, but maybe without the values that come this way */
+    SSABlock *blk = &s->sf->blocks[to];
+    for (int p = 0; p < blk->phi_count; p++) sccp_visit_phi(s, &blk->phis[p]);
+}
+
+/* The index in blk->succs a conditional branch always takes, or -1.
+ * succs[0] is the branch target, succs[1] the block below. */
+static int sccp_known_branch(const Sccp *s, const SSABlock *blk)
+{
+    if (blk->succ_count != 2 || blk->instr_end <= blk->instr_start) return -1;
+    const IRInstr *term = &s->sf->ir_func->instrs[blk->instr_end - 1];
+    if (term->op != IR_JZ && term->op != IR_JNZ) return -1;
+    LatticeVal cond = oper_lattice(s, &term->src1);
+    if (cond.kind != LATTICE_CONST) return -1;
+    return (term->op == IR_JZ) == (cond.value == 0) ? 0 : 1;
+}
+
+static void sccp_visit_branch(Sccp *s, const SSABlock *blk)
+{
+    int known = sccp_known_branch(s, blk);
+    for (int i = 0; i < blk->succ_count; i++)
+        if (known < 0 || known == i) sccp_visit_edge(s, blk->succs[i]);
 }
 
 void ssa_sccp(SSAFunc *sf)
@@ -166,237 +221,68 @@ void ssa_sccp(SSAFunc *sf)
     int tc = sf->ssa_temp_count;
     if (tc <= 0 || sf->block_count == 0) return;
 
-    /* Lattice: all start at TOP */
-    LatticeVal *lat = (LatticeVal *)xcalloc((size_t)tc, sizeof(LatticeVal));
-    for (int i = 0; i < tc; i++) lat[i].kind = LATTICE_TOP;
+    Sccp s = { 0 };
+    s.sf        = sf;
+    s.lat       = (LatticeVal *)xcalloc((size_t)tc, sizeof(LatticeVal));
+    s.reachable = (bool *)xcalloc((size_t)sf->block_count, sizeof(bool));
+    s.ssa_wl    = (int *)xmalloc((size_t)tc * sizeof(int));
+    s.in_ssa_wl = (bool *)xcalloc((size_t)tc, sizeof(bool));
+    s.cfg_wl    = (int *)xmalloc((size_t)sf->block_count * sizeof(int));
+    for (int i = 0; i < tc; i++) s.lat[i].kind = LATTICE_TOP;
 
-    /* Block reachability */
-    bool *reachable = (bool *)xcalloc((size_t)sf->block_count, sizeof(bool));
-    reachable[0] = true;
-
-    /* SSA worklist: temps whose lattice value changed */
-    int *ssa_wl = (int *)xmalloc((size_t)tc * sizeof(int));
-    bool *in_ssa_wl = (bool *)xcalloc((size_t)tc, sizeof(bool));
-    int ssa_wl_count = 0;
-
-    /* CFG worklist: blocks to process */
-    int *cfg_wl = (int *)xmalloc((size_t)sf->block_count * sizeof(int));
-    bool *in_cfg_wl = (bool *)xcalloc((size_t)sf->block_count, sizeof(bool));
-    int cfg_wl_count = 0;
-
-    cfg_wl[cfg_wl_count++] = 0;
-    in_cfg_wl[0] = true;
-
-    /* Helper: evaluate instruction and return lattice value for dest */
-    #define VISIT_INSTR(ins) do {                                             \
-        LatticeVal new_val = { LATTICE_BOTTOM, 0 };                           \
-        if ((ins)->op == IR_LOAD_IMM) {                                       \
-            new_val = lattice_const((ins)->src1.imm);                         \
-        } else if ((ins)->op == IR_MOV) {                                     \
-            new_val = oper_lattice(&(ins)->src1, lat, tc);                    \
-        } else if ((ins)->op == IR_NEG || (ins)->op == IR_LOG_NOT) {          \
-            LatticeVal sv = oper_lattice(&(ins)->src1, lat, tc);              \
-            if (sv.kind == LATTICE_TOP) new_val.kind = LATTICE_TOP;           \
-            else if (sv.kind == LATTICE_CONST) {                              \
-                int64_t r;                                                    \
-                if (eval_unop((ins)->op, sv.value, &r))                       \
-                    new_val = lattice_const(r);                               \
-            }                                                                 \
-        } else if (is_ssa_pure((ins)->op) && (ins)->src2.kind != OPER_NONE) { \
-            LatticeVal lv = oper_lattice(&(ins)->src1, lat, tc);              \
-            LatticeVal rv = oper_lattice(&(ins)->src2, lat, tc);              \
-            if (lv.kind == LATTICE_TOP || rv.kind == LATTICE_TOP)             \
-                new_val.kind = LATTICE_TOP;                                   \
-            else if (lv.kind == LATTICE_CONST && rv.kind == LATTICE_CONST) {  \
-                int64_t r;                                                    \
-                if (eval_binop((ins)->op, lv.value, rv.value, &r, (ins)->extra))            \
-                    new_val = lattice_const(r);                               \
-            }                                                                 \
-        }                                                                     \
-        if ((ins)->dest.kind == OPER_TEMP) {                                  \
-            int _tid = (ins)->dest.temp_id;                                   \
-            if (_tid >= 0 && _tid < tc) {                                     \
-                LatticeVal old = lat[_tid];                                   \
-                lat[_tid] = lattice_meet(old, new_val);                       \
-                if (lat[_tid].kind != old.kind ||                             \
-                    (lat[_tid].kind == LATTICE_CONST &&                       \
-                     lat[_tid].value != old.value)) {                         \
-                    if (!in_ssa_wl[_tid]) {                                   \
-                        ssa_wl[ssa_wl_count++] = _tid;                        \
-                        in_ssa_wl[_tid] = true;                               \
-                    }                                                         \
-                }                                                             \
-            }                                                                 \
-        }                                                                     \
-    } while (0)
-
-    /* Process all reachable blocks */
-    while (cfg_wl_count > 0 || ssa_wl_count > 0) {
-        /* Process CFG worklist */
-        while (cfg_wl_count > 0) {
-            int b = cfg_wl[--cfg_wl_count];
-            in_cfg_wl[b] = false;
-            SSABlock *blk = &sf->blocks[b];
-
-            /* Evaluate phis */
-            for (int p = 0; p < blk->phi_count; p++) {
-                SSAPhi *phi = &blk->phis[p];
-                if (phi->eliminated) continue;
-                LatticeVal val = { LATTICE_TOP, 0 };
-                for (int a = 0; a < phi->arg_count; a++) {
-                    if (!reachable[phi->arg_blocks[a]]) continue;
-                    int arg = phi->args[a];
-                    LatticeVal av = (arg >= 0 && arg < tc) ?
-                        lat[arg] : (LatticeVal){ LATTICE_BOTTOM, 0 };
-                    val = lattice_meet(val, av);
-                }
-                int tid = phi->dest;
-                if (tid >= 0 && tid < tc) {
-                    LatticeVal old = lat[tid];
-                    lat[tid] = lattice_meet(old, val);
-                    if (lat[tid].kind != old.kind ||
-                        (lat[tid].kind == LATTICE_CONST &&
-                         lat[tid].value != old.value)) {
-                        if (!in_ssa_wl[tid]) {
-                            ssa_wl[ssa_wl_count++] = tid;
-                            in_ssa_wl[tid] = true;
-                        }
-                    }
-                }
-            }
-
-            /* Evaluate instructions */
-            for (int i = blk->instr_start; i < blk->instr_end; i++) {
-                IRInstr *ins = &fn->instrs[i];
-                VISIT_INSTR(ins);
-            }
-
-            /* Determine successors to add */
-            int last = blk->instr_end - 1;
-            if (last >= blk->instr_start) {
-                IRInstr *term = &fn->instrs[last];
-                if (term->op == IR_JZ || term->op == IR_JNZ) {
-                    LatticeVal cond = oper_lattice(&term->src1, lat, tc);
-                    if (cond.kind == LATTICE_CONST) {
-                        /* Only one successor is reachable */
-                        bool take_branch = (term->op == IR_JZ) ?
-                            (cond.value == 0) : (cond.value != 0);
-                        /* succs[0] = branch target, succs[1] = fallthrough */
-                        int target = take_branch ? 0 : 1;
-                        if (target < blk->succ_count) {
-                            int s = blk->succs[target];
-                            if (!reachable[s]) {
-                                reachable[s] = true;
-                                if (!in_cfg_wl[s]) {
-                                    cfg_wl[cfg_wl_count++] = s;
-                                    in_cfg_wl[s] = true;
-                                }
-                            }
-                        }
-                        goto next_block;
-                    }
-                }
-            }
-            /* All successors reachable */
-            for (int s = 0; s < sf->blocks[b].succ_count; s++) {
-                int succ = sf->blocks[b].succs[s];
-                if (!reachable[succ]) {
-                    reachable[succ] = true;
-                    if (!in_cfg_wl[succ]) {
-                        cfg_wl[cfg_wl_count++] = succ;
-                        in_cfg_wl[succ] = true;
-                    }
-                }
-            }
-            next_block:;
+    sccp_visit_edge(&s, 0);
+    while (s.cfg_wl_count > 0 || s.ssa_wl_count > 0) {
+        while (s.cfg_wl_count > 0) {
+            SSABlock *blk = &sf->blocks[s.cfg_wl[--s.cfg_wl_count]];
+            for (int p = 0; p < blk->phi_count; p++)
+                sccp_visit_phi(&s, &blk->phis[p]);
+            for (int i = blk->instr_start; i < blk->instr_end; i++)
+                sccp_visit_instr(&s, &fn->instrs[i]);
+            sccp_visit_branch(&s, blk);
         }
 
-        /* Process SSA worklist: re-evaluate uses of changed temps */
-        while (ssa_wl_count > 0) {
-            int tid = ssa_wl[--ssa_wl_count];
-            in_ssa_wl[tid] = false;
+        /* Look again at everything that uses a changed temp */
+        while (s.ssa_wl_count > 0) {
+            int tid = s.ssa_wl[--s.ssa_wl_count];
+            s.in_ssa_wl[tid] = false;
 
-            /* Find all uses of tid across all reachable blocks */
             for (int b = 0; b < sf->block_count; b++) {
-                if (!reachable[b]) continue;
+                if (!s.reachable[b]) continue;
                 SSABlock *blk = &sf->blocks[b];
-
-                /* Check phis */
-                for (int p = 0; p < blk->phi_count; p++) {
-                    SSAPhi *phi = &blk->phis[p];
-                    if (phi->eliminated) continue;
-                    bool uses_tid = false;
-                    for (int a = 0; a < phi->arg_count; a++) {
-                        if (phi->args[a] == tid) { uses_tid = true; break; }
-                    }
-                    if (uses_tid) {
-                        LatticeVal val = { LATTICE_TOP, 0 };
-                        for (int a = 0; a < phi->arg_count; a++) {
-                            if (!reachable[phi->arg_blocks[a]]) continue;
-                            int arg = phi->args[a];
-                            LatticeVal av = (arg >= 0 && arg < tc) ?
-                                lat[arg] : (LatticeVal){ LATTICE_BOTTOM, 0 };
-                            val = lattice_meet(val, av);
+                for (int p = 0; p < blk->phi_count; p++)
+                    for (int a = 0; a < blk->phis[p].arg_count; a++)
+                        if (blk->phis[p].args[a] == tid) {
+                            sccp_visit_phi(&s, &blk->phis[p]);
+                            break;
                         }
-                        int dest = phi->dest;
-                        if (dest >= 0 && dest < tc) {
-                            LatticeVal old = lat[dest];
-                            lat[dest] = lattice_meet(old, val);
-                            if (lat[dest].kind != old.kind ||
-                                (lat[dest].kind == LATTICE_CONST &&
-                                 lat[dest].value != old.value)) {
-                                if (!in_ssa_wl[dest]) {
-                                    ssa_wl[ssa_wl_count++] = dest;
-                                    in_ssa_wl[dest] = true;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                /* Check instructions */
                 for (int i = blk->instr_start; i < blk->instr_end; i++) {
                     IRInstr *ins = &fn->instrs[i];
-                    if (oper_uses_temp(&ins->src1, tid) ||
-                        oper_uses_temp(&ins->src2, tid)) {
-                        VISIT_INSTR(ins);
-                    }
-                }
-
-                /* Re-evaluate successor reachability when a branch
-                   condition changes (e.g. from CONST to BOTTOM).
-                   Without this, blocks guarded by a condition that was
-                   once constant-folded stay unreachable even after the
-                   lattice value widens. */
-                {
-                    int last = blk->instr_end - 1;
-                    if (last >= blk->instr_start) {
-                        IRInstr *term = &fn->instrs[last];
-                        if ((term->op == IR_JZ || term->op == IR_JNZ) &&
-                            oper_uses_temp(&term->src1, tid)) {
-                            LatticeVal cond = oper_lattice(&term->src1,
-                                                           lat, tc);
-                            if (cond.kind != LATTICE_CONST) {
-                                /* Condition no longer constant — ensure
-                                   all successors are reachable */
-                                for (int s = 0; s < blk->succ_count; s++) {
-                                    int succ = blk->succs[s];
-                                    if (!reachable[succ]) {
-                                        reachable[succ] = true;
-                                        if (!in_cfg_wl[succ]) {
-                                            cfg_wl[cfg_wl_count++] = succ;
-                                            in_cfg_wl[succ] = true;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    if (!oper_uses_temp(&ins->src1, tid) &&
+                        !oper_uses_temp(&ins->src2, tid))
+                        continue;
+                    sccp_visit_instr(&s, ins);
+                    if (ins->op == IR_JZ || ins->op == IR_JNZ)
+                        sccp_visit_branch(&s, blk);
                 }
             }
         }
     }
-    #undef VISIT_INSTR
+
+    const LatticeVal *lat = s.lat;
+    const bool *reachable = s.reachable;
+
+    /* Values no longer flow along edges that are never taken */
+    for (int b = 0; b < sf->block_count; b++) {
+        SSABlock *blk = &sf->blocks[b];
+        int known = reachable[b] ? sccp_known_branch(&s, blk) : -1;
+        for (int e = 0; e < blk->succ_count; e++) {
+            if (reachable[b] && (known < 0 || known == e)) continue;
+            SSABlock *to = &sf->blocks[blk->succs[e]];
+            for (int p = 0; p < to->phi_count; p++)
+                for (int a = 0; a < to->phis[p].arg_count; a++)
+                    if (to->phis[p].arg_blocks[a] == b) to->phis[p].args[a] = -1;
+        }
+    }
 
     /* ── Apply results: replace constants, fold branches ── */
     for (int b = 0; b < sf->block_count; b++) {
@@ -451,23 +337,15 @@ void ssa_sccp(SSAFunc *sf)
                 ins->src1 = (IROper){0};
             }
         }
-
-        /* Eliminate phis whose result is constant */
-        for (int p = 0; p < blk->phi_count; p++) {
-            SSAPhi *phi = &blk->phis[p];
-            if (phi->eliminated) continue;
-            int t = phi->dest;
-            if (t >= 0 && t < tc && lat[t].kind == LATTICE_CONST)
-                phi->eliminated = true;
-        }
+        /* Phis with a constant result stay: other phis may still refer to them.
+         * If none does, ADCE removes them. */
     }
 
-    free(lat);
-    free(reachable);
-    free(ssa_wl);
-    free(in_ssa_wl);
-    free(cfg_wl);
-    free(in_cfg_wl);
+    free(s.lat);
+    free(s.reachable);
+    free(s.ssa_wl);
+    free(s.in_ssa_wl);
+    free(s.cfg_wl);
 }
 
 /* ═════════════════════════════════════════════════════════════
