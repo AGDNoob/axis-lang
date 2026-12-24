@@ -1123,8 +1123,10 @@ int pe_write(PECtx *ctx, const X64Ctx *x64)
     opt.SizeOfHeaders               = (uint32_t)headers_size;
     opt.Subsystem                   = 3;       /* IMAGE_SUBSYSTEM_WINDOWS_CUI (console) */
     opt.DllCharacteristics          = 0x8160;  /* NX_COMPAT|DYNAMIC_BASE|HIGH_ENTROPY_VA|TERMINAL_SERVER_AWARE */
-    opt.SizeOfStackReserve          = 0x100000;
-    opt.SizeOfStackCommit           = 0x1000;
+    /* Committed as a whole: functions do not probe the guard page when they set
+     * up a frame larger than a page.  8 MiB is also the default on Linux. */
+    opt.SizeOfStackReserve          = 0x800000;
+    opt.SizeOfStackCommit           = 0x800000;
     opt.SizeOfHeapReserve           = 0x100000;
     opt.SizeOfHeapCommit            = 0x1000;
     opt.NumberOfRvaAndSizes         = 16;
