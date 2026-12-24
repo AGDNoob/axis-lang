@@ -160,6 +160,8 @@ static void emit(IRGen *g, IROpcode op, IROper dest, IROper src1,
     ins->src1  = src1;
     ins->src2  = src2;
     ins->extra = extra;
+    ins->scale = 0;
+    ins->disp  = 0;
     ins->loc   = loc;
 }
 
@@ -1713,6 +1715,8 @@ static void dump_func(FILE *f, const IRFunc *fn)
                 fprintf(f, ", ");
                 dump_oper(f, ins->src2);
             }
+            if (ins->scale || ins->disp)
+                fprintf(f, "  * %d %+d", ins->scale, ins->disp);
             if (ins->extra)
                 fprintf(f, "  ; extra=%d", ins->extra);
             fputc('\n', f);
