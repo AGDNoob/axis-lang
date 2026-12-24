@@ -1,0 +1,91 @@
+// EXPECT: 1
+// INPUT: 3
+// INPUT: 90000000
+// OUTPUT: 160
+// OUTPUT: 160
+// OUTPUT: 192
+// OUTPUT: 332
+// OUTPUT: 9332
+// OUTPUT: 3996
+// OUTPUT: 0
+// OUTPUT: 5
+mode compile
+
+// What does not change in a loop is calculated and loaded before it, but only
+// if the loop runs, nothing in it can change it, and the index is right
+func change(update list: (i32; 6), n: i32):
+    when n > 0:
+        change(list, n - 1)
+    list[n] = list[n] + 1
+
+func nested(update grid: ((i32; 5); 5), rows: i32, k: i32) -> i32:
+    sum: i32 = 0
+    for i in range(0, rows):
+        for j in range(0, 5):
+            sum += grid[i][j] * grid[k][i] + rows * k
+            when j == k:
+                grid[k][i] = sum & 7
+    return sum
+
+func main() -> i32:
+    list: (i32; 6) = [5, 6, 7, 8, 9, 10]
+    n: i32 = input()
+    wild: i32 = input()
+    i: i32 = 0
+    sum: i32 = 0
+
+    // The index is only right if the condition is true, which it never is
+    while i < 20:
+        when i > 50:
+            sum += list[wild]
+        sum += list[n]
+        i += 1
+    writeln(sum)
+
+    // The loop does not run at all
+    i = 0
+    while i < n - 3:
+        sum += list[wild] * list[wild + 1]
+        i += 1
+    writeln(sum)
+
+    // Changed by the loop itself, by a function, after the first use
+    i = 0
+    while i < 4:
+        sum += list[n]
+        list[i] = i
+        i += 1
+    writeln(sum)
+    i = 0
+    while i < 4:
+        change(list, n)
+        sum += list[1] * 10
+        i += 1
+    writeln(sum)
+
+    // Not before the loop is left in another way
+    i = 0
+    while True:
+        when i == n:
+            stop
+        when i > n:
+            sum += list[wild]
+        sum += n * 1000
+        i += 1
+    writeln(sum)
+
+    grid: ((i32; 5); 5)
+    for a in range(0, 5):
+        for b in range(0, 5):
+            grid[a][b] = a * 5 + b
+    writeln(nested(grid, 5, n))
+    writeln(nested(grid, 0, wild))
+    writeln(grid[3][4])
+
+    // The error comes first, the wrong index would come later
+    i = n - 3
+    while i < 10:
+        writeln(100 / i)
+        sum += list[wild]
+        i += 1
+    return sum
