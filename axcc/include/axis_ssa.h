@@ -211,6 +211,13 @@ void ssa_copyprop(SSAFunc *sf);
 /* Aggressive Dead Code Elimination – removes all non-essential instrs */
 void ssa_adce(SSAFunc *sf);
 
+/* Simplify arithmetic, and replace divisions by constants (ssa_arith.c) */
+void ssa_arith(SSAFunc *sf);
+
+/* Replace multiplications by constants with shifts and additions.  Other
+ * passes understand a multiplication better, so this comes late. */
+void ssa_expand_mul(SSAFunc *sf);
+
 /* Global Value Numbering – eliminate redundant computations */
 void ssa_gvn(SSAFunc *sf);
 

@@ -1512,11 +1512,13 @@ static void ssa_optimize_func(IRFunc *fn, Arena *arena, bool verbose)
 
     ssa_sccp(&sf);
     ssa_copyprop(&sf);
+    ssa_arith(&sf);
     ssa_gvn(&sf);
     ssa_phi_elim(&sf);
     ssa_adce(&sf);
 
     ssa_licm(&sf);
+    ssa_expand_mul(&sf);
     ssa_insn_schedule(&sf);
 
     ssa_destruct(&sf);
