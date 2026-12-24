@@ -1,0 +1,120 @@
+// INPUT: 3
+// OUTPUT: 13
+// OUTPUT: 5
+// OUTPUT: 5
+// OUTPUT: -1576827021
+// OUTPUT: 1105
+// OUTPUT: -347653978
+// OUTPUT: 10
+// OUTPUT: -1132599195
+// OUTPUT: 6
+// OUTPUT: 83
+// OUTPUT: 77
+// OUTPUT: 11012
+// OUTPUT: -1132599195
+// OUTPUT: 105
+// OUTPUT: -2118141177
+// OUTPUT: -1771844837
+// Functions work on the variable of the caller instead of a copy, but only if
+// that makes no difference.
+mode compile
+
+Table: field:
+    name: i64
+    v: (i32; 40)
+    sum: i32
+
+// Only reads: no copy
+func at(v: (i32; 40), i: i32) -> i32:
+    return v[i]
+
+// Nobody else has the variable: no copy
+func set(update v: (i32; 40), i: i32, x: i32):
+    v[i] = x
+
+// The same variable for both: a must keep its old values, and the last
+// parameter that is written back wins
+func add(update a: (i32; 40), b: (i32; 40), i: i32) -> i32:
+    a[i] = a[i] + 100
+    a[i + 1] = b[i] + b[i + 1]
+    return copy b[i]
+
+func both(update a: (i32; 40), update b: (i32; 40), i: i32) -> i32:
+    a[i] = 1000
+    b[i + 1] = 2000
+    return a[i] + b[i]
+
+// A part of the same variable
+func part(update t: Table, v: (i32; 40), i: i32) -> i32:
+    t.v[i] = 77
+    t.sum = v[i] + t.v[i]
+    return copy v[i]
+
+// Has a copy, because it changes it
+func mirror(copy v: (i32; 40), n: i32) -> i32:
+    for i in range(0, n):
+        v[i] = v[39 - i] + 1
+    return v[0] * 1000 + v[n - 1]
+
+// The array is changed while the arguments are calculated: it is passed as it
+// was, but the changes of both calls count
+func touch(update v: (i32; 40), i: i32) -> i32:
+    v[i] += 5
+    return copy v[i]
+
+func first(update v: (i32; 40), x: i32, i: i32) -> i32:
+    old: i32 = copy v[i]
+    v[i + 1] = x
+    return old
+
+func quicksort(update v: (i32; 40), low: i32, high: i32):
+    when low >= high:
+        return
+    pivot: i32 = copy v[high]
+    i: i32 = low
+    for j in range(low, high):
+        when v[j] < pivot:
+            t: i32 = copy v[i]
+            v[i] = copy v[j]
+            v[j] = t
+            i += 1
+    v[high] = copy v[i]
+    v[i] = pivot
+    quicksort(v, low, i - 1)
+    quicksort(v, i + 1, high)
+
+func checksum(v: (i32; 40)) -> i32:
+    h: i32 = 7
+    for i in range(0, 40):
+        h = h * 31 + v[i]
+    return h
+
+func main() -> i32:
+    k: i32 = input()
+    a: (i32; 40)
+    t: Table
+    for i in range(0, 40):
+        a[i] = (i * 17 + k) % 41
+        t.v[i] = i + k
+    writeln(at(a, k))
+    set(a, k, 5)
+    writeln(at(a, k))
+    writeln(add(a, a, k))
+    writeln(checksum(a))
+    writeln(both(a, a, k))
+    writeln(checksum(a))
+    writeln(add(a, t.v, k + 4))
+    writeln(checksum(a))
+    writeln(part(t, t.v, k))
+    writeln(t.sum)
+    writeln(t.v[k])
+    writeln(mirror(a, k + 10))
+    writeln(checksum(a))
+    writeln(first(a, touch(a, k), k))
+    writeln(checksum(a))
+    quicksort(a, 0, 39)
+    writeln(checksum(a))
+    for i in range(0, 39):
+        when a[i] > a[i + 1]:
+            writeln("not sorted")
+    return 0

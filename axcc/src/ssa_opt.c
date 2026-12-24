@@ -963,6 +963,7 @@ static void optimize_in(Arena *scratch, IRFunc *fn, OptLevel level, Arena *arena
 void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
 {
     /* Inlining and tail calls work on flat IR before SSA construction */
+    opt_share_params(ir);
     for (int fi = 0; fi < ir->func_count; fi++)
         opt_clean_jumps(&ir->funcs[fi], false);
     if (verbose) fprintf(stderr, "[ssa] inlining (pre-SSA)...\n");
@@ -993,6 +994,7 @@ OptLevel ssa_optimize_script(IRProgram *ir, Arena *arena, bool verbose)
         opt_clean_jumps(&ir->top_level, false);
         return OPT_O0;
     }
+    opt_share_params(ir);
     Arena scratch;
     arena_init(&scratch);
     for (int fi = 0; fi < ir->func_count; fi++)

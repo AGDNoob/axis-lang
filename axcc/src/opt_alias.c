@@ -16,7 +16,8 @@
 /* What the value of a temp can point to */
 typedef enum {
     PTR_NONE,       /* nothing: it is a number */
-    PTR_FRAME,      /* the bytes [start, end) of the frame */
+    PTR_FRAME,      /* the bytes [start, end) of the frame; from 0 on, the
+                     * variables of the caller that no other parameter points to */
     PTR_ANY         /* a leaked object or memory outside of the frame */
 } PtrKind;
 
@@ -49,6 +50,21 @@ static Ptr reach(const IRFunc *fn, int offset, int extent)
     if (extent > 0) return (Ptr){ PTR_FRAME, offset, offset + extent };
     const IRObject *o = ir_object_at(fn, offset);
     return o ? (Ptr){ PTR_FRAME, o->offset, o->offset + o->size } : whole_frame;
+}
+
+/* What a parameter points to */
+static Ptr param_ptr(const IRFunc *fn, int offset)
+{
+    int64_t start = 0;
+    for (int p = 0; p < fn->param_count; p++) {
+        const IRParamInfo *info = &fn->param_info[p];
+        int64_t end = start + info->copy_size;
+        if (!info->exclusive) continue;
+        if (end > INT_MAX) break;
+        if (info->offset == offset) return (Ptr){ PTR_FRAME, (int)start, (int)end };
+        start = end;
+    }
+    return (Ptr){ PTR_ANY, 0, 0 };
 }
 
 /* ── Analysis ─────────────────────────────────────────────── */
@@ -91,7 +107,11 @@ static Ptr result_ptr(const MemInfo *m, const IRInstr *ins)
         if (b.kind == PTR_FRAME && a.kind == PTR_ANY) return b;
         return join(a, b);
     }
-    case IR_LOAD_VAR: case IR_FIELD_LOAD: case IR_INDEX_LOAD: case IR_CALL:
+    case IR_LOAD_VAR:
+        if (ins->dest.size == 8 && ins->src1.kind == OPER_STACK)
+            return param_ptr(m->fn, ins->src1.stack_off);
+        /* fall through */
+    case IR_FIELD_LOAD: case IR_INDEX_LOAD: case IR_CALL:
         return (Ptr){ ins->dest.size == 8 ? PTR_ANY : PTR_NONE, 0, 0 };
     default:
         return (Ptr){ PTR_NONE, 0, 0 };
@@ -401,7 +421,7 @@ bool mem_store_range(const MemInfo *m, const IRInstr *ins, int *start, int *end)
         return false;
     *start = p.start;
     *end   = p.end;
-    return p.kind == PTR_FRAME;
+    return p.kind == PTR_FRAME && p.start < 0;
 }
 
 bool mem_exact_store(const IRInstr *ins, int *start, int *end)

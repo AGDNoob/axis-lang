@@ -68,8 +68,7 @@ typedef struct {
     const InlineLimits *limits;
     Node               *nodes;      /* in the order of ir->funcs */
     int                 count;
-    int                *by_name;    /* hash table of nodes, -1: empty */
-    int                 name_cap;   /* a power of 2 */
+    FuncNames           names;
     int                *callees;    /* the called nodes, call by call */
     int                *order;      /* nodes, callees before callers */
     int                 budget;     /* cost that may still be added */
@@ -92,24 +91,10 @@ int func_max_label(const IRFunc *fn)
 
 /* ── Call graph ───────────────────────────────────────────── */
 
-static uint32_t hash_name(const char *s)
+/* The function that a call calls, or -1 if it is part of the runtime */
+static int find_func(const Inliner *in, const IRInstr *call)
 {
-    uint32_t h = 2166136261u;       /* FNV-1a */
-    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
-    return h;
-}
-
-/* The place of a name in the hash table, or where it belongs */
-static int *find_name(const Inliner *in, const char *name)
-{
-    uint32_t mask = (uint32_t)in->name_cap - 1;
-    uint32_t i = hash_name(name) & mask;
-    while (in->by_name[i] >= 0) {
-        const char *other = in->nodes[in->by_name[i]].fn->name;
-        if (other == name || strcmp(other, name) == 0) break;
-        i = (i + 1) & mask;
-    }
-    return &in->by_name[i];
+    return ir_find_func(&in->names, in->ir, call->src1.func_name);
 }
 
 /* The labels of the whole program are numbered in a row.  Numbers of its own
@@ -152,17 +137,13 @@ static void build_call_graph(Inliner *in)
     in->count = ir->func_count;
     in->nodes = (Node *)xcalloc((size_t)in->count + 1, sizeof(Node));
 
-    in->name_cap = 16;
-    while (in->name_cap < in->count * 2) in->name_cap *= 2;
-    in->by_name = (int *)xmalloc((size_t)in->name_cap * sizeof(int));
-    for (int i = 0; i < in->name_cap; i++) in->by_name[i] = -1;
+    ir_name_funcs(&in->names, ir);
 
     int calls = 0, max_label = 0;
     for (int f = 0; f < in->count; f++) {
         IRFunc *fn = &ir->funcs[f];
         in->nodes[f].fn = fn;
         in->nodes[f].frame_user = -1;
-        *find_name(in, fn->name) = f;
         max_label = AXIS_MAX(max_label, func_max_label(fn));
         for (int i = 0; i < fn->instr_count; i++)
             if (fn->instrs[i].op == IR_CALL) calls++;
@@ -176,7 +157,7 @@ static void build_call_graph(Inliner *in)
         node->first_call = calls;
         for (int i = 0; i < node->fn->instr_count; i++)
             if (node->fn->instrs[i].op == IR_CALL)
-                in->callees[calls++] = *find_name(in, node->fn->instrs[i].src1.func_name);
+                in->callees[calls++] = find_func(in, &node->fn->instrs[i]);
         node->call_count = calls - node->first_call;
         renumber_labels(node, number);
         measure(node);
@@ -282,6 +263,7 @@ static void add_params(Body *body, const IRFunc *callee, const IROper *args,
 {
     for (int p = 0; p < callee->param_count; p++) {
         const IRParamInfo *info = &callee->param_info[p];
+        if (info->offset == 0) continue;        /* not used */
         IROper slot = { .kind = OPER_STACK, .size = info->size,
                         .stack_off = info->offset + by->stack };
         add(body, (IRInstr){ .op = IR_STORE_VAR, .dest = slot, .src1 = args[p],
@@ -439,7 +421,7 @@ static void unroll_recursion(Inliner *in, int f)
     for (int i = 0, c = 0; i < fn->instr_count; i++) {
         const IRInstr *ins = &fn->instrs[i];
         if (ins->op != IR_CALL) continue;
-        callees[c]  = *find_name(in, ins->src1.func_name);
+        callees[c]  = find_func(in, ins);
         shifts[c++] = NOT_INLINED;
         if (callees[c - 1] != f || !has_its_args(fn, i, fn)) continue;
         const IRInstr *next = ins + 1;
@@ -522,7 +504,7 @@ static void remove_unused(Inliner *in, int main_node)
         const IRFunc *fn = &ir->funcs[todo[--count]];
         for (int i = 0; i < fn->instr_count; i++) {
             if (fn->instrs[i].op != IR_CALL) continue;
-            int callee = *find_name(in, fn->instrs[i].src1.func_name);
+            int callee = find_func(in, &fn->instrs[i]);
             if (callee < 0 || used[callee]) continue;
             used[callee] = true;
             todo[count++] = callee;
@@ -541,7 +523,7 @@ void opt_inline(IRProgram *ir, OptLevel level)
 {
     Inliner in = { .ir = ir, .limits = &inline_limits[level] };
     build_call_graph(&in);
-    int main_node = *find_name(&in, "main");
+    int main_node = ir_find_func(&in.names, ir, "main");
 
     if (main_node >= 0) {
         sort_call_graph(&in, main_node);
@@ -556,7 +538,7 @@ void opt_inline(IRProgram *ir, OptLevel level)
     }
 
     free(in.nodes);
-    free(in.by_name);
+    ir_free_names(&in.names);
     free(in.callees);
     free(in.order);
 }

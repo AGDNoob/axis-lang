@@ -1573,17 +1573,21 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
         int          size = type_node_size(&g->types, p->type_node);
 
         add_variable(g, p->stack_offset, size, p->input_flag_offset);
-        *info = (IRParamInfo){ p->stack_offset, size, is_unsigned(g, type) };
+        *info = (IRParamInfo){ .offset = p->stack_offset, .size = size,
+                               .is_unsigned = is_unsigned(g, type), .result_of = -1 };
         if (is_aggregate(g, type)) {
             /* Passed by address, and copied */
-            *info = (IRParamInfo){ alloc_hidden(g, 8), 8, false };
+            *info = (IRParamInfo){ .offset = alloc_hidden(g, 8), .size = 8,
+                                   .copy_offset = p->stack_offset, .copy_size = size,
+                                   .result_of = -1 };
             Place from = { .base = load_slot(g, info->offset, 8, false, fn->loc) };
             emit_copy(g, stack_place(p->stack_offset), from, size, false, fn->loc);
             out->takes_addresses = true;
         }
         if (p->is_update) {
             ir_add_object(out, p->wb_offset, 8);
-            out->param_info[hidden++] = (IRParamInfo){ p->wb_offset, 8, false };
+            out->param_info[hidden++] =
+                (IRParamInfo){ .offset = p->wb_offset, .size = 8, .result_of = i };
             out->takes_addresses = true;
         }
         irgen_scope_add(g, p->name, p->stack_offset);

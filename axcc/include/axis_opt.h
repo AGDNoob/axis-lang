@@ -37,6 +37,14 @@ void opt_remove_unused(IRFunc *fn);
 bool opt_dead_store(IRFunc *fn);
 
 /* ═════════════════════════════════════════════════════════════
+ * Arrays and fields as parameters (opt_params.c)
+ * ═════════════════════════════════════════════════════════════ */
+
+/* Functions use the variable of the caller instead of a copy, if nobody can see
+ * a difference.  Runs before everything else, on the whole program. */
+void opt_share_params(IRProgram *ir);
+
+/* ═════════════════════════════════════════════════════════════
  * Tail calls (opt_tailcall.c)
  * ═════════════════════════════════════════════════════════════ */
 

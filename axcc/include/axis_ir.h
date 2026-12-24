@@ -169,6 +169,13 @@ typedef struct {
     int  offset;      /* rbp-relative offset (negative) */
     int  size;        /* byte width (1, 2, 4, 8)        */
     bool is_unsigned; /* loads of the parameter zero-extend */
+    int  copy_offset, copy_size; /* the parameter is the address of an array or
+                       * field, and the function starts with a copy of it to
+                       * here; otherwise the size is 0 */
+    int  result_of;   /* where the 'update' parameter with this number is
+                       * written back, otherwise -1 */
+    bool exclusive;   /* no other parameter points to the same variable
+                       * (opt_share_params) */
 } IRParamInfo;
 
 /* The bytes of one variable, parameter or hidden slot of the frame */
@@ -231,8 +238,18 @@ const IRObject *ir_object_at(const IRFunc *fn, int offset);
  * further down in this one */
 void            ir_append_objects(IRFunc *to, const IRFunc *from, int shift);
 /* Remove the objects that are not used any more and place the others close
- * together.  Afterwards nothing is known about them, so this comes last. */
+ * together.  Parameters that are not used are at offset 0 then. */
 void            ir_shrink_frame(IRFunc *fn);
+
+/* The functions of a program by name (irmem.c) */
+typedef struct {
+    int *slots;                 /* hash table of functions, -1: empty */
+    int  cap;                   /* a power of 2 */
+} FuncNames;
+void ir_name_funcs(FuncNames *names, const IRProgram *ir);
+void ir_free_names(FuncNames *names);
+/* The number of the function in the program, or -1 */
+int  ir_find_func(const FuncNames *names, const IRProgram *ir, const char *name);
 
 /* Does the instruction read its dest operand (as an address or as the value
  * to keep) instead of only writing it? */

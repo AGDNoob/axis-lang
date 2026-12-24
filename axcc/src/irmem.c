@@ -1,5 +1,6 @@
 /*
- * irmem.c – Which bytes of the stack frame belong together.
+ * irmem.c – Which bytes of the stack frame belong together, and the functions
+ * of a program by name.
  *
  * Every variable, parameter and hidden slot is one object.  An address that is
  * calculated from an object never leaves it, because an array index outside of
@@ -7,6 +8,8 @@
  */
 
 #include "axis_ir.h"
+#include <stdlib.h>
+#include <string.h>
 
 /* The first object that ends above offset, or object_count */
 static int find_object(const IRFunc *fn, int offset)
@@ -55,6 +58,7 @@ void ir_add_object(IRFunc *fn, int offset, int size)
 void ir_shrink_frame(IRFunc *fn)
 {
     int  *offset = (int *)xcalloc((size_t)fn->object_count + 1, sizeof(int));
+    int  *order  = (int *)xmalloc(((size_t)fn->object_count + 1) * sizeof(int));
     bool *used   = (bool *)xcalloc((size_t)fn->object_count + 1, sizeof(bool));
     bool  known  = true;
 
@@ -72,7 +76,7 @@ void ir_shrink_frame(IRFunc *fn)
     }
 
     /* Small objects come last, that is where addresses need the fewest bytes */
-    int size = 0, limit = INT32_MAX;
+    int size = 0, limit = INT32_MAX, placed = 0;
     while (known && limit > 0) {
         int next = 0;
         for (int o = 0; o < fn->object_count; o++) {
@@ -82,6 +86,7 @@ void ir_shrink_frame(IRFunc *fn)
             if (s != limit) continue;
             while (align > s) align /= 2;
             offset[o] = size = AXIS_ALIGN(size + s, align);
+            order[placed++] = o;
         }
         limit = next;
     }
@@ -104,10 +109,18 @@ void ir_shrink_frame(IRFunc *fn)
             ? fn->param_info[p].offset - offset[o] - fn->objects[o].offset : 0;
     }
     if (known) {
+        IRObject *objects = (IRObject *)xmalloc(((size_t)placed + 1) * sizeof(IRObject));
+        for (int k = 0; k < placed; k++)        /* the last one is the lowest */
+            objects[placed - 1 - k] =
+                (IRObject){ -offset[order[k]], fn->objects[order[k]].size };
+        free(fn->objects);
+        fn->objects      = objects;
+        fn->object_count = placed;
+        fn->object_cap   = placed + 1;
         fn->stack_size   = AXIS_ALIGN(size, 8);
-        fn->object_count = 0;                   /* they are not sorted any more */
     }
     free(offset);
+    free(order);
     free(used);
 }
 
@@ -115,4 +128,47 @@ void ir_append_objects(IRFunc *to, const IRFunc *from, int shift)
 {
     for (int i = 0; i < from->object_count; i++)
         ir_add_object(to, from->objects[i].offset - shift, from->objects[i].size);
+}
+
+/* ── Functions by name ────────────────────────────────────── */
+
+static uint32_t hash_name(const char *s)
+{
+    uint32_t h = 2166136261u;       /* FNV-1a */
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
+
+/* The place of a name in the hash table, or where it belongs */
+static int *find_name(const FuncNames *names, const IRProgram *ir, const char *name)
+{
+    uint32_t mask = (uint32_t)names->cap - 1;
+    uint32_t i = hash_name(name) & mask;
+    while (names->slots[i] >= 0) {
+        const char *other = ir->funcs[names->slots[i]].name;
+        if (other == name || strcmp(other, name) == 0) break;
+        i = (i + 1) & mask;
+    }
+    return &names->slots[i];
+}
+
+void ir_name_funcs(FuncNames *names, const IRProgram *ir)
+{
+    names->cap = 16;
+    while (names->cap < ir->func_count * 2) names->cap *= 2;
+    names->slots = (int *)xmalloc((size_t)names->cap * sizeof(int));
+    for (int i = 0; i < names->cap; i++) names->slots[i] = -1;
+    for (int f = 0; f < ir->func_count; f++)
+        *find_name(names, ir, ir->funcs[f].name) = f;
+}
+
+void ir_free_names(FuncNames *names)
+{
+    free(names->slots);
+    *names = (FuncNames){ 0 };
+}
+
+int ir_find_func(const FuncNames *names, const IRProgram *ir, const char *name)
+{
+    return *find_name(names, ir, name);
 }
