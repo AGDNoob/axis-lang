@@ -22,27 +22,6 @@ static void tco_func(IRFunc *fn)
     /* The variables behind the addresses are gone after the tail call */
     if (fn->takes_addresses) return;
 
-    /* Bail out if any self-call is NOT in tail position.
-     * Mixing TCO and non-TCO self-calls causes stale register temps
-     * after SSA promotion (STORE_VAR writes to the stack but the
-     * loop header reads from register temps that are never reloaded). */
-    for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
-        if (ins->op != IR_CALL) continue;
-        if (ins->src1.kind != OPER_FUNC) continue;
-        if (strcmp(ins->src1.func_name, fn->name) != 0) continue;
-        /* Is this call in tail position? */
-        if (i + 1 < fn->instr_count) {
-            IRInstr *next = &fn->instrs[i + 1];
-            if (next->op == IR_RET &&
-                next->src1.kind == OPER_TEMP &&
-                ins->dest.kind == OPER_TEMP &&
-                next->src1.temp_id == ins->dest.temp_id)
-                continue;  /* tail call — ok */
-        }
-        return;  /* non-tail self-call found — skip TCO entirely */
-    }
-
     int entry_label = -1;  /* lazily allocated */
 
     for (int i = 0; i < fn->instr_count; i++) {

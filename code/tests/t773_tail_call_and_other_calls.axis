@@ -1,0 +1,75 @@
+// INPUT: 300
+// OUTPUT: 59
+// OUTPUT: 50 4161 6780 9927 13
+// OUTPUT: 3 9 109 103 203 47 147 9 247 91 191 35 2006
+// OUTPUT: 4501600
+mode compile
+
+// Functions with a call of themselves at the end and another one before it
+func sort(update list: (i32; 40), low: i32, high: i32, update steps: i32) -> i32:
+    when low >= high:
+        return steps
+    pivot: i32 = copy list[(low + high) / 2]
+    i: i32 = low
+    j: i32 = high
+    while i <= j:
+        while list[i] < pivot:
+            i += 1
+        while list[j] > pivot:
+            j -= 1
+        when i <= j:
+            t: i32 = copy list[i]
+            list[i] = copy list[j]
+            list[j] = t
+            i += 1
+            j -= 1
+            steps += 1
+    sort(list, low, j, steps)
+    return sort(list, i, high, steps)
+
+func ackermann(m: i32, n: i32) -> i32:
+    when m == 0:
+        return n + 1
+    when n == 0:
+        return ackermann(m - 1, 1)
+    return ackermann(m - 1, ackermann(m, n - 1))
+
+func swap_args(n: i32, a: i32, b: i32, c: u8) -> i32:
+    when n == 0:
+        return a * 1000 + b
+    x: i32 = 0
+    when n > 3 and n % 4 == 0:
+        x = swap_args(n / 4, b, a, 9)
+    write(c)
+    write(" ")
+    return swap_args(n - 1, b + x % 10, a, c + 100)
+
+func deep(n: i64, sum: i64) -> i64:
+    when n == 0:
+        return sum
+    more: i64 = 0
+    when n % 1000 == 0:
+        more = deep(n % 7 + 2, 5)
+    return deep(n - 1, sum + more + n)
+
+func main() -> i32:
+    n: i32 = input()
+    list: (i32; 40)
+    i: i32 = 0
+    x: i32 = n
+    while i < 40:
+        x = (x * 1103 + 12345) % 10007
+        list[i] = x
+        i += 1
+    steps: i32 = 0
+    writeln(sort(list, 0, 39, steps))
+    i = 0
+    while i < 40:
+        write(list[i])
+        write(" ")
+        i += 13
+    writeln(ackermann(2, 5))
+    writeln(swap_args(9, 1, 2, 3))
+    big: i64 = copy n as i64
+    writeln(deep(big * 10, 0))
+    return 0
