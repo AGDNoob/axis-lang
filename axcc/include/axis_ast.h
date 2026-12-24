@@ -22,6 +22,9 @@ typedef struct ASTFieldMember ASTFieldMember;
 typedef struct {
     const char *path;           /* as shown in messages */
     const char *text;
+    const char *prefix;         /* in front of all names of this file:
+                                 * "geometry" for "geometry.Vec2", NULL if
+                                 * the program has only one file */
 } SourceFile;
 
 /* ═════════════════════════════════════════════════════════════
@@ -37,7 +40,8 @@ struct ASTTypeNode {
     TypeNodeKind kind;
     SrcLoc       loc;
     union {
-        struct { const char *name; }                simple;
+        /* file: the imported file in front of the name (geometry.Vec2) */
+        struct { const char *name; const char *file; } simple;
         struct { ASTTypeNode *elem; int size; }     array;
     };
 };
@@ -92,6 +96,7 @@ struct ASTExpr {
         /* EXPR_CALL */
         struct {
             const char *name;
+            const char *file;           /* imported file or NULL */
             ASTExpr   **args;
             bool       *update_flags;   /* per-arg "update" flag */
             int         arg_count;
@@ -104,7 +109,11 @@ struct ASTExpr {
         struct { ASTExpr *object; const char *member; }         field_access;
 
         /* EXPR_ENUM_ACCESS */
-        struct { const char *enum_name; const char *variant; }  enum_access;
+        struct {
+            const char *enum_name;
+            const char *variant;
+            const char *file;           /* imported file or NULL */
+        } enum_access;
 
         /* EXPR_ARRAY_LIT */
         struct { ASTExpr **elements; int count; }               array_lit;
@@ -321,6 +330,7 @@ typedef struct {
     ASTStmt     **body;
     int           body_count;
     int           stack_size;   /* filled by semantic pass */
+    bool          is_exported;
     SrcLoc        loc;
     const SourceFile *file;     /* where loc and all locations below are */
 } ASTFunction;
@@ -340,6 +350,7 @@ typedef struct {
     ASTFieldMember *members;    /* arena-allocated array */
     int             member_count;
     bool            is_const;   /* no member can be changed */
+    bool            is_exported;
     SrcLoc          loc;
     const SourceFile *file;
 } ASTFieldDef;
@@ -356,9 +367,30 @@ typedef struct {
     const char     *underlying_type;  /* e.g. "i32" (default) */
     ASTEnumVariant *variants;         /* arena-allocated array */
     int             variant_count;
+    bool            is_exported;
     SrcLoc          loc;
     const SourceFile *file;
 } ASTEnumDef;
+
+/* ═════════════════════════════════════════════════════════════
+ * Imports
+ * ═════════════════════════════════════════════════════════════ */
+
+/* One name in "import a, b as c from file" */
+typedef struct {
+    const char *name;           /* as defined in the other file */
+    const char *local;          /* as used here (after "as")    */
+    SrcLoc      loc;
+} ASTImportName;
+
+typedef struct {
+    const char    *path;        /* as written: "shapes/circle"  */
+    const char    *local;       /* "circle" or the name after "as", NULL if
+                                 * single names are imported     */
+    ASTImportName *names;       /* arena-allocated array         */
+    int            name_count;
+    SrcLoc         loc;         /* of the path                   */
+} ASTImport;
 
 /* ═════════════════════════════════════════════════════════════
  * Program (root node)
@@ -371,6 +403,8 @@ typedef enum {
 
 typedef struct {
     ProgramMode    mode;
+    ASTImport     *imports;     /* arena-allocated array */
+    int            import_count;
     ASTFunction   *functions;   /* arena-allocated array */
     int            func_count;
     ASTStmt      **statements;  /* top-level statements */
@@ -381,6 +415,7 @@ typedef struct {
     ASTEnumDef    *enum_defs;   /* arena-allocated array */
     int            enum_count;
     SrcLoc         loc;
+    SrcLoc         end_loc;     /* end of the file */
     const SourceFile *file;     /* the file with the top-level statements */
 } ASTProgram;
 

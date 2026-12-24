@@ -99,6 +99,48 @@ static bool at_alias(Parser *p)
         && next && next->type == TOK_IDENT;
 }
 
+/* "import", "export" and "from" are no keywords either.  A name that is
+ * followed by another word cannot be the start of any other statement. */
+static bool is_word(const Token *t)
+{
+    if (!t || t->type == TOK_AND || t->type == TOK_OR || t->type == TOK_AS ||
+        t->type == TOK_IN || t->length == 0)
+        return false;
+    return t->type == TOK_IDENT ||
+           (t->type != TOK_STRING_LIT && t->start[0] >= 'a' && t->start[0] <= 'z');
+}
+
+static bool at_name(Parser *p, int offset, const char *name)
+{
+    Token *t = peek(p, offset);
+    return t && t->type == TOK_IDENT && strcmp(t->str_val, name) == 0;
+}
+
+/* The current token in quotes for "expected ..., got ..." */
+static const char *cur_text(Parser *p)
+{
+    Token *t = cur(p);
+    if (!t || t->length == 0 || t->type == TOK_NEWLINE) return "end of line";
+    char *text = arena_alloc(p->arena, (size_t)t->length + 3);
+    snprintf(text, (size_t)t->length + 3, "'%.*s'", t->length, t->start);
+    return text;
+}
+
+static bool at_import(Parser *p)
+{
+    Token *next = peek(p, 1);
+    if (!at_name(p, 0, "import") || !next) return false;
+    if (next->type == TOK_DOT)  return peek(p, 2)->type == TOK_SLASH;
+    if (next->type == TOK_STAR) return at_name(p, 2, "from");
+    return is_word(next) || next->type == TOK_DOTDOT ||
+           next->type == TOK_STRING_LIT || next->type == TOK_INT_LIT;
+}
+
+static bool at_export(Parser *p)
+{
+    return at_name(p, 0, "export") && is_word(peek(p, 1));
+}
+
 static void skip_newlines(Parser *p)
 {
     while (match(p, TOK_NEWLINE))
@@ -219,6 +261,11 @@ static ASTTypeNode *parse_type_node(Parser *p)
         n->loc         = loc(p);
         n->simple.name = cur(p)->str_val;
         advance(p);
+        if (match(p, TOK_DOT)) {        /* file.Type */
+            advance(p);
+            n->simple.file = n->simple.name;
+            n->simple.name = expect(p, TOK_IDENT)->str_val;
+        }
         return n;
     }
     parse_error(p, "expected type, got %s",
@@ -231,6 +278,51 @@ static ASTTypeNode *parse_type_node(Parser *p)
  * ═════════════════════════════════════════════════════════════ */
 
 static ASTExpr *parse_unary(Parser *p);
+
+/* Rest of name(args...) or file.name(args...), starting at the '(' */
+static ASTExpr *parse_call(Parser *p, const char *file, const char *name,
+                           SrcLoc l)
+{
+    expect(p, TOK_LPAREN);
+    PtrVec args;
+    ptrvec_init(&args);
+    if (!match(p, TOK_RPAREN)) {
+        ptrvec_push(&args, parse_expression(p), p->arena);
+        while (match(p, TOK_COMMA)) {
+            advance(p);
+            ptrvec_push(&args, parse_expression(p), p->arena);
+        }
+    }
+    expect(p, TOK_RPAREN);
+    ASTExpr *e = NEW_EXPR(p);
+    e->kind = EXPR_CALL;
+    e->loc  = l;
+    e->call.name      = name;
+    e->call.file      = file;
+    e->call.args      = (ASTExpr **)args.items;
+    e->call.arg_count = args.count;
+    if (args.count > 0)
+        e->call.update_flags = arena_alloc(p->arena,
+                                           (size_t)args.count * sizeof(bool));
+    return e;
+}
+
+/* Rest of Enum::Variant or file.Enum::Variant, starting at the '::' */
+static ASTExpr *parse_enum_access(Parser *p, const char *file,
+                                  const char *name, SrcLoc l)
+{
+    expect(p, TOK_COLONCOLON);
+    if (!match(p, TOK_IDENT))
+        parse_error(p, "expected variant name after '::'");
+    ASTExpr *e = NEW_EXPR(p);
+    e->kind = EXPR_ENUM_ACCESS;
+    e->loc  = l;
+    e->enum_access.enum_name = name;
+    e->enum_access.file      = file;
+    e->enum_access.variant   = cur(p)->str_val;
+    advance(p);
+    return e;
+}
 
 /* ---- primary ---- */
 static ASTExpr *parse_primary(Parser *p)
@@ -381,49 +473,12 @@ static ASTExpr *parse_primary(Parser *p)
         }
 
         /* Enum access: Name::Variant */
-        if (match(p, TOK_COLONCOLON)) {
-            advance(p);
-            if (!match(p, TOK_IDENT))
-                parse_error(p, "expected variant name after '::'");
-            const char *variant = cur(p)->str_val;
-            advance(p);
-            ASTExpr *e = NEW_EXPR(p);
-            e->kind = EXPR_ENUM_ACCESS;
-            e->loc  = l;
-            e->enum_access.enum_name = name;
-            e->enum_access.variant   = variant;
-            return e;
-        }
+        if (match(p, TOK_COLONCOLON))
+            return parse_enum_access(p, NULL, name, l);
 
         /* Function call: name(args...) */
-        if (match(p, TOK_LPAREN)) {
-            advance(p);
-            PtrVec args;
-            ptrvec_init(&args);
-            if (!match(p, TOK_RPAREN)) {
-                ptrvec_push(&args, parse_expression(p), p->arena);
-                while (match(p, TOK_COMMA)) {
-                    advance(p);
-                    ptrvec_push(&args, parse_expression(p), p->arena);
-                }
-            }
-            expect(p, TOK_RPAREN);
-            ASTExpr *e = NEW_EXPR(p);
-            e->kind = EXPR_CALL;
-            e->loc  = l;
-            e->call.name         = name;
-            e->call.args         = (ASTExpr **)args.items;
-            e->call.arg_count    = args.count;
-            if (args.count > 0) {
-                e->call.update_flags = arena_alloc(p->arena,
-                    (size_t)args.count * sizeof(bool));
-                memset(e->call.update_flags, 0,
-                       (size_t)args.count * sizeof(bool));
-            } else {
-                e->call.update_flags = NULL;
-            }
-            return e;
-        }
+        if (match(p, TOK_LPAREN))
+            return parse_call(p, NULL, name, l);
 
         /* Plain identifier */
         ASTExpr *e = NEW_EXPR(p);
@@ -467,6 +522,16 @@ static ASTExpr *parse_postfix(Parser *p)
                 parse_error(p, "expected member name after '.'");
             const char *member = cur(p)->str_val;
             advance(p);
+            if (e->kind == EXPR_IDENT) {    /* e is an imported file */
+                if (match(p, TOK_LPAREN)) {
+                    e = parse_call(p, e->ident.name, member, e->loc);
+                    continue;
+                }
+                if (match(p, TOK_COLONCOLON)) {
+                    e = parse_enum_access(p, e->ident.name, member, e->loc);
+                    continue;
+                }
+            }
             ASTExpr *n = NEW_EXPR(p);
             n->kind = EXPR_FIELD_ACCESS;
             n->loc  = e->loc;
@@ -932,8 +997,18 @@ static ASTStmt *parse_expr_statement(Parser *p)
     return s;
 }
 
+static void misplaced_import(Parser *p)
+{
+    parse_error(p, "'import' has to be at the top of the file, "
+                   "before all other code");
+}
+
 static ASTStmt *parse_statement(Parser *p)
 {
+    if (at_import(p)) misplaced_import(p);
+    if (at_export(p))
+        parse_error(p, "'export' is only allowed at the top level of a file");
+
     /* update cast: update ident as type */
     if (match(p, TOK_UPDATE)) {
         Token *nxt = peek(p, 1);
@@ -1368,6 +1443,108 @@ static ASTEnumDef parse_enum_def(Parser *p)
 }
 
 /* ═════════════════════════════════════════════════════════════
+ * Imports
+ *
+ *   import path/to/file [as name]
+ *   import name [as name], ... from path/to/file
+ * ═════════════════════════════════════════════════════════════ */
+
+static const char *parse_import_as(Parser *p, const char *name)
+{
+    if (!match(p, TOK_AS)) return name;
+    advance(p);
+    return expect(p, TOK_IDENT)->str_val;
+}
+
+/* The path as written; *last becomes the name of the file without folders. */
+static const char *parse_import_path(Parser *p, const char **last)
+{
+    if (match(p, TOK_STRING_LIT))
+        parse_error(p, "write the file name without quotes: import geometry");
+    if (match(p, TOK_DOT))
+        parse_error(p, "imports are always relative to this file, "
+                       "write it without './'");
+    const char *path = "";
+    for (;;) {
+        Token *t = cur(p);
+        bool   up = t->type == TOK_DOTDOT;
+        if (!up && t->type != TOK_IDENT)
+            parse_error(p, "expected the name of a file, got %s", cur_text(p));
+        size_t len  = strlen(path) + (size_t)t->length + 2;
+        char  *next = arena_alloc(p->arena, len);
+        snprintf(next, len, "%s%s%.*s", path, *path ? "/" : "",
+                 t->length, t->start);
+        path  = next;
+        *last = t->str_val;
+        advance(p);
+        if (!match(p, TOK_SLASH)) {
+            if (up)
+                parse_error(p, "expected '/' and the name of a file after '..'");
+            return path;
+        }
+        advance(p);
+    }
+}
+
+static ASTImport *parse_import(Parser *p)
+{
+    ASTImport *imp = ARENA_NEW(p->arena, ASTImport);
+    advance(p); /* import */
+
+    if (match(p, TOK_STAR))
+        parse_error(p, "'*' does not exist, list the names: "
+                       "import a, b from file");
+
+    /* Single names, if a comma or another word follows the first one */
+    Token *t = peek(p, 1);
+    if (t && t->type == TOK_AS) t = peek(p, 3);
+    if (at_name(p, 1, "from") ||
+        (match(p, TOK_IDENT) && t && (t->type == TOK_COMMA || is_word(t)))) {
+        PtrVec names;
+        ptrvec_init(&names);
+        for (;;) {
+            if (!match(p, TOK_IDENT))
+                parse_error(p, "expected a name to import, got %s", cur_text(p));
+            ASTImportName *n = ARENA_NEW(p->arena, ASTImportName);
+            n->loc   = loc(p);
+            n->name  = cur(p)->str_val;
+            advance(p);
+            n->local = parse_import_as(p, n->name);
+            ptrvec_push(&names, n, p->arena);
+            if (!match(p, TOK_COMMA)) break;
+            advance(p);
+        }
+        if (!at_name(p, 0, "from"))
+            parse_error(p, "expected 'from' and a file after the names: "
+                           "import a, b from file");
+        advance(p);
+        imp->name_count = names.count;
+        imp->names = arena_alloc(p->arena,
+                                 (size_t)names.count * sizeof(ASTImportName));
+        for (int i = 0; i < names.count; i++)
+            imp->names[i] = *(ASTImportName *)names.items[i];
+    }
+
+    const char *last;
+    imp->loc  = loc(p);
+    imp->path = parse_import_path(p, &last);
+    if (match(p, TOK_DOT)) {
+        if (at_name(p, 1, "axis"))
+            parse_error(p, "write the file name without '.axis': import %s",
+                        imp->path);
+        parse_error(p, "folders are separated by '/': import shapes/circle");
+    }
+    if (imp->name_count == 0)
+        imp->local = parse_import_as(p, last);
+    if (match(p, TOK_COMMA))
+        parse_error(p, "write every file in a line of its own");
+    if (!at_end(p) && !match(p, TOK_NEWLINE))
+        parse_error(p, "unexpected %s after the import (file names can only "
+                       "have letters, digits and '_')", cur_text(p));
+    return imp;
+}
+
+/* ═════════════════════════════════════════════════════════════
  * Public API
  * ═════════════════════════════════════════════════════════════ */
 
@@ -1391,6 +1568,8 @@ ASTProgram *parser_parse(Parser *p)
     prog->mode = MODE_COMPILE;
     prog->loc  = loc(p);
     prog->file = p->file;
+    if (p->token_count > 0)
+        prog->end_loc = p->tokens[p->token_count - 1].loc;
 
     /* Optional mode declaration */
     if (match(p, TOK_MODE)) {
@@ -1408,7 +1587,8 @@ ASTProgram *parser_parse(Parser *p)
     }
 
     /* Collect top-level items */
-    PtrVec funcs, stmts;
+    PtrVec imports, funcs, stmts;
+    ptrvec_init(&imports);
     ptrvec_init(&funcs);
     ptrvec_init(&stmts);
 
@@ -1430,10 +1610,26 @@ ASTProgram *parser_parse(Parser *p)
             continue;
         }
 
+        if (match(p, TOK_MODE))
+            parse_error(p, "'mode' has to be the first line of the file");
+        if (at_name(p, 0, "from") && is_word(peek(p, 1)))
+            parse_error(p, "write it the other way round: "
+                           "import name from file");
+        if (at_import(p)) {
+            if (p->seen_code) misplaced_import(p);
+            ptrvec_push(&imports, parse_import(p), p->arena);
+            continue;
+        }
+        p->seen_code = true;
+
+        bool is_exported = at_export(p);
+        if (is_exported) advance(p);
+
         /* Function definition */
         if (match(p, TOK_FUNC)) {
             ASTFunction *fn = ARENA_NEW(p->arena, ASTFunction);
             *fn = parse_function(p);
+            fn->is_exported = is_exported;
             ptrvec_push(&funcs, fn, p->arena);
             continue;
         }
@@ -1450,17 +1646,22 @@ ASTProgram *parser_parse(Parser *p)
                 if (kind->type == TOK_FIELD) {
                     ASTFieldDef *fd = ARENA_NEW(p->arena, ASTFieldDef);
                     *fd = parse_field_def(p);
-                    fd->is_const = is_const;
+                    fd->is_const    = is_const;
+                    fd->is_exported = is_exported;
                     ptrvec_push(&fields, fd, p->arena);
                 } else {
                     ASTEnumDef *ed = ARENA_NEW(p->arena, ASTEnumDef);
                     *ed = parse_enum_def(p);
+                    ed->is_exported = is_exported;
                     ptrvec_push(&enums, ed, p->arena);
                 }
                 skip_newlines(p);
                 continue;
             }
         }
+
+        if (is_exported)
+            parse_error(p, "only functions, fields and enums can be exported");
 
         /* Script mode: top-level statements */
         if (prog->mode == MODE_SCRIPT) {
@@ -1469,22 +1670,16 @@ ASTProgram *parser_parse(Parser *p)
             continue;
         }
 
-        parse_error(p, "unexpected token in compile mode (only func, field, enum allowed)");
-    }
-
-    /* Compile mode requires main() — skip in check mode if we had errors,
-       since functions may have been lost during error recovery.           */
-    if (prog->mode == MODE_COMPILE && !(p->check_mode && p->error_count > 0)) {
-        bool has_main = false;
-        for (int i = 0; i < funcs.count; i++) {
-            ASTFunction *fn = (ASTFunction *)funcs.items[i];
-            if (strcmp(fn->name, "main") == 0) { has_main = true; break; }
-        }
-        if (!has_main)
-            parse_error(p, "compile mode requires a 'func main()' definition");
+        parse_error(p, "unexpected token in compile mode (only import, func, field, enum allowed)");
     }
 
     /* Flatten into program */
+    prog->import_count = imports.count;
+    prog->imports = arena_alloc(p->arena,
+                                (size_t)imports.count * sizeof(ASTImport));
+    for (int i = 0; i < imports.count; i++)
+        prog->imports[i] = *(ASTImport *)imports.items[i];
+
     prog->func_count = funcs.count;
     prog->functions = (ASTFunction *)arena_alloc(p->arena, (size_t)funcs.count * sizeof(ASTFunction));
     for (int i = 0; i < funcs.count; i++)

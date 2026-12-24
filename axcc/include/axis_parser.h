@@ -19,6 +19,7 @@ typedef struct {
     Token      *cur;            /* points to tokens[pos] */
     Arena      *arena;
     const SourceFile *file;     /* for error messages */
+    bool        seen_code;      /* something else than imports was parsed */
 
     /* Check mode: collect errors and recover instead of aborting */
     bool        check_mode;

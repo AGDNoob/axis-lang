@@ -652,3 +652,38 @@ Token *lexer_tokenize_all(Lexer *lex, int *count)
     *count = n;
     return tokens;
 }
+
+/* ── Token dump (--dump-tokens) ───────────────────────────── */
+
+static const char *token_kind_name(TokenType t)
+{
+    switch (t) {
+    case TOK_INT_LIT:     return "INT";
+    case TOK_STRING_LIT:  return "STR";
+    case TOK_TRUE:        return "TRUE";
+    case TOK_FALSE:       return "FALSE";
+    case TOK_IDENT:       return "IDENT";
+    case TOK_NEWLINE:     return "NEWLINE";
+    case TOK_INDENT:      return "INDENT";
+    case TOK_DEDENT:      return "DEDENT";
+    case TOK_EOF:         return "EOF";
+    default:              return "OP/KW";
+    }
+}
+
+void tokens_dump(const Token *tokens, int count, FILE *out)
+{
+    fprintf(out, "=== TOKENS (%d) ===\n", count);
+    for (int i = 0; i < count; i++) {
+        const Token *t = &tokens[i];
+        fprintf(out, "  [%4d] %-8s line=%d col=%d",
+                i, token_kind_name(t->type), t->loc.line, t->loc.col);
+        if (t->type == TOK_INT_LIT) {
+            fprintf(out, "  val=%lld", (long long)t->int_val);
+        } else if (t->type == TOK_STRING_LIT || t->type == TOK_IDENT) {
+            fprintf(out, "  \"%.*s\"", (int)t->length, t->start);
+        }
+        fprintf(out, "\n");
+    }
+    fprintf(out, "=== END TOKENS ===\n\n");
+}

@@ -6,15 +6,14 @@
  *   axis build <file.axis> [-o <output>]   Compile a compile-mode file
  *   axis <file.axis>                       Auto-detect mode
  *
- * Pipeline:  source → Lexer → Parser → Semantic → IR → x86-64 → PE → .exe
+ * Pipeline:  source files → Lexer → Parser → Modules → Semantic → IR →
+ *            x86-64 → PE → .exe
  */
 
 #include "axis_common.h"
 #include "axis_arena.h"
-#include "axis_token.h"
-#include "axis_lexer.h"
 #include "axis_ast.h"
-#include "axis_parser.h"
+#include "axis_modules.h"
 #include "axis_semantic.h"
 #include "axis_error.h"
 #include "axis_ir.h"
@@ -226,85 +225,6 @@ static int parse_args(int argc, char **argv, Options *opts) {
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Read source file
- * ═════════════════════════════════════════════════════════════ */
-
-static char *read_source(const char *path, size_t *out_len) {
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        fprintf(stderr, "error: cannot open '%s': %s\n", path, strerror(errno));
-        return NULL;
-    }
-
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    if (size < 0) {
-        fprintf(stderr, "error: cannot determine size of '%s'\n", path);
-        fclose(f);
-        return NULL;
-    }
-
-    #define MAX_FILE_SIZE (64L * 1024 * 1024)  /* 64 MB */
-    if (size > MAX_FILE_SIZE) {
-        fprintf(stderr, "error: '%s' too large (%ld bytes, max %ld)\n",
-                path, (long)size, (long)MAX_FILE_SIZE);
-        fclose(f);
-        return NULL;
-    }
-
-    char *buf = (char *)xmalloc((size_t)size + 1);
-    if (!buf) {
-        fprintf(stderr, "error: out of memory reading '%s'\n", path);
-        fclose(f);
-        return NULL;
-    }
-
-    size_t nread = fread(buf, 1, (size_t)size, f);
-    fclose(f);
-
-    buf[nread] = '\0';
-    *out_len = nread;
-    return buf;
-}
-
-/* ═════════════════════════════════════════════════════════════
- * Dump tokens (--dump-tokens)
- * ═════════════════════════════════════════════════════════════ */
-
-static const char *token_kind_name(TokenType t) {
-    switch (t) {
-    case TOK_INT_LIT:     return "INT";
-    case TOK_STRING_LIT:  return "STR";
-    case TOK_TRUE:        return "TRUE";
-    case TOK_FALSE:       return "FALSE";
-    case TOK_IDENT:       return "IDENT";
-    case TOK_NEWLINE:     return "NEWLINE";
-    case TOK_INDENT:      return "INDENT";
-    case TOK_DEDENT:      return "DEDENT";
-    case TOK_EOF:         return "EOF";
-    default:              return "OP/KW";
-    }
-}
-
-static void dump_tokens(const Token *tokens, int count) {
-    fprintf(stderr, "=== TOKENS (%d) ===\n", count);
-    for (int i = 0; i < count; i++) {
-        const Token *t = &tokens[i];
-        fprintf(stderr, "  [%4d] %-8s line=%d col=%d",
-                i, token_kind_name(t->type), t->loc.line, t->loc.col);
-        if (t->type == TOK_INT_LIT) {
-            fprintf(stderr, "  val=%lld", (long long)t->int_val);
-        } else if (t->type == TOK_STRING_LIT || t->type == TOK_IDENT) {
-            fprintf(stderr, "  \"%.*s\"", (int)t->length, t->start);
-        }
-        fprintf(stderr, "\n");
-    }
-    fprintf(stderr, "=== END TOKENS ===\n\n");
-}
-
-/* ═════════════════════════════════════════════════════════════
  * Ensure __axcache__ directory exists
  * ═════════════════════════════════════════════════════════════ */
 
@@ -433,13 +353,11 @@ static int run_executable(const char *path, bool verbose) {
  * call exit() before compile_to_exe() can reach its cleanup.
  * ═════════════════════════════════════════════════════════════ */
 
-static Arena *g_arena  = NULL;
-static char  *g_source = NULL;
+static Arena *g_arena = NULL;
 
 static void axis_cleanup(void)
 {
-    if (g_arena)  { arena_free(g_arena); g_arena  = NULL; }
-    if (g_source) { free(g_source);      g_source = NULL; }
+    if (g_arena) { arena_free(g_arena); g_arena = NULL; }
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -450,15 +368,6 @@ static void axis_cleanup(void)
 static int compile_to_exe(const char *input_path, const char *output_path,
                           const Options *opts) {
 
-    /* ── Read source ────────────────────────────────────── */
-    if (opts->verbose) {
-        fprintf(stderr, "[axis] reading '%s'...\n", input_path);
-    }
-
-    size_t src_len = 0;
-    char *source = read_source(input_path, &src_len);
-    if (!source) return 1;
-
     /* ── Arena ──────────────────────────────────────────── */
     Arena arena;
     arena_init(&arena);
@@ -466,41 +375,20 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     /* Register atexit cleanup so exit() from sem_error / axis_fatal
      * still frees heap resources.  Every return below uses axis_cleanup()
      * too, because freeing them here would free them twice. */
-    g_source = source;
-    g_arena  = &arena;
+    g_arena = &arena;
 
-    /* ── Lexer ──────────────────────────────────────────── */
-    if (opts->verbose) fprintf(stderr, "[axis] lexing...\n");
+    /* ── Lexer, parser and imports ──────────────────────── */
+    Modules modules;
+    modules_init(&modules, &arena);
+    modules.dump_tokens = opts->dump_tokens;
+    modules.dump_ast    = opts->dump_ast;
+    modules.verbose     = opts->verbose;
 
-    Lexer lex;
-    lexer_init(&lex, source, src_len, input_path, &arena);
-
-    int token_count = 0;
-    Token *tokens = lexer_tokenize_all(&lex, &token_count);
-    if (!tokens) {
-        fprintf(stderr, "error: lexer failed\n");
-        axis_cleanup();
-        return 1;
-    }
-
-    if (opts->dump_tokens) dump_tokens(tokens, token_count);
-    if (opts->verbose) fprintf(stderr, "[axis] %d tokens\n", token_count);
-
-    /* ── Parser ─────────────────────────────────────────── */
-    if (opts->verbose) fprintf(stderr, "[axis] parsing...\n");
-
-    SourceFile file = { input_path, source };
-    Parser parser;
-    parser_init(&parser, tokens, token_count, &arena, &file);
-
-    ASTProgram *ast = parser_parse(&parser);
+    ASTProgram *ast = modules_load(&modules, input_path);
     if (!ast) {
-        fprintf(stderr, "error: parser failed\n");
         axis_cleanup();
         return 1;
     }
-
-    if (opts->dump_ast) ast_dump(ast, stderr);
     if (opts->verbose) {
         fprintf(stderr, "[axis] %d functions, %d top-level statements\n",
                 ast->func_count, ast->stmt_count);
@@ -736,41 +624,26 @@ static void default_output_path(const char *input, OutputFormat format,
  * ═════════════════════════════════════════════════════════════ */
 
 static int check_file(const char *input_path, const Options *opts) {
-    size_t src_len = 0;
-    char *source = read_source(input_path, &src_len);
-    if (!source) return 1;
-
     Arena arena;
     arena_init(&arena);
+    g_arena = &arena;
 
-    int total_errors = 0;
+    /* ── Lexer, parser and imports ──────────────────────── */
+    Modules modules;
+    modules_init(&modules, &arena);
+    modules.check_mode  = true;
+    modules.dump_tokens = opts->dump_tokens;
+    modules.dump_ast    = opts->dump_ast;
 
-    /* ── Lex ──────────────────────────────────────────── */
-    Lexer lex;
-    lexer_init(&lex, source, src_len, input_path, &arena);
-    lex.check_mode = true;
-
-    int token_count = 0;
-    Token *tokens = lexer_tokenize_all(&lex, &token_count);
-    total_errors += lex.error_count;
-
-    if (!tokens) {
-        fprintf(stderr, "error: lexer produced no tokens\n");
-        free(source); arena_free(&arena);
+    ASTProgram *ast = modules_load(&modules, input_path);
+    if (!modules.first) {
+        axis_cleanup();
         return 1;
     }
-
-    /* ── Parse ────────────────────────────────────────── */
-    SourceFile file = { input_path, source };
-    Parser parser;
-    parser_init(&parser, tokens, token_count, &arena, &file);
-    parser.check_mode = true;
-
-    ASTProgram *ast = parser_parse(&parser);
-    total_errors += parser.error_count;
+    int total_errors = modules.error_count;
 
     /* ── Semantic ─────────────────────────────────────── */
-    if (ast && parser.error_count == 0) {
+    if (ast) {
         Semantic sem;
         semantic_init(&sem, &arena);
         sem.check_mode   = true;
@@ -785,12 +658,12 @@ static int check_file(const char *input_path, const Options *opts) {
     if (total_errors == 0) {
         fprintf(stderr, "%s: OK\n", input_path);
     } else {
-        fprintf(stderr, "\n%d error%s found in %s\n",
-                total_errors, total_errors == 1 ? "" : "s", input_path);
+        fprintf(stderr, "\n%d error%s found in %s%s\n",
+                total_errors, total_errors == 1 ? "" : "s", input_path,
+                modules.first->next ? " and the files it imports" : "");
     }
 
-    free(source);
-    arena_free(&arena);
+    axis_cleanup();
     return total_errors > 0 ? 1 : 0;
 }
 

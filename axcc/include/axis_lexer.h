@@ -48,4 +48,7 @@ Token  lexer_next(Lexer *lex);
 /* Tokenize the entire source; returns arena-allocated array, sets *count. */
 Token *lexer_tokenize_all(Lexer *lex, int *count);
 
+/* Debug: print the tokens */
+void   tokens_dump(const Token *tokens, int count, FILE *out);
+
 #endif /* AXIS_LEXER_H */

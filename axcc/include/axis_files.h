@@ -1,0 +1,34 @@
+/*
+ * axis_files.h – What the compiler needs to know about files on disk.
+ *
+ * The only place with system calls for this.  It is separate from the rest
+ * of the front end, because windows.h has a TokenType of its own.
+ */
+#ifndef AXIS_FILES_H
+#define AXIS_FILES_H
+
+#include "axis_common.h"
+#include "axis_arena.h"
+
+#define AXIS_MAX_FILE_SIZE (64 * 1024 * 1024)
+
+/* Read everything up to the end.  Returns arena-allocated, 0-terminated text
+ * or NULL, then *error says why. */
+char *file_read(Arena *arena, FILE *f, size_t *len, const char **error);
+
+/* Two paths lead to the same file if they have the same FileId. */
+typedef struct { uint64_t device, number; } FileId;
+
+bool file_id(const char *path, FileId *id);     /* false if there is no file */
+
+typedef enum {
+    NAME_MISSING,
+    NAME_OTHER_CASE,        /* only differs in upper and lower case */
+    NAME_FOUND,
+} NameMatch;
+
+/* Look for a file or folder in dir ("" or with a separator at the end).
+ * With NAME_OTHER_CASE, name is changed to the one that exists. */
+NameMatch file_find(Arena *arena, const char *dir, char *name);
+
+#endif /* AXIS_FILES_H */

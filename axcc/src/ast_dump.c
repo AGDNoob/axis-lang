@@ -55,6 +55,13 @@ static void dump_expr(FILE *out, const ASTExpr *e, int depth);
 static void dump_stmt(FILE *out, const ASTStmt *s, int depth);
 static void dump_block(FILE *out, ASTStmt **stmts, int count, int depth);
 
+/* A name, with the imported file in front of it */
+static void dump_name(FILE *out, const char *file, const char *name)
+{
+    if (file) fprintf(out, "%s.", file);
+    fprintf(out, "%s", name);
+}
+
 /* ── Type node ────────────────────────────────────────────── */
 
 static void dump_type(FILE *out, const ASTTypeNode *t)
@@ -62,7 +69,7 @@ static void dump_type(FILE *out, const ASTTypeNode *t)
     if (!t) { fprintf(out, "void"); return; }
     switch (t->kind) {
     case TYPE_NODE_SIMPLE:
-        fprintf(out, "%s", t->simple.name);
+        dump_name(out, t->simple.file, t->simple.name);
         break;
     case TYPE_NODE_ARRAY:
         fprintf(out, "(");
@@ -110,7 +117,8 @@ static void dump_expr(FILE *out, const ASTExpr *e, int depth)
         break;
 
     case EXPR_CALL:
-        fprintf(out, "%s(", e->call.name);
+        dump_name(out, e->call.file, e->call.name);
+        fprintf(out, "(");
         for (int i = 0; i < e->call.arg_count; i++) {
             if (i > 0) fprintf(out, ", ");
             if (e->call.update_flags && e->call.update_flags[i])
@@ -133,7 +141,8 @@ static void dump_expr(FILE *out, const ASTExpr *e, int depth)
         break;
 
     case EXPR_ENUM_ACCESS:
-        fprintf(out, "%s::%s", e->enum_access.enum_name, e->enum_access.variant);
+        dump_name(out, e->enum_access.file, e->enum_access.enum_name);
+        fprintf(out, "::%s", e->enum_access.variant);
         break;
 
     case EXPR_ARRAY_LIT:
@@ -346,7 +355,7 @@ static void dump_stmt(FILE *out, const ASTStmt *s, int depth)
 
 static void dump_function(FILE *out, const ASTFunction *fn)
 {
-    fprintf(out, "  fn %s(", fn->name);
+    fprintf(out, "  %sfn %s(", fn->is_exported ? "export " : "", fn->name);
     for (int i = 0; i < fn->param_count; i++) {
         if (i > 0) fprintf(out, ", ");
         const ASTParam *p = &fn->params[i];
@@ -382,7 +391,7 @@ static void dump_field_member(FILE *out, const ASTFieldMember *m, int depth)
 
 static void dump_field_def(FILE *out, const ASTFieldDef *fd)
 {
-    fprintf(out, "  field %s:\n", fd->name);
+    fprintf(out, "  %sfield %s:\n", fd->is_exported ? "export " : "", fd->name);
     for (int i = 0; i < fd->member_count; i++)
         dump_field_member(out, &fd->members[i], 2);
 }
@@ -391,7 +400,7 @@ static void dump_field_def(FILE *out, const ASTFieldDef *fd)
 
 static void dump_enum_def(FILE *out, const ASTEnumDef *ed)
 {
-    fprintf(out, "  enum %s", ed->name);
+    fprintf(out, "  %senum %s", ed->is_exported ? "export " : "", ed->name);
     if (ed->underlying_type)
         fprintf(out, " (%s)", ed->underlying_type);
     fprintf(out, ":\n");
@@ -405,6 +414,20 @@ static void dump_enum_def(FILE *out, const ASTEnumDef *ed)
     }
 }
 
+/* ── Imports ──────────────────────────────────────────────── */
+
+static void dump_import(FILE *out, const ASTImport *imp)
+{
+    fprintf(out, "  import ");
+    for (int i = 0; i < imp->name_count; i++) {
+        const ASTImportName *n = &imp->names[i];
+        fprintf(out, "%s%s as %s", i > 0 ? ", " : "", n->name, n->local);
+    }
+    fprintf(out, "%s%s", imp->name_count > 0 ? " from " : "", imp->path);
+    if (imp->local) fprintf(out, " as %s", imp->local);
+    fprintf(out, "\n");
+}
+
 /* ═════════════════════════════════════════════════════════════
  * Public API
  * ═════════════════════════════════════════════════════════════ */
@@ -412,7 +435,14 @@ static void dump_enum_def(FILE *out, const ASTEnumDef *ed)
 void ast_dump(const ASTProgram *prog, FILE *out)
 {
     fprintf(out, "=== AXIS AST Dump ===\n");
+    fprintf(out, "file: %s\n", prog->file->path);
     fprintf(out, "mode: %s\n", prog->mode == MODE_SCRIPT ? "script" : "compile");
+
+    if (prog->import_count > 0) {
+        fprintf(out, "\nImports (%d):\n", prog->import_count);
+        for (int i = 0; i < prog->import_count; i++)
+            dump_import(out, &prog->imports[i]);
+    }
 
     if (prog->enum_count > 0) {
         fprintf(out, "\nEnums (%d):\n", prog->enum_count);

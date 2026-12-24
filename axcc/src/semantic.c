@@ -31,13 +31,30 @@ static bool        block_always_returns(ASTStmt **stmts, int count);
  * Error reporting
  * ═════════════════════════════════════════════════════════════ */
 
+/* In a program with several files, names have their file in front of them.
+ * Messages leave it out if it is the file that the message is about. */
+static void sem_report(Semantic *s, DiagSeverity sev, SrcLoc loc,
+                       const char *fmt, va_list ap)
+{
+    char msg[1024];
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+
+    const char *prefix = s->file->prefix;
+    size_t      len    = prefix ? strlen(prefix) : 0;
+    for (char *at = msg; len > 0 && (at = strstr(at, prefix)); at++) {
+        bool at_start = at == msg || strchr(" '[(", at[-1]);
+        if (at_start && at[len] == '.' && at[len + 1] > ' ')
+            memmove(at, at + len + 1, strlen(at + len + 1) + 1);
+    }
+    diag_report(sev, s->file->path, s->file->text, loc.line, loc.col, "%s", msg);
+}
+
 static void sem_error(Semantic *s, SrcLoc loc,
                       const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    diag_reportv(DIAG_ERROR, s->file->path, s->file->text, loc.line, loc.col,
-                 fmt, ap);
+    sem_report(s, DIAG_ERROR, loc, fmt, ap);
     va_end(ap);
     s->error_count++;
     if (s->error_count >= 20) {
@@ -54,8 +71,7 @@ static void sem_warning(Semantic *s, SrcLoc loc, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    diag_reportv(DIAG_WARNING, s->file->path, s->file->text, loc.line, loc.col,
-                 fmt, ap);
+    sem_report(s, DIAG_WARNING, loc, fmt, ap);
     va_end(ap);
 }
 
@@ -1698,8 +1714,12 @@ static void name_inline_fields(Semantic *s, FieldDefVec *out, ASTFieldDef def)
                             ? m->type_node->array.elem : m->type_node;
         node->simple.name = name;
 
-        ASTFieldDef sub = { name, m->inline_members, m->inline_count,
-                            def.is_const || m->is_const, m->loc, def.file };
+        ASTFieldDef sub = def;
+        sub.name         = name;
+        sub.members      = m->inline_members;
+        sub.member_count = m->inline_count;
+        sub.is_const     = def.is_const || m->is_const;
+        sub.loc          = m->loc;
         name_inline_fields(s, out, sub);
     }
     push_field_def(s, out, def);
