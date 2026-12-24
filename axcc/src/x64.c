@@ -1,3013 +1,1846 @@
 /*
- * x64.c â€“ x86-64 native code generator for the AXIS compiler.
+ * x64.c – x86-64 native code generator for the AXIS compiler.
  *
- * Strategy:
- *   â€¢ Variables live at [rbp + stack_off] (stack_off is negative).
- *   â€¢ Temps are assigned physical registers via linear-scan regalloc.
- *     Spilled temps live below variables: [rbp - var_area - (temp_id+1)*8].
- *   â€¢ RAX, RCX, RDX are scratch registers for instruction lowering.
- *   â€¢ R8, R9 are reserved for function call arguments.
- *   â€¢ Allocatable: RBX, RSI, RDI, R10, R11, R12â€“R15.
- *   â€¢ Calling convention: Windows x64 (rcx, rdx, r8, r9 + shadow space).
- *   â€¢ The linker/PE-writer patches RELOC_REL32 for function calls
- *     and RELOC_RIP_REL32 for string literal references.
+ * For every function:
+ *   1. select:   decide which IR instructions become one machine instruction
+ *                (a comparison and the jump that uses it, for example).
+ *   2. allocate: regalloc.c puts temps into registers or stack slots.
+ *   3. emit:     translate one IR instruction after the other.  An instruction
+ *                that needs a register for an intermediate result takes one
+ *                that is free at that point.  If there is none, it reserves
+ *                one, and steps 2 and 3 are repeated.
+ *   4. relax:    give jumps to nearby places their short form.
  *
- * Encoding reference:
- *   REX prefix = 0x40 | W(3) R(2) X(1) B(0)
- *   ModRM      = mod(7:6) reg(5:3) rm(2:0)
- *   SIB        = scale(7:6) index(5:3) base(2:0)
+ * Stack frame, from RSP upwards:
+ *   arguments 5 and up of calls | slots of temps | variables | saved registers
+ * There is no frame pointer.  Variables are at frame_size + stack_off with a
+ * negative stack_off.
+ *
+ * Calling convention, the same on Windows and Linux: arguments in RCX, RDX,
+ * R8, R9 and then on the stack, result in RAX; RAX, RCX, RDX and R8-R11 may
+ * be changed by the callee.
+ *
+ * Integer temps of up to 4 bytes: the upper half of the register is the zero
+ * or sign extension of the lower half.
  */
 
 #include "axis_x64.h"
-#include <inttypes.h>
-#include <stdarg.h>
+#include "axis_regalloc.h"
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * Helpers / Forward declarations
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+static const int arg_regs[4] = { RCX, RDX, R8, R9 };
 
-static void resolve_label_relocs(X64Ctx *ctx);
+/* Runtime helpers, written by the PE and ELF writers */
+static const char RT_WRITE_I64[]   = "__axis_write_i64";
+static const char RT_WRITE_U64[]   = "__axis_write_u64";
+static const char RT_WRITE_STR[]   = "__axis_write_str";
+static const char RT_WRITE_BOOL[]  = "__axis_write_bool";
+static const char RT_WRITE_CHAR[]  = "__axis_write_char";
+static const char RT_WRITE_NL[]    = "__axis_write_nl";
+static const char RT_READ_I64[]    = "__axis_read_i64";
+static const char RT_READ_LINE[]   = "__axis_read_line";
+static const char RT_READ_FAILED[] = "__axis_read_failed";
+static const char RT_DIV_ZERO[]    = "__axis_div_zero";
+static const char RT_STR_CONCAT[]  = "__axis_str_concat";
+static const char RT_STR_EQ[]      = "__axis_str_eq";
 
-_Noreturn static void x64_error(const char *fmt, ...)
+/* A place in the code whose size is not final yet */
+typedef struct {
+    int  pos;
+    int  size;
+    int  label;             /* jump target, or -1 for an alignment */
+    int  cc;                /* condition, or -1 for a plain jump */
+    bool is_short, stay_long;
+    int  new_pos, new_size;
+} Fixup;
+
+/* Parameter on the stack of the caller that can stay there */
+typedef struct {
+    int stack_off;
+    int index;
+} ParamHome;
+
+typedef struct {
+    X64Ctx       *ctx;
+    CodeBuf      *cb;
+    const IRFunc *fn;
+    Arena        *arena;    /* memory for this function only */
+
+    InstrInfo    *info;
+    RegAlloc      ra;
+    int           cur;      /* the instruction that is being translated */
+    uint32_t      taken;    /* registers for its intermediate results */
+    int           spare;    /* one more that it may use, or NO_REG */
+    bool          retry;    /* a register was missing */
+    CondCode      cc;       /* condition after the last comparison */
+
+    EntryTemp    *entry;
+    int           entry_count;
+    ParamHome    *homes;
+    int           home_count;
+    bool         *param_used;   /* has to be copied to its variable */
+
+    int           call_area;    /* bytes for arguments on the stack */
+    int           frame_size;
+    int           saved[8], saved_count;
+    bool          makes_calls;
+
+    Fixup        *fixups;
+    int           fixup_count, fixup_cap;
+    int           first_reloc;
+    int           div_zero_label;   /* -1 = not needed */
+    int           end_label;
+} Gen;
+
+_Noreturn static void x64_error(const char *what, int value)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    fprintf(stderr, "\n  \033[1;31merror:\033[0m ");
-    vfprintf(stderr, fmt, ap);
-    fprintf(stderr, "\n");
-    va_end(ap);
+    fprintf(stderr, "\n  \033[1;31merror:\033[0m %s %d\n", what, value);
     exit(1);
 }
 
-/* â”€â”€ Code buffer operations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ═════════════════════════════════════════════════════════════
+ * Relocations, labels and jumps
+ * ═════════════════════════════════════════════════════════════ */
 
-static void cb_init(CodeBuf *cb)
-{
-    cb->cap  = 4096;
-    cb->len  = 0;
-    cb->data = (uint8_t *)xmalloc(cb->cap);
-    if (!cb->data) x64_error("out of memory for code buffer");
-}
-
-static void cb_grow(CodeBuf *cb, int need)
-{
-    while (cb->len + need > cb->cap) {
-        cb->cap *= 2;
-        cb->data = (uint8_t *)xrealloc(cb->data, cb->cap);
-        if (!cb->data) x64_error("out of memory growing code buffer");
-    }
-}
-
-static void cb_emit8(CodeBuf *cb, uint8_t b)
-{
-    cb_grow(cb, 1);
-    cb->data[cb->len++] = b;
-}
-
-__attribute__((unused))
-static void cb_emit16(CodeBuf *cb, uint16_t v)
-{
-    cb_grow(cb, 2);
-    memcpy(&cb->data[cb->len], &v, 2);
-    cb->len += 2;
-}
-
-static void cb_emit32(CodeBuf *cb, uint32_t v)
-{
-    cb_grow(cb, 4);
-    memcpy(&cb->data[cb->len], &v, 4);
-    cb->len += 4;
-}
-
-static void cb_emit64(CodeBuf *cb, uint64_t v)
-{
-    cb_grow(cb, 8);
-    memcpy(&cb->data[cb->len], &v, 8);
-    cb->len += 8;
-}
-
-static int cb_pos(const CodeBuf *cb) { return cb->len; }
-
-/* Write a 32-bit value at a specific offset (for patching). */
-static void cb_patch32(CodeBuf *cb, int offset, uint32_t v)
-{
-    assert(offset >= 0 && offset + 4 <= cb->len);
-    memcpy(&cb->data[offset], &v, 4);
-}
-
-/* â”€â”€ Relocations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void add_reloc(X64Ctx *ctx, RelocKind kind, int offset,
-                      const char *sym, int label, int addend)
+static void add_reloc(X64Ctx *ctx, RelocKind kind, int offset, const char *sym,
+                      int label)
 {
     if (ctx->reloc_count >= ctx->reloc_cap) {
         ctx->reloc_cap = ctx->reloc_cap ? ctx->reloc_cap * 2 : 64;
-        ctx->relocs = (Reloc *)xrealloc(ctx->relocs,
-                                       ctx->reloc_cap * sizeof(Reloc));
+        ctx->relocs = (Reloc *)xrealloc(ctx->relocs, (size_t)ctx->reloc_cap *
+                                                     sizeof(Reloc));
     }
-    Reloc *r       = &ctx->relocs[ctx->reloc_count++];
-    r->kind        = kind;
-    r->offset      = offset;
-    r->target_sym  = sym;
+    Reloc *r        = &ctx->relocs[ctx->reloc_count++];
+    r->kind         = kind;
+    r->offset       = offset;
+    r->target_sym   = sym;
     r->target_label = label;
-    r->addend      = addend;
-}
-
-/* â”€â”€ Label management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void ensure_label(X64Ctx *ctx, int id)
-{
-    if (id >= ctx->label_cap) {
-        int old = ctx->label_cap;
-        ctx->label_cap = (id + 64) & ~63;
-        ctx->label_offsets = (int *)xrealloc(ctx->label_offsets,
-                                            ctx->label_cap * sizeof(int));
-        for (int i = old; i < ctx->label_cap; i++)
-            ctx->label_offsets[i] = -1;
-    }
+    r->addend       = 0;
 }
 
 static void set_label(X64Ctx *ctx, int id, int offset)
 {
-    ensure_label(ctx, id);
+    if (id >= ctx->label_cap) {
+        ctx->label_cap     = AXIS_MAX(ctx->label_cap * 2, id + 64);
+        ctx->label_offsets = (int *)xrealloc(ctx->label_offsets,
+                                             (size_t)ctx->label_cap * sizeof(int));
+    }
     ctx->label_offsets[id] = offset;
 }
 
-static int get_label(X64Ctx *ctx, int id)
+static void add_fixup(Gen *g, int size, int label, int cc)
 {
-    ensure_label(ctx, id);
-    return ctx->label_offsets[id];
+    if (g->fixup_count == g->fixup_cap) {
+        g->fixup_cap = g->fixup_cap ? g->fixup_cap * 2 : 64;
+        g->fixups = (Fixup *)xrealloc(g->fixups, (size_t)g->fixup_cap *
+                                                 sizeof(Fixup));
+    }
+    Fixup f = { g->cb->len, size, label, cc, false, false, 0, 0 };
+    g->fixups[g->fixup_count++] = f;
 }
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * x86-64 register encoding
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-enum {
-    RAX = 0, RCX = 1, RDX = 2, RBX = 3,
-    RSP = 4, RBP = 5, RSI = 6, RDI = 7,
-    R8  = 8, R9  = 9, R10 = 10, R11 = 11,
-    R12 = 12, R13 = 13, R14 = 14, R15 = 15
-};
-
-/* REX prefix builder */
-static uint8_t rex(int w, int r, int x, int b)
+static void emit_jump(Gen *g, int label)
 {
-    return (uint8_t)(0x40 | (w ? 8 : 0) | (r > 7 ? 4 : 0) |
-                     (x > 7 ? 2 : 0) | (b > 7 ? 1 : 0));
+    add_fixup(g, 5, label, -1);
+    asm_jmp(g->cb);
 }
 
-/* Emit REX for 32-bit operation: only needed when any reg > 7 */
-static void emit_rex32(CodeBuf *cb, int r, int x, int b)
+static void emit_branch(Gen *g, CondCode cc, int label)
 {
-    if (r > 7 || x > 7 || b > 7)
-        cb_emit8(cb, rex(0, r, x, b));
+    add_fixup(g, 6, label, (int)cc);
+    asm_jcc(g->cb, cc);
 }
 
-/* ModRM byte builder */
-static uint8_t modrm(int mod, int reg, int rm)
+/* Continue at a multiple of 'alignment' */
+static void emit_align(Gen *g, int alignment)
 {
-    return (uint8_t)(((mod & 3) << 6) | ((reg & 7) << 3) | (rm & 7));
+    int size = -g->cb->len & (alignment - 1);
+    add_fixup(g, size, -1, alignment);
+    asm_nop(g->cb, size);
 }
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * Stack slot helpers
- *
- * Variables occupy [rbp + stack_off] where stack_off is negative.
- * Temps live below the variable area (spilled temps only):
- *   spill slot 0 â†’ [rbp - var_area - 8], slot 1 â†’ [rbp - var_area - 16], etc.
- *   Register-allocated temps have no stack slot.
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-static int temp_off(const X64Ctx *ctx, int temp_id)
+static void emit_call(Gen *g, const char *name)
 {
-    int slot = ctx->spill_map[temp_id];
-    return ctx->frame_size - ctx->var_area_size - (slot + 1) * 8;
+    add_reloc(g->ctx, RELOC_REL32, asm_call(g->cb), name, 0);
 }
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * Instruction emission helpers (commonly used patterns)
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-/*
- * emit_mov_reg_reg(cb, dst, src)  â€“  mov dst, src  (32-bit)
- * Encoding: [REX] 89 /r  (mov r/m32, r32)
- */
-static void emit_mov_reg_reg(CodeBuf *cb, int dst, int src)
+/* Where does an offset end up after changing the size of all fixups? */
+static int moved_offset(const Gen *g, int offset)
 {
-    emit_rex32(cb, src, 0, dst);
-    cb_emit8(cb, 0x89);
-    cb_emit8(cb, modrm(3, src, dst));
+    int lo = 0, hi = g->fixup_count;        /* the last fixup before it */
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (g->fixups[mid].pos < offset) lo = mid + 1;
+        else                             hi = mid;
+    }
+    if (lo == 0) return offset;
+    const Fixup *f = &g->fixups[lo - 1];
+    return offset - (f->pos + f->size) + f->new_pos + f->new_size;
 }
 
-/* 64-bit variant for prologue/epilogue pointer operations */
-static void emit_mov_reg_reg64(CodeBuf *cb, int dst, int src)
+static void place_fixups(Gen *g)
 {
-    cb_emit8(cb, rex(1, src, 0, dst));
-    cb_emit8(cb, 0x89);
-    cb_emit8(cb, modrm(3, src, dst));
-}
-
-/*
- * emit_mov_reg_imm64(cb, reg, val)  â€“  movabs reg, imm64
- * Encoding: REX.W + B8+rd  imm64
- */
-static void emit_mov_reg_imm64(CodeBuf *cb, int reg, int64_t val)
-{
-    cb_emit8(cb, rex(1, 0, 0, reg));
-    cb_emit8(cb, (uint8_t)(0xB8 + (reg & 7)));
-    cb_emit64(cb, (uint64_t)val);
-}
-
-/*
- * emit_mov_reg_imm32(cb, reg, val)  â€“  mov reg, imm32 (zero-extend)
- * Encoding: B8+rd imm32  (no REX.W â†’ 32-bit op, upper 32 bits zeroed)
- */
-static void emit_mov_reg_imm32(CodeBuf *cb, int reg, int32_t val)
-{
-    if (reg >= 8)
-        cb_emit8(cb, (uint8_t)(0x41));  /* REX.B for extended register */
-    cb_emit8(cb, (uint8_t)(0xB8 + (reg & 7)));
-    cb_emit32(cb, (uint32_t)val);
-}
-
-/*
- * emit_load_imm(cb, reg, val) â€“ load immediate, shortest encoding
- */
-static void emit_load_imm(CodeBuf *cb, int reg, int64_t val)
-{
-    if (val == 0) {
-        /* xor reg32, reg32 (clears upper 32 bits too) */
-        if (reg >= 8)
-            cb_emit8(cb, rex(0, reg, 0, reg));
-        cb_emit8(cb, 0x31);
-        cb_emit8(cb, modrm(3, reg, reg));
-    } else if (val > 0 && val <= 0xFFFFFFFFLL) {
-        emit_mov_reg_imm32(cb, reg, (int32_t)(uint32_t)val);
-    } else if (val >= INT32_MIN && val < 0) {
-        /* mov r64, imm32 sign-extends; the 32-bit form would clear the
-         * upper half and turn a negative 64-bit value positive */
-        cb_emit8(cb, rex(1, 0, 0, reg));
-        cb_emit8(cb, 0xC7);
-        cb_emit8(cb, modrm(3, 0, reg));
-        cb_emit32(cb, (uint32_t)(int32_t)val);
-    } else {
-        emit_mov_reg_imm64(cb, reg, val);
+    int shift = 0;                          /* bytes saved so far */
+    for (int i = 0; i < g->fixup_count; i++) {
+        Fixup *f = &g->fixups[i];
+        f->new_pos  = f->pos - shift;
+        f->new_size = f->label < 0 ? -f->new_pos & (f->cc - 1)
+                    : f->is_short  ? 2 : f->size;
+        shift = f->pos + f->size - (f->new_pos + f->new_size);
     }
 }
 
-/*
- * emit_load_rbp_off(cb, dst_reg, offset)
- *   mov dst_reg, [rbp + offset]   (64-bit load)
- *
- * offset is always negative for our usage.
- * Uses disp32 encoding with RBP base.
- */
-static void __attribute__((unused)) emit_load_rbp(CodeBuf *cb, int dst, int off)
+static bool in_short_range(const Gen *g, const Fixup *f)
 {
-    emit_rex32(cb, dst, 0, RSP);
-    cb_emit8(cb, 0x8B);                    /* mov r32, [rsp + disp32] */
-    cb_emit8(cb, modrm(2, dst, RSP));
-    cb_emit8(cb, 0x24);                    /* SIB: base=RSP, no index */
-    cb_emit32(cb, (uint32_t)off);
+    int distance = moved_offset(g, g->ctx->label_offsets[f->label]) -
+                   (f->new_pos + 2);
+    return distance >= -128 && distance <= 127;
 }
 
-/* 64-bit variant for callee-save / pointer loads */
-static void emit_load_rbp64(CodeBuf *cb, int dst, int off)
+/* Choose the size of all jumps, move the code together and fill in the
+ * targets.  Shorter jumps bring others within reach, so look a few times. */
+static void relax_jumps(Gen *g)
 {
-    cb_emit8(cb, rex(1, dst, 0, RSP));
-    cb_emit8(cb, 0x8B);                    /* mov r64, [rsp + disp32] */
-    cb_emit8(cb, modrm(2, dst, RSP));
-    cb_emit8(cb, 0x24);                    /* SIB: base=RSP, no index */
-    cb_emit32(cb, (uint32_t)off);
-}
-
-/*
- * emit_store_rbp_off(cb, offset, src_reg)
- *   mov [rbp + offset], src_reg   (64-bit store)
- */
-static void emit_store_rbp(CodeBuf *cb, int off, int src)
-{
-    emit_rex32(cb, src, 0, RSP);
-    cb_emit8(cb, 0x89);                    /* mov [rsp + disp32], r32 */
-    cb_emit8(cb, modrm(2, src, RSP));
-    cb_emit8(cb, 0x24);                    /* SIB: base=RSP, no index */
-    cb_emit32(cb, (uint32_t)off);
-}
-
-/* 64-bit variant for callee-save / pointer stores */
-static void emit_store_rbp64(CodeBuf *cb, int off, int src)
-{
-    cb_emit8(cb, rex(1, src, 0, RSP));
-    cb_emit8(cb, 0x89);                    /* mov [rsp + disp32], r64 */
-    cb_emit8(cb, modrm(2, src, RSP));
-    cb_emit8(cb, 0x24);                    /* SIB: base=RSP, no index */
-    cb_emit32(cb, (uint32_t)off);
-}
-
-/*
- * Width-aware sign-extending load from [rbp + off] into a 64-bit register.
- * For i8:  movsx  rax, byte  [rbp+off]   (REX.W 0F BE)
- * For i16: movsx  rax, word  [rbp+off]   (REX.W 0F BF)
- * For i32: movsxd rax, dword [rbp+off]   (REX.W 63)
- * For i64: mov    rax, qword [rbp+off]   (existing 64-bit load)
- */
-static void emit_load_rbp_sx(CodeBuf *cb, int dst, int off, int size)
-{
-    switch (size) {
-    case 1:
-        cb_emit8(cb, rex(1, dst, 0, RSP));  /* REX.W */
-        cb_emit8(cb, 0x0F);
-        cb_emit8(cb, 0xBE);                  /* movsx r64, r/m8 */
-        cb_emit8(cb, modrm(2, dst, RSP));
-        cb_emit8(cb, 0x24);                  /* SIB: base=RSP */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    case 2:
-        cb_emit8(cb, rex(1, dst, 0, RSP));  /* REX.W */
-        cb_emit8(cb, 0x0F);
-        cb_emit8(cb, 0xBF);                  /* movsx r64, r/m16 */
-        cb_emit8(cb, modrm(2, dst, RSP));
-        cb_emit8(cb, 0x24);                  /* SIB: base=RSP */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    case 4:
-        /* movsxd r64, dword [rbp+off] â€” sign-extend i32 to i64 */
-        cb_emit8(cb, rex(1, dst, 0, RSP));  /* REX.W */
-        cb_emit8(cb, 0x63);                  /* movsxd r64, r/m32 */
-        cb_emit8(cb, modrm(2, dst, RSP));
-        cb_emit8(cb, 0x24);                  /* SIB: base=RSP */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    default: /* 8 or unknown */
-        emit_load_rbp64(cb, dst, off);
-        break;
-    }
-}
-
-/* Zero-extending load from [rbp+off] (for unsigned types u8, u16, u32). */
-static void emit_load_rbp_zx(CodeBuf *cb, int dst, int off, int size)
-{
-    switch (size) {
-    case 1:
-        /* movzx r32, byte [rbp+off]  â€” no REX.W so result zero-extends to r64 */
-        if (dst >= 8 || RSP >= 8)
-            cb_emit8(cb, rex(0, dst, 0, RSP));
-        cb_emit8(cb, 0x0F);
-        cb_emit8(cb, 0xB6);
-        cb_emit8(cb, modrm(2, dst, RSP));
-        cb_emit8(cb, 0x24);  /* SIB: [RSP + disp32] */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    case 2:
-        /* movzx r32, word [rsp+off] */
-        if (dst >= 8 || RSP >= 8)
-            cb_emit8(cb, rex(0, dst, 0, RSP));
-        cb_emit8(cb, 0x0F);
-        cb_emit8(cb, 0xB7);
-        cb_emit8(cb, modrm(2, dst, RSP));
-        cb_emit8(cb, 0x24);  /* SIB: [RSP + disp32] */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    case 4:
-        /* mov r32, dword [rbp+off] â€” writing to r32 auto-zero-extends to r64 */
-        if (dst >= 8 || RSP >= 8)
-            cb_emit8(cb, rex(0, dst, 0, RSP));
-        cb_emit8(cb, 0x8B);
-        cb_emit8(cb, modrm(2, dst, RSP));
-        cb_emit8(cb, 0x24);  /* SIB: [RSP + disp32] */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    default:
-        emit_load_rbp64(cb, dst, off);
-        break;
-    }
-}
-
-/*
- * Width-aware store: write only the appropriate number of bytes.
- * For i8:  mov byte  [rbp+off], al    (88, no REX.W)
- * For i16: mov word  [rbp+off], ax    (66 89, no REX.W)
- * For i32: mov dword [rbp+off], eax   (89, no REX.W)
- * For i64: mov qword [rbp+off], rax   (existing 64-bit store)
- */
-static void emit_store_rbp_sz(CodeBuf *cb, int off, int src, int size)
-{
-    switch (size) {
-    case 1:
-        if (src >= 4) /* need REX for spl/bpl/sil/dil or r8b-r15b */
-            cb_emit8(cb, rex(0, src, 0, RSP));
-        else {
-            cb_emit8(cb, rex(0, src, 0, RSP));
+    bool changed = true;
+    place_fixups(g);
+    for (int round = 0; changed && round < 4; round++) {
+        changed = false;
+        for (int i = 0; i < g->fixup_count; i++) {
+            Fixup *f = &g->fixups[i];
+            if (f->label < 0 || f->is_short || !in_short_range(g, f)) continue;
+            f->is_short = changed = true;
         }
-        cb_emit8(cb, 0x88);                  /* mov r/m8, r8 */
-        cb_emit8(cb, modrm(2, src, RSP));
-        cb_emit8(cb, 0x24);                  /* SIB: [RSP + disp32] */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    case 2:
-        cb_emit8(cb, 0x66);                  /* operand size prefix â†’ 16-bit */
-        if (src >= 8)
-            cb_emit8(cb, rex(0, src, 0, RSP));
-        else
-            cb_emit8(cb, rex(0, src, 0, RSP));
-        cb_emit8(cb, 0x89);                  /* mov r/m16, r16 */
-        cb_emit8(cb, modrm(2, src, RSP));
-        cb_emit8(cb, 0x24);                  /* SIB: [RSP + disp32] */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    case 4:
-        /* No REX.W â†’ 32-bit operation */
-        if (src >= 8)
-            cb_emit8(cb, rex(0, src, 0, RSP));
-        cb_emit8(cb, 0x89);                  /* mov r/m32, r32 */
-        cb_emit8(cb, modrm(2, src, RSP));
-        cb_emit8(cb, 0x24);                  /* SIB: [RSP + disp32] */
-        cb_emit32(cb, (uint32_t)off);
-        break;
-    default: /* 8 or unknown */
-        emit_store_rbp64(cb, off, src);
-        break;
+        place_fixups(g);
+    }
+    /* An alignment may have grown and pushed a target out of reach again */
+    do {
+        changed = false;
+        for (int i = 0; i < g->fixup_count; i++) {
+            Fixup *f = &g->fixups[i];
+            if (!f->is_short || in_short_range(g, f)) continue;
+            f->is_short = false;
+            changed = true;
+        }
+        if (changed) place_fixups(g);
+    } while (changed);
+
+    CodeBuf *cb = g->cb;
+    int end = cb->len;
+    for (int i = 0; i < g->fixup_count; i++) {
+        Fixup *f = &g->fixups[i];
+        cb->len = f->new_pos;
+        if (f->label < 0) {
+            asm_nop(cb, f->new_size);
+        } else {
+            int target = moved_offset(g, g->ctx->label_offsets[f->label]);
+            int distance = target - (f->new_pos + f->new_size);
+            if (f->is_short) {
+                code_u8(cb, f->cc < 0 ? 0xEB : 0x70 | f->cc);
+                code_u8(cb, distance);
+            } else {
+                int at = f->cc < 0 ? asm_jmp(cb) : asm_jcc(cb, (CondCode)f->cc);
+                code_patch32(cb, at, (uint32_t)distance);
+            }
+        }
+        int from = f->pos + f->size;
+        int next = i + 1 < g->fixup_count ? g->fixups[i + 1].pos : end;
+        memmove(cb->data + cb->len, cb->data + from, (size_t)(next - from));
+        cb->len += next - from;
+    }
+    for (int i = g->first_reloc; i < g->ctx->reloc_count; i++)
+        g->ctx->relocs[i].offset = moved_offset(g, g->ctx->relocs[i].offset);
+}
+
+/* ═════════════════════════════════════════════════════════════
+ * Selection
+ * ═════════════════════════════════════════════════════════════ */
+
+static bool is_compare(IROpcode op)
+{
+    return op >= IR_CMP_EQ && op <= IR_CMP_GE;
+}
+
+/* Split a factor into 1, 2, 4 or 8, which an address can contain, and the
+ * rest.  A rest of 1, 3, 5 or 9 needs no multiplication. */
+static int split_scale(int factor, int *rest)
+{
+    for (int s = 8; s >= 1; s /= 2) {
+        if (factor % s) continue;
+        *rest = factor / s;
+        if (*rest == 1 || *rest == 3 || *rest == 5 || *rest == 9) return s;
+    }
+    int s = factor % 8 == 0 ? 8 : factor % 4 == 0 ? 4 : factor % 2 == 0 ? 2 : 1;
+    *rest = factor / s;
+    return s;
+}
+
+static int elem_size(const IRInstr *ins)
+{
+    return ins->extra & 0xFF ? ins->extra & 0xFF : 8;
+}
+
+static int index_scale(const IRInstr *ins)
+{
+    if (ins->scale) return ins->scale;
+    return ins->op == IR_LEA ? 1 : elem_size(ins);
+}
+
+/* Do the CPU flags survive the machine code of the instruction? */
+static bool leaves_flags(const IRInstr *ins)
+{
+    switch (ins->op) {
+    case IR_NOP:        case IR_MOV:         case IR_LOAD_IMM:
+    case IR_LOAD_STR:   case IR_LOAD_VAR:    case IR_STORE_VAR:
+    case IR_FIELD_LOAD: case IR_FIELD_STORE: case IR_STORE_IND:
+    case IR_SEXT:       case IR_ZEXT:        case IR_TRUNC:
+    case IR_CMOV:       case IR_ARG:
+        return true;
+    case IR_INDEX_LOAD: case IR_INDEX_STORE: case IR_LEA: {
+        int rest;
+        split_scale(index_scale(ins), &rest);
+        return rest == 1 || rest == 3 || rest == 5 || rest == 9;
+    }
+    default:
+        return false;
     }
 }
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * Spill-Reload Cache
- *
- * Tracks which physical register currently caches a recently-
- * spilled temp, allowing subsequent load_oper calls to skip
- * the memory load if the value is still in a register.
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-static int src_reg_temp[16];  /* src_reg_temp[phys_reg] = temp_id or -1 */
-
-static void src_flush(void)
+static bool is_temp(const IROper *op, int t)
 {
-    for (int i = 0; i < 16; i++) src_reg_temp[i] = -1;
+    return op->kind == OPER_TEMP && op->temp_id == t;
 }
 
-static void src_invalidate(int reg)
+/* What the selection knows while it walks through a block */
+typedef struct {
+    int  *def;              /* temp -> its last definition plus one */
+    int  *uses;             /* definition -> reads in the same block */
+    bool *exposed;          /* temp -> also read in other blocks? */
+    int   block;            /* first instruction of the block */
+} Select;
+
+/* The definition of a temp, if it is in this block and has no other reader */
+static int only_use_of(const Gen *g, const Select *s, const IROper *op)
 {
-    if (reg >= 0 && reg < 16) src_reg_temp[reg] = -1;
+    if (op->kind != OPER_TEMP || s->exposed[op->temp_id]) return -1;
+    int k = s->def[op->temp_id] - 1;
+    if (k < s->block || s->uses[k] != 1) return -1;
+    return g->info[k].at == k && g->info[k].part < 0 && !g->info[k].drop ? k : -1;
 }
 
-/* Record that 'reg' now holds spilled 'temp_id'. */
-static void src_set(int reg, int temp_id)
+/* Do the operands of instruction k still have the same values? */
+static bool operands_unchanged(const Gen *g, const Select *s, int k)
 {
-    for (int i = 0; i < 16; i++)
-        if (src_reg_temp[i] == temp_id) src_reg_temp[i] = -1;
-    src_reg_temp[reg] = temp_id;
+    const IROper *ops[] = { &g->fn->instrs[k].src1, &g->fn->instrs[k].src2 };
+    for (int i = 0; i < 2; i++)
+        if (ops[i]->kind == OPER_TEMP && s->def[ops[i]->temp_id] > k)
+            return false;
+    return true;
 }
 
-/* Find the physical register caching 'temp_id', or -1. */
-static int src_find(int temp_id)
+static void include_part(Gen *g, int part, int in, int operand)
 {
-    for (int i = 0; i < 16; i++)
-        if (src_reg_temp[i] == temp_id) return i;
-    return -1;
+    g->info[part].at    = in;
+    g->info[part].drop |= DROP_DEST;
+    g->info[in].part    = part;
+    g->info[in].drop   |= (uint8_t)operand;
 }
 
-/*
- * Load an IR operand's value into a register.
- * If the operand is a temp allocated to a physical register,
- * emits a reg-to-reg move (or nothing if already in the target).
- */
-static void load_oper(X64Ctx *ctx, int reg, const IROper *op)
+/* base + index * scale: one LEA instead of a shift and an addition */
+static void select_scaled_add(Gen *g, const Select *s, int i)
 {
-    CodeBuf *cb = &ctx->code;
+    const IRInstr *add = &g->fn->instrs[i];
+    const IROper  *ops[] = { &add->src2, &add->src1 };
+    for (int n = 0; n < 2; n++) {
+        int k = only_use_of(g, s, ops[n]);
+        if (k < 0) continue;
+        const IRInstr *mul = &g->fn->instrs[k];
+        int64_t v = mul->src2.kind == OPER_IMM ? mul->src2.imm : 0;
+        bool fits = (mul->op == IR_SHL && v >= 1 && v <= 3) ||
+                    (mul->op == IR_MUL && (v == 2 || v == 4 || v == 8));
+        if (!fits || mul->src1.kind != OPER_TEMP ||
+            (mul->dest.size == 8) != (add->dest.size == 8) ||
+            !operands_unchanged(g, s, k))
+            continue;
+        include_part(g, k, i, n == 0 ? DROP_SRC2 : DROP_SRC1);
+        return;
+    }
+}
+
+/* (x & y) == 0: TEST instead of AND and CMP */
+static void select_test(Gen *g, const Select *s, int i, const IROper *value)
+{
+    int k = only_use_of(g, s, value);
+    if (k >= 0 && g->fn->instrs[k].op == IR_BIT_AND &&
+        operands_unchanged(g, s, k))
+        include_part(g, k, i, DROP_SRC1);
+}
+
+/* A comparison whose result is only used by jumps and conditional moves in the
+ * same block leaves it in the CPU flags.  If something in between changes the
+ * flags, the comparison moves down to its first user. */
+static void select_compare(Gen *g, const Select *s, int i)
+{
+    const IRInstr *cmp = &g->fn->instrs[i];
+    const IRInstr *in  = g->info[i].part < 0 ? cmp    /* reads the operands */
+                       : &g->fn->instrs[g->info[i].part];
+    int t = cmp->dest.temp_id, wanted = s->uses[i];
+    if (cmp->dest.kind != OPER_TEMP || s->exposed[t] || wanted < 1 || wanted > 4)
+        return;
+
+    int  users[4], count = 0;
+    bool broken = false, moved = false;     /* flags changed / operands */
+    for (int k = i + 1; count < wanted; k++) {
+        if (k >= g->fn->instr_count || k > i + 100) return;
+        const IRInstr *ins = &g->fn->instrs[k];
+        if (ins->op == IR_LABEL) return;
+        bool jump = ins->op == IR_JZ || ins->op == IR_JNZ;
+        if ((jump && is_temp(&ins->src1, t)) ||
+            (ins->op == IR_CMOV && is_temp(&ins->src2, t))) {
+            if (ins->op == IR_CMOV && (is_temp(&ins->src1, t) ||
+                                       is_temp(&ins->dest, t)))
+                return;
+            if (g->info[k].drop) return;
+            users[count++] = k;
+        } else if (ir_uses(ins, t)) {
+            return;
+        } else if (!leaves_flags(ins)) {
+            if (count > 0) return;
+            broken = true;
+        }
+        if (count == 0 && ins->dest.kind == OPER_TEMP &&
+            (is_temp(&in->src1, ins->dest.temp_id) ||
+             is_temp(&in->src2, ins->dest.temp_id)) &&
+            ir_defines(ins, ins->dest.temp_id))
+            moved = true;
+        if (jump && count < wanted) return;
+    }
+    if (broken && (moved || cmp->op == IR_STR_EQ)) return;
+
+    int from = broken ? users[0] : i + 1;
+    for (int k = from; k <= users[count - 1]; k++) g->info[k].keep_flags = true;
+    for (int k = 0; k < count; k++)
+        g->info[users[k]].drop |= g->fn->instrs[users[k]].op == IR_CMOV
+                                ? DROP_SRC2 : DROP_SRC1;
+    g->info[i].drop |= DROP_DEST;
+    if (broken) {
+        g->info[i].at          = users[0];
+        g->info[users[0]].part = i;
+        if (g->info[i].part >= 0) g->info[g->info[i].part].at = users[0];
+    }
+}
+
+static void select_parts(Gen *g)
+{
+    const IRFunc *fn = g->fn;
+    int    n  = fn->instr_count;
+    size_t tc = (size_t)fn->temp_count;
+    Select s  = { arena_alloc(g->arena, tc * sizeof(int)),
+                  arena_alloc(g->arena, (size_t)n * sizeof(int)),
+                  arena_alloc(g->arena, tc * sizeof(bool)), 0 };
+
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < n; i++) {
+            const IRInstr *ins = &fn->instrs[i];
+            if (ins->op == IR_LABEL) s.block = i;
+            if (pass == 0) {
+                const IROper *ops[] = { &ins->src1, &ins->src2, &ins->dest };
+                for (int k = 0; k < (ir_reads_dest(ins->op) ? 3 : 2); k++) {
+                    if (ops[k]->kind != OPER_TEMP) continue;
+                    int t = ops[k]->temp_id;
+                    if (s.def[t] > s.block) s.uses[s.def[t] - 1]++;
+                    else                    s.exposed[t] = true;
+                }
+            } else if (g->info[i].at == i) {
+                if (ins->op == IR_ADD) {
+                    select_scaled_add(g, &s, i);
+                } else if (is_compare(ins->op) || ins->op == IR_LOG_NOT ||
+                           ins->op == IR_STR_EQ) {
+                    if ((ins->op == IR_CMP_EQ || ins->op == IR_CMP_NE) &&
+                        ins->src2.kind == OPER_IMM && ins->src2.imm == 0)
+                        select_test(g, &s, i, &ins->src1);
+                    select_compare(g, &s, i);
+                } else if ((ins->op == IR_JZ || ins->op == IR_JNZ) &&
+                           !g->info[i].drop) {
+                    select_test(g, &s, i, &ins->src1);
+                }
+            }
+            if (ins->dest.kind == OPER_TEMP &&
+                (!ir_reads_dest(ins->op) || ins->op == IR_CMOV))
+                s.def[ins->dest.temp_id] = i + 1;
+        }
+        s.block = 0;
+        memset(s.def, 0, tc * sizeof(int));
+    }
+}
+
+/* ═════════════════════════════════════════════════════════════
+ * Operands
+ * ═════════════════════════════════════════════════════════════ */
+
+/* Take a register for an intermediate result of the current instruction.
+ * With 'whole' it stays free until the result is written, otherwise only while
+ * the operands are read. */
+static int scratch(Gen *g, bool whole)
+{
+    static const int order[] = {
+        RAX, RCX, RDX, R8, R9, R10, R11, RBX, RSI, RDI, RBP, R12, R13, R14, R15
+    };
+    if (g->spare != NO_REG) {
+        int r = g->spare;
+        g->spare = NO_REG;
+        return r;
+    }
+    InstrInfo *info = &g->info[g->cur];
+    uint32_t usable = (CALLER_SAVED | g->ra.used) & ~g->taken;
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < (int)AXIS_ARRAY_LEN(order); k++) {
+            int r = order[k];
+            if (!(usable & REG_BIT(r))) continue;
+            if (pass == 0 ? !(info->reserve & REG_BIT(r))
+                          : !regalloc_is_free(&g->ra, r, g->cur, whole))
+                continue;
+            g->taken |= REG_BIT(r);
+            return r;
+        }
+    for (int k = 0; k < (int)AXIS_ARRAY_LEN(order); k++) {
+        int r = order[k];
+        if (!(CALLER_SAVED & REG_BIT(r)) || (g->taken & REG_BIT(r))) continue;
+        info->reserve |= (uint16_t)REG_BIT(r);
+        g->taken |= REG_BIT(r);
+        g->retry  = true;
+        return r;
+    }
+    x64_error("no register left for instruction", g->cur);
+}
+
+/* The scratch register that is not needed any more, if there is one */
+static int used_scratch(const Gen *g)
+{
+    uint32_t in_template = g->info[g->cur].clobber;
+    for (int r = 0; r < REG_COUNT; r++)
+        if (g->taken & ~in_template & REG_BIT(r)) return r;
+    return NO_REG;
+}
+
+static bool fits_i32(int64_t v) { return v >= INT32_MIN && v <= INT32_MAX; }
+
+/* Can an instruction contain the constant?  One of 32 bits always can. */
+static bool fits_imm(const IROper *op, bool wide)
+{
+    return op->kind == OPER_IMM && (!wide || fits_i32(op->imm));
+}
+
+static int reg_of(const Gen *g, const IROper *op)
+{
+    return op->kind == OPER_TEMP ? g->ra.reg[op->temp_id] : NO_REG;
+}
+
+static bool in_slot(const Gen *g, const IROper *op)
+{
+    return op->kind == OPER_TEMP && g->ra.slot[op->temp_id] >= 0;
+}
+
+static RM slot_mem(const Gen *g, int t)
+{
+    return rm_mem(RSP, g->call_area + g->ra.slot[t] * 8);
+}
+
+/* Bytes between RSP and the arguments that the caller put on the stack */
+static int incoming_args(const Gen *g)
+{
+    return g->frame_size + g->saved_count * 8 + 8;
+}
+
+static RM incoming_arg(const Gen *g, int index)
+{
+    return rm_mem(RSP, incoming_args(g) + (index - 4) * 8);
+}
+
+static RM var_mem(const Gen *g, int stack_off)
+{
+    for (int i = 0; i < g->home_count; i++)
+        if (g->homes[i].stack_off == stack_off)
+            return incoming_arg(g, g->homes[i].index);
+    return rm_mem(RSP, g->frame_size + stack_off);
+}
+
+static void load_const(Gen *g, int reg, int64_t v)
+{
+    asm_mov_imm(g->cb, reg, v, g->info[g->cur].keep_flags);
+}
+
+static void load_into(Gen *g, int reg, const IROper *op)
+{
     switch (op->kind) {
     case OPER_TEMP: {
-        const RegAlloc *ra = &ctx->cur_ra;
-        int phys = (ra->temp_reg && op->temp_id < ra->temp_count)
-                   ? ra->temp_reg[op->temp_id] : REG_SPILLED;
-        int narrow = (op->size > 0 && op->size <= 4);
-        if (phys != REG_SPILLED) {
-            src_invalidate(reg);
-            if (phys != reg) {
-                if (narrow)
-                    emit_mov_reg_reg(cb, reg, phys);
-                else
-                    emit_mov_reg_reg64(cb, reg, phys);
-            }
-        } else {
-            /* Check spill-reload cache */
-            int cached = src_find(op->temp_id);
-            if (cached >= 0) {
-                if (cached != reg) {
-                    src_invalidate(reg);
-                    if (narrow)
-                        emit_mov_reg_reg(cb, reg, cached);
-                    else
-                        emit_mov_reg_reg64(cb, reg, cached);
-                }
-                /* else: already in the right register, skip */
-            } else {
-                src_invalidate(reg);
-                if (narrow)
-                    emit_load_rbp(cb, reg, temp_off(ctx, op->temp_id));
-                else
-                    emit_load_rbp64(cb, reg, temp_off(ctx, op->temp_id));
-            }
-            src_set(reg, op->temp_id);
-        }
-        break;
+        int from = g->ra.reg[op->temp_id];
+        if (from == reg) return;
+        if (from != NO_REG) asm_mov(g->cb, reg, from, op->size > 4);
+        else asm_extend(g->cb, reg, slot_mem(g, op->temp_id),
+                        g->ra.wide[op->temp_id] ? 8 : 4, false, false);
+        return;
     }
     case OPER_IMM:
-        src_invalidate(reg);
-        emit_load_imm(cb, reg, op->imm);
-        break;
+        load_const(g, reg, op->imm);
+        return;
     case OPER_STACK:
-        src_invalidate(reg);
-        emit_load_rbp_sx(cb, reg, ctx->frame_size + op->stack_off, op->size);
-        break;
+        asm_extend(g->cb, reg, var_mem(g, op->stack_off), op->size, true, true);
+        return;
     case OPER_NONE:
-        src_invalidate(reg);
-        /* load 0 */
-        emit_load_imm(cb, reg, 0);
-        break;
+        load_const(g, reg, 0);
+        return;
     default:
-        x64_error("load_oper: unsupported operand kind %d", op->kind);
+        x64_error("unsupported operand kind", op->kind);
     }
 }
 
-/*
- * Store a register value to an IR temp's allocated location.
- * If the temp is in a physical register, emit reg-to-reg move
- * (or nothing if already there). Otherwise store to stack.
- * size: operand byte-width (1â€“8); 0 falls back to 64-bit.
- */
-static void store_temp(X64Ctx *ctx, int temp_id, int reg, int size)
+/* The operand in a register: its own one or a scratch register */
+static int use_reg(Gen *g, const IROper *op)
 {
-    const RegAlloc *ra = &ctx->cur_ra;
-    int phys = (ra->temp_reg && temp_id < ra->temp_count)
-               ? ra->temp_reg[temp_id] : REG_SPILLED;
-    int narrow = (size > 0 && size <= 4);
-    if (phys != REG_SPILLED) {
-        src_invalidate(phys);
-        src_invalidate(reg);
-        if (phys != reg) {
-            if (narrow)
-                emit_mov_reg_reg(&ctx->code, phys, reg);
-            else
-                emit_mov_reg_reg64(&ctx->code, phys, reg);
+    int reg = reg_of(g, op);
+    if (reg != NO_REG) return reg;
+    reg = scratch(g, true);
+    load_into(g, reg, op);
+    return reg;
+}
+
+/* The operand for an instruction that can also read it from memory */
+static RM use_rm(Gen *g, const IROper *op, bool wide)
+{
+    if (in_slot(g, op) && (!wide || g->ra.wide[op->temp_id]))
+        return slot_mem(g, op->temp_id);
+    if (op->kind == OPER_STACK && op->size == (wide ? 8 : 4))
+        return var_mem(g, op->stack_off);
+    return rm_reg(use_reg(g, op));
+}
+
+/* Where to put the result: the register of dest, or a scratch register that
+ * finish() stores.  'reuse': the operands are read before it is written. */
+static int dest_reg(Gen *g, const IRInstr *ins, bool reuse)
+{
+    int reg = reg_of(g, &ins->dest);
+    if (reg == NO_REG && reuse) reg = used_scratch(g);
+    return reg != NO_REG ? reg : scratch(g, true);
+}
+
+static void finish(Gen *g, const IRInstr *ins, int reg)
+{
+    if (ins->dest.kind != OPER_TEMP) return;
+    int t = ins->dest.temp_id;
+    if (g->ra.reg[t] == NO_REG)
+        asm_store(g->cb, slot_mem(g, t), reg, g->ra.wide[t] ? 8 : 4);
+    else if (g->ra.reg[t] != reg)
+        asm_mov(g->cb, g->ra.reg[t], reg, ins->dest.size > 4);
+}
+
+/* Allow the register of the result as a scratch register, if no operand is
+ * in it.  Only for instructions that write the result as their last step. */
+static void spare_dest(Gen *g, const IRInstr *ins, const IROper *a,
+                       const IROper *b)
+{
+    int reg = reg_of(g, &ins->dest);
+    if (reg != NO_REG && reg != reg_of(g, a) && reg != reg_of(g, b))
+        g->spare = reg;
+}
+
+/* The memory at base + index * scale + disp */
+static RM address(Gen *g, const IROper *base, const IROper *index, int scale,
+                  int64_t disp)
+{
+    RM m = base->kind == OPER_STACK ? var_mem(g, base->stack_off)
+                                    : rm_mem(use_reg(g, base), 0);
+    disp += m.disp;
+    if (index && index->kind == OPER_IMM) {
+        disp += index->imm * scale;
+    } else if (index && index->kind != OPER_NONE) {
+        int rest;
+        m.index = use_reg(g, index);
+        m.scale = split_scale(scale, &rest);
+        if (rest != 1) {
+            int from = m.index;
+            if (!(g->taken & REG_BIT(from))) m.index = scratch(g, true);
+            if (rest == 3 || rest == 5 || rest == 9) {
+                RM sum = { true, from, from, rest - 1, 0 };
+                asm_lea(g->cb, m.index, sum, true);
+            } else {
+                asm_imul_imm(g->cb, m.index, rm_reg(from), rest, true);
+            }
         }
-    } else {
-        if (narrow)
-            emit_store_rbp(&ctx->code, temp_off(ctx, temp_id), reg);
+    }
+    if (fits_i32(disp)) {
+        m.disp = (int)disp;
+        return m;
+    }
+    int far = scratch(g, true);
+    load_const(g, far, disp);
+    RM sum = { true, far, m.reg, 1, 0 };
+    if (m.reg == RSP) { sum.reg = RSP; sum.index = far; }
+    asm_lea(g->cb, far, sum, true);
+    m.reg  = far;
+    m.disp = 0;
+    return m;
+}
+
+static void store_value(Gen *g, RM to, const IROper *v, int size)
+{
+    if (v->kind == OPER_IMM && (size < 8 || fits_i32(v->imm)))
+        asm_store_imm(g->cb, to, (int32_t)v->imm, size);
+    else
+        asm_store(g->cb, to, use_reg(g, v), size);
+}
+
+/* Move values between registers, all at the same time: every value may be in
+ * the register that another one goes to.  Changes 'from'. */
+static void move_registers(Gen *g, const int *to, int *from, const bool *wide,
+                           int count)
+{
+    for (;;) {
+        int next = -1, blocked = -1;
+        for (int i = 0; i < count && next < 0; i++) {
+            if (from[i] == NO_REG || from[i] == to[i]) continue;
+            next = i;
+            for (int k = 0; k < count; k++)
+                if (k != i && from[k] == to[i]) next = -1;
+            if (next < 0) blocked = i;
+        }
+        if (next >= 0) {
+            asm_mov(g->cb, to[next], from[next], wide[next]);
+            from[next] = to[next];
+            continue;
+        }
+        if (blocked < 0) return;
+        /* A circle: swap two registers */
+        int a = to[blocked], b = from[blocked];
+        asm_xchg(g->cb, a, b);
+        for (int k = 0; k < count; k++)
+            from[k] = from[k] == a ? b : from[k] == b ? a : from[k];
+    }
+}
+
+static void load_registers(Gen *g, const int *regs, const IROper *const *values,
+                           int count)
+{
+    int  from[4] = { 0 };
+    bool wide[4] = { false };
+    for (int i = 0; i < count; i++) {
+        from[i] = reg_of(g, values[i]);
+        wide[i] = values[i]->size > 4;
+    }
+    move_registers(g, regs, from, wide, count);
+    for (int i = 0; i < count; i++)
+        if (reg_of(g, values[i]) == NO_REG) load_into(g, regs[i], values[i]);
+}
+
+/* ═════════════════════════════════════════════════════════════
+ * Arithmetic
+ * ═════════════════════════════════════════════════════════════ */
+
+static bool same_reg(const Gen *g, const IROper *a, const IROper *b)
+{
+    int reg = reg_of(g, a);
+    return reg != NO_REG && reg == reg_of(g, b);
+}
+
+/* Is dest = a op ... a change of one slot in memory? */
+static bool same_slot(const Gen *g, const IRInstr *ins, const IROper *a)
+{
+    return in_slot(g, &ins->dest) && in_slot(g, a) &&
+           g->ra.slot[ins->dest.temp_id] == g->ra.slot[a->temp_id] &&
+           g->ra.wide[ins->dest.temp_id] == (ins->dest.size == 8);
+}
+
+static void gen_scaled_add(Gen *g, const IRInstr *ins)
+{
+    const IRInstr *mul = &g->fn->instrs[g->info[g->cur].part];
+    const IROper  *other = g->info[g->cur].drop & DROP_SRC1 ? &ins->src2
+                                                            : &ins->src1;
+    bool wide = ins->dest.size == 8;
+    RM m = { true, NO_REG, use_reg(g, &mul->src1), 1, 0 };
+    m.scale = mul->op == IR_SHL ? 1 << mul->src2.imm : (int)mul->src2.imm;
+    if (fits_imm(other, wide)) m.disp = (int)other->imm;
+    else                       m.reg  = use_reg(g, other);
+    int d = dest_reg(g, ins, true);
+    asm_lea(g->cb, d, m, wide);
+    finish(g, ins, d);
+}
+
+static void gen_alu(Gen *g, const IRInstr *ins, AluOp op)
+{
+    CodeBuf *cb = g->cb;
+    bool wide = ins->dest.size == 8;
+    const IROper *a = &ins->src1, *b = &ins->src2;
+    if (op != ALU_SUB && b->kind != OPER_IMM &&
+        (a->kind == OPER_IMM || same_reg(g, b, &ins->dest) ||
+         same_slot(g, ins, b))) {
+        const IROper *t = a; a = b; b = t;
+    }
+
+    if (same_slot(g, ins, a)) {
+        RM m = slot_mem(g, a->temp_id);
+        if (fits_imm(b, wide))
+            asm_alu_imm(cb, op, m, (int32_t)b->imm, wide ? 8 : 4);
         else
-            emit_store_rbp64(&ctx->code, temp_off(ctx, temp_id), reg);
-        src_set(reg, temp_id);
+            asm_alu_store(cb, op, m, use_reg(g, b), wide);
+        return;
     }
-}
 
-/* â”€â”€ Register-aware codegen helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+    int d  = dest_reg(g, ins, false);
+    int ra = reg_of(g, a), rb = reg_of(g, b);
 
-/* Get the physical register for a temp, or REG_SPILLED. */
-static int temp_phys(const X64Ctx *ctx, int temp_id)
-{
-    const RegAlloc *ra = &ctx->cur_ra;
-    if (ra->temp_reg && temp_id >= 0 && temp_id < ra->temp_count)
-        return ra->temp_reg[temp_id];
-    return REG_SPILLED;
-}
-
-/* Get the physical register for an operand (OPER_TEMP only), or -1. */
-static int oper_phys(const X64Ctx *ctx, const IROper *op)
-{
-    if (op->kind == OPER_TEMP)
-        return temp_phys(ctx, op->temp_id);
-    return -1;
-}
-
-/* Is this the only instruction that reads the temp? */
-static bool used_once(const X64Ctx *ctx, const IROper *op)
-{
-    return op->kind == OPER_TEMP && ctx->temp_uses[op->temp_id] == 1;
-}
-
-/* Get the dest physical register for a temp, or fallback. */
-static int dest_reg(const X64Ctx *ctx, const IROper *dest, int fallback)
-{
-    if (dest->kind == OPER_TEMP) {
-        int r = temp_phys(ctx, dest->temp_id);
-        if (r != REG_SPILLED) return r;
+    /* An addition can go to another register */
+    if (op == ALU_ADD && ra != NO_REG && ra != d) {
+        RM m = rm_mem(ra, 0);
+        if (rb != NO_REG)           m.index = rb;
+        else if (fits_imm(b, wide)) m.disp  = (int)b->imm;
+        if (m.index != NO_REG || fits_imm(b, wide)) {
+            asm_lea(cb, d, m, wide);
+            finish(g, ins, d);
+            return;
+        }
     }
-    return fallback;
-}
-
-/* â”€â”€ ALU helpers (reg = reg OP reg) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-/* Two-operand ALU: op eax, ecx (32-bit) */
-static void emit_alu_rr(CodeBuf *cb, uint8_t opcode, int dst, int src)
-{
-    emit_rex32(cb, src, 0, dst);
-    cb_emit8(cb, opcode);
-    cb_emit8(cb, modrm(3, src, dst));
-}
-
-/* Two-operand ALU: op rax, rcx (64-bit) */
-static void emit_alu_rr64(CodeBuf *cb, uint8_t opcode, int dst, int src)
-{
-    cb_emit8(cb, rex(1, src, 0, dst));
-    cb_emit8(cb, opcode);
-    cb_emit8(cb, modrm(3, src, dst));
-}
-
-/* Width-aware ALU reg,reg: 32-bit or 64-bit based on wide flag */
-static void emit_alu_rr_w(CodeBuf *cb, uint8_t opcode, int dst, int src, int wide)
-{
-    if (wide) emit_alu_rr64(cb, opcode, dst, src);
-    else      emit_alu_rr(cb, opcode, dst, src);
-}
-
-/* Width-aware ALU reg, imm (83 /ext imm8 or 81 /ext imm32) */
-static void emit_alu_ri_w(CodeBuf *cb, int reg, uint8_t ext, int32_t imm, int wide)
-{
-    if (wide) cb_emit8(cb, rex(1, 0, 0, reg));
-    else      emit_rex32(cb, 0, 0, reg);
-    if (imm >= -128 && imm <= 127) {
-        cb_emit8(cb, 0x83);
-        cb_emit8(cb, modrm(3, ext, reg));
-        cb_emit8(cb, (uint8_t)(int8_t)imm);
+    if (op == ALU_AND && b->kind == OPER_IMM &&
+        (b->imm == 0xFF || b->imm == 0xFFFF)) {
+        asm_extend(cb, d, use_rm(g, a, wide), b->imm == 0xFF ? 1 : 2, false, false);
+        finish(g, ins, d);
+        return;
+    }
+    if (rb == d && ra != d) {                       /* d = a - d */
+        asm_unary(cb, UNARY_NEG, rm_reg(d), wide);
+        op = ALU_ADD;
+        b  = a;
     } else {
-        cb_emit8(cb, 0x81);
-        cb_emit8(cb, modrm(3, ext, reg));
-        cb_emit32(cb, (uint32_t)imm);
+        load_into(g, d, a);
     }
+    if (op == ALU_AND && b->kind == OPER_IMM && b->imm >= 0 &&
+        b->imm <= 0xFFFFFFFFLL)
+        asm_alu_imm(cb, op, rm_reg(d), (int32_t)b->imm, 4);
+    else if (fits_imm(b, wide))
+        asm_alu_imm(cb, op, rm_reg(d), (int32_t)b->imm, wide ? 8 : 4);
+    else
+        asm_alu(cb, op, d, use_rm(g, b, wide), wide);
+    finish(g, ins, d);
 }
 
-/* Width-aware neg reg */
-static void emit_neg_reg_w(CodeBuf *cb, int reg, int wide)
+static void gen_mul(Gen *g, const IRInstr *ins)
 {
-    if (wide) cb_emit8(cb, rex(1, 0, 0, reg));
-    else      emit_rex32(cb, 0, 0, reg);
-    cb_emit8(cb, 0xF7);
-    cb_emit8(cb, modrm(3, 3, reg));
-}
-
-/* Width-aware test reg, reg */
-static void emit_test_rr_w(CodeBuf *cb, int a, int b, int wide)
-{
-    if (wide) cb_emit8(cb, rex(1, b, 0, a));
-    else      emit_rex32(cb, b, 0, a);
-    cb_emit8(cb, 0x85);
-    cb_emit8(cb, modrm(3, b, a));
-}
-
-/* Extend the low 'from' bytes of src into dst: movsx / movzx / mov.
- * Zero extension always fills the whole register; sign extension fills 64 bits
- * when 'wide', else 32. */
-static void emit_extend(CodeBuf *cb, int dst, int src, int from, bool sign,
-                        bool wide)
-{
-    if (from >= 8) {
-        emit_mov_reg_reg64(cb, dst, src);
-    } else if (from == 4) {
-        if (sign && wide) {
-            cb_emit8(cb, rex(1, dst, 0, src));
-            cb_emit8(cb, 0x63);                     /* movsxd r64, r32 */
-            cb_emit8(cb, modrm(3, dst, src));
+    CodeBuf *cb = g->cb;
+    bool wide = ins->dest.size == 8;
+    const IROper *a = &ins->src1, *b = &ins->src2;
+    if (b->kind != OPER_IMM &&
+        (a->kind == OPER_IMM || same_reg(g, b, &ins->dest))) {
+        const IROper *t = a; a = b; b = t;
+    }
+    int d  = dest_reg(g, ins, false);
+    int ra = reg_of(g, a);
+    if (fits_imm(b, wide)) {
+        int32_t v = (int32_t)b->imm;
+        if (ra != NO_REG && (v == 3 || v == 5 || v == 9 || (v == 2 && ra != d))) {
+            RM m = { true, ra, ra, v == 2 ? 1 : v - 1, 0 };
+            asm_lea(cb, d, m, wide);
+        } else if (v > 0 && (v & (v - 1)) == 0) {
+            load_into(g, d, a);
+            if (v == 2)     asm_alu(cb, ALU_ADD, d, rm_reg(d), wide);
+            else if (v > 1) asm_shift(cb, SHIFT_LEFT, rm_reg(d),
+                                      __builtin_ctz((unsigned)v), wide);
         } else {
-            emit_mov_reg_reg(cb, dst, src);         /* clears the upper half */
+            asm_imul_imm(cb, d, use_rm(g, a, wide), v, wide);
         }
     } else {
-        /* The REX prefix is also what makes sil/dil/bpl accessible */
-        cb_emit8(cb, rex(sign && wide, dst, 0, src));
-        cb_emit8(cb, 0x0F);
-        cb_emit8(cb, (uint8_t)((sign ? 0xBE : 0xB6) + (from == 2 ? 1 : 0)));
-        cb_emit8(cb, modrm(3, dst, src));
+        load_into(g, d, a);
+        asm_imul(cb, d, use_rm(g, b, wide), wide);
     }
+    finish(g, ins, d);
 }
 
-/* not eax (32-bit) */
-__attribute__((unused))
-static void emit_not_reg(CodeBuf *cb, int reg)
+static void gen_div(Gen *g, const IRInstr *ins)
 {
-    emit_rex32(cb, 0, 0, reg);
-    cb_emit8(cb, 0xF7);
-    cb_emit8(cb, modrm(3, 2, reg));     /* /2 = not */
-}
-
-/* test reg, reg (32-bit) */
-static void emit_test_rr(CodeBuf *cb, int a, int b)
-{
-    emit_rex32(cb, b, 0, a);
-    cb_emit8(cb, 0x85);
-    cb_emit8(cb, modrm(3, b, a));
-}
-
-/* setCC al */
-static void emit_setcc(CodeBuf *cb, uint8_t cc)
-{
-    cb_emit8(cb, 0x0F);
-    cb_emit8(cb, (uint8_t)(0x90 + cc));
-    cb_emit8(cb, modrm(3, 0, RAX));     /* ModRM for al */
-}
-
-/* movzx eax, al â€” no REX needed (RAX = reg 0) */
-static void emit_movzx_rax_al(CodeBuf *cb)
-{
-    cb_emit8(cb, 0x0F);
-    cb_emit8(cb, 0xB6);
-    cb_emit8(cb, modrm(3, RAX, RAX));
-}
-
-/*
- * emit_jmp_rel32(cb) â€“ jmp rel32; returns offset of the rel32 for patching
- */
-static int emit_jmp_rel32(CodeBuf *cb)
-{
-    cb_emit8(cb, 0xE9);
-    int patch = cb_pos(cb);
-    cb_emit32(cb, 0);  /* placeholder */
-    return patch;
-}
-
-/*
- * emit_jcc_rel32(cb, cc) â€“ jCC rel32; returns offset of rel32
- */
-static int emit_jcc_rel32(CodeBuf *cb, uint8_t cc)
-{
-    cb_emit8(cb, 0x0F);
-    cb_emit8(cb, (uint8_t)(0x80 + cc));
-    int patch = cb_pos(cb);
-    cb_emit32(cb, 0);
-    return patch;
-}
-
-/* Patch a rel32 at 'patch_offset' to jump to current position. */
-__attribute__((unused))
-static void patch_jmp(CodeBuf *cb, int patch_offset)
-{
-    int target = cb_pos(cb);
-    int rel = target - (patch_offset + 4);  /* rel is from end of imm32 */
-    cb_patch32(cb, patch_offset, (uint32_t)rel);
-}
-
-/* â”€â”€ PUSH / POP â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_push(CodeBuf *cb, int reg)
-{
-    if (reg >= 8) cb_emit8(cb, (uint8_t)(0x41));
-    cb_emit8(cb, (uint8_t)(0x50 + (reg & 7)));
-}
-
-static void emit_pop(CodeBuf *cb, int reg)
-{
-    if (reg >= 8) cb_emit8(cb, (uint8_t)(0x41));
-    cb_emit8(cb, (uint8_t)(0x58 + (reg & 7)));
-}
-
-/* â”€â”€ RET â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_ret(CodeBuf *cb)
-{
-    cb_emit8(cb, 0xC3);
-}
-
-/* â”€â”€ CALL rel32 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static int emit_call_rel32(CodeBuf *cb)
-{
-    cb_emit8(cb, 0xE8);
-    int patch = cb_pos(cb);
-    cb_emit32(cb, 0);
-    return patch;
-}
-
-/* â”€â”€ sub rsp, imm32 / add rsp, imm32 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_sub_rsp_imm32(CodeBuf *cb, int32_t val)
-{
-    cb_emit8(cb, rex(1, 0, 0, RSP));
-    cb_emit8(cb, 0x81);
-    cb_emit8(cb, modrm(3, 5, RSP));    /* /5 = sub */
-    cb_emit32(cb, (uint32_t)val);
-}
-
-static void __attribute__((unused)) emit_add_rsp_imm32(CodeBuf *cb, int32_t val)
-{
-    cb_emit8(cb, rex(1, 0, 0, RSP));
-    cb_emit8(cb, 0x81);
-    cb_emit8(cb, modrm(3, 0, RSP));    /* /0 = add */
-    cb_emit32(cb, (uint32_t)val);
-}
-
-/* â”€â”€ LEA reg, [rbp + disp32] â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_lea_rbp(CodeBuf *cb, int dst, int off)
-{
-    cb_emit8(cb, rex(1, dst, 0, RSP));
-    cb_emit8(cb, 0x8D);                    /* lea r64, [rsp + disp32] */
-    cb_emit8(cb, modrm(2, dst, RSP));
-    cb_emit8(cb, 0x24);                    /* SIB: base=RSP, no index */
-    cb_emit32(cb, (uint32_t)off);
-}
-
-/* â”€â”€ Shift: sal/shr reg, cl â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_shift_cl(CodeBuf *cb, int reg, uint8_t ext, int wide)
-{
-    /* D3 /ext  â†’ shift r32 by CL */
-    if (wide) cb_emit8(cb, rex(1, 0, 0, reg));
-    else      emit_rex32(cb, 0, 0, reg);
-    cb_emit8(cb, 0xD3);
-    cb_emit8(cb, modrm(3, ext, reg));
-}
-
-/* â”€â”€ Shift: sal/shr reg, imm8 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_shift_imm(CodeBuf *cb, int reg, uint8_t ext, uint8_t imm, int wide)
-{
-    if (wide) cb_emit8(cb, rex(1, 0, 0, reg));
-    else      emit_rex32(cb, 0, 0, reg);
-    if (imm == 1) {
-        cb_emit8(cb, 0xD1);
-        cb_emit8(cb, modrm(3, ext, reg));
+    CodeBuf *cb = g->cb;
+    bool wide = ins->dest.size == 8;
+    g->taken = REG_BIT(RAX) | REG_BIT(RDX);
+    RM by = use_rm(g, &ins->src2, wide);
+    if (!by.is_mem && (by.reg == RAX || by.reg == RDX)) {
+        int r = scratch(g, true);
+        asm_mov(cb, r, by.reg, wide);
+        by.reg = r;
+    }
+    load_into(g, RAX, &ins->src1);
+    if (ins->src2.kind != OPER_IMM || ins->src2.imm == 0) {
+        if (by.is_mem) asm_alu_imm(cb, ALU_CMP, by, 0, wide ? 8 : 4);
+        else           asm_test(cb, by, by.reg, wide);
+        if (g->div_zero_label < 0) g->div_zero_label = g->end_label++;
+        emit_branch(g, CC_E, g->div_zero_label);
+    }
+    if (ins->extra) {
+        asm_mov_imm(cb, RDX, 0, false);
+        asm_unary(cb, UNARY_DIV, by, wide);
     } else {
-        cb_emit8(cb, 0xC1);
-        cb_emit8(cb, modrm(3, ext, reg));
-        cb_emit8(cb, imm);
+        asm_cdq(cb, wide);
+        asm_unary(cb, UNARY_IDIV, by, wide);
     }
+    finish(g, ins, ins->op == IR_DIV ? RAX : RDX);
 }
 
-/* â”€â”€ imul rax, rcx (signed 64-bit multiply) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_imul_rr(CodeBuf *cb, int dst, int src, int wide)
+static void gen_neg(Gen *g, const IRInstr *ins)
 {
-    if (wide) cb_emit8(cb, rex(1, dst, 0, src));
-    else      emit_rex32(cb, dst, 0, src);
-    cb_emit8(cb, 0x0F);
-    cb_emit8(cb, 0xAF);
-    cb_emit8(cb, modrm(3, dst, src));
-}
-
-/* â”€â”€ 3-operand imul: imul $imm, src, dst â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_imul_ri3(CodeBuf *cb, int dst, int src, int32_t imm, int wide)
-{
-    if (wide) cb_emit8(cb, rex(1, dst, 0, src));
-    else      emit_rex32(cb, dst, 0, src);
-    if (imm >= -128 && imm <= 127) {
-        cb_emit8(cb, 0x6B);
-        cb_emit8(cb, modrm(3, dst, src));
-        cb_emit8(cb, (uint8_t)(int8_t)imm);
-    } else {
-        cb_emit8(cb, 0x69);
-        cb_emit8(cb, modrm(3, dst, src));
-        cb_emit32(cb, (uint32_t)imm);
+    bool wide = ins->dest.size == 8;
+    if (same_slot(g, ins, &ins->src1)) {
+        asm_unary(g->cb, UNARY_NEG, slot_mem(g, ins->dest.temp_id), wide);
+        return;
     }
+    int d = dest_reg(g, ins, false);
+    load_into(g, d, &ins->src1);
+    asm_unary(g->cb, UNARY_NEG, rm_reg(d), wide);
+    finish(g, ins, d);
 }
 
-/* â”€â”€ LEA-multiply: lea dst, [src + src*scale] â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-/* Computes dst = src * (1 + scale) where scale âˆˆ {2,4,8}.
- * Used for Ã—3, Ã—5, Ã—9 to replace IMUL with a single LEA. */
-
-static void emit_lea_scale(CodeBuf *cb, int dst, int src, int scale, int wide)
+static void gen_shift(Gen *g, const IRInstr *ins)
 {
-    int ss;
-    switch (scale) {
-    case 2: ss = 1; break;
-    case 4: ss = 2; break;
-    case 8: ss = 3; break;
-    default: return;
-    }
-    /* 8D /r with SIB: [base + index*scale] */
-    if (wide) cb_emit8(cb, rex(1, dst, src, src));
-    else      emit_rex32(cb, dst, src, src);
-    cb_emit8(cb, 0x8D);
-    /* ModRM: mod depends on base (RBP/R13 need mod=01+disp8) */
-    int mod = ((src & 7) == 5) ? 1 : 0;
-    cb_emit8(cb, modrm(mod, dst, 4));  /* rm=4 â†’ SIB follows */
-    cb_emit8(cb, (uint8_t)((ss << 6) | ((src & 7) << 3) | (src & 7)));
-    if (mod == 1) cb_emit8(cb, 0);     /* disp8=0 for RBP/R13 base */
-}
+    CodeBuf *cb = g->cb;
+    bool     wide = ins->dest.size == 8;
+    ShiftOp  op = ins->op == IR_SHL ? SHIFT_LEFT
+                : ins->extra ? SHIFT_RIGHT : SHIFT_ARITH;
 
-/* â”€â”€ LEA dst, [base + index*scale] (32-bit, base â‰  index) â”€â”€ */
-/* Computes dst = base + index * scale where scale âˆˆ {1,2,4,8}.
- * Unlike emit_lea_scale, base and index are separate registers.
- * Used for fused MUL+ADD patterns (e.g. Ã—7+add â†’ lea+sub). */
-
-static void emit_lea_base_idx_scale(CodeBuf *cb, int dst, int base,
-                                     int idx, int scale, int wide)
-{
-    int ss;
-    switch (scale) {
-    case 1: ss = 0; break;
-    case 2: ss = 1; break;
-    case 4: ss = 2; break;
-    case 8: ss = 3; break;
-    default: return;
-    }
-    /* SIB index field 0b100 means 'no index' â€” caller must avoid
-     * passing RSP/R12 (reg & 7 == 4) as the index register.       */
-    if (wide) cb_emit8(cb, rex(1, dst, idx, base));
-    else      emit_rex32(cb, dst, idx, base);
-    cb_emit8(cb, 0x8D);
-    int mod = ((base & 7) == 5) ? 1 : 0;  /* RBP/R13 base needs mod=01+disp8 */
-    cb_emit8(cb, modrm(mod, dst, 4));       /* rm=4 â†’ SIB follows */
-    cb_emit8(cb, (uint8_t)((ss << 6) | ((idx & 7) << 3) | (base & 7)));
-    if (mod == 1) cb_emit8(cb, 0);          /* disp8=0 for RBP/R13 */
-}
-
-/* â”€â”€ LEA dst, [base + index] (32-bit, no scale) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_lea_rr(CodeBuf *cb, int dst, int base, int idx, int wide)
-{
-    /* SIB can't encode RSP as index; swap if needed (commutative) */
-    if ((idx & 7) == 4) { int t = base; base = idx; idx = t; }
-    if (wide) cb_emit8(cb, rex(1, dst, idx, base));
-    else      emit_rex32(cb, dst, idx, base);
-    cb_emit8(cb, 0x8D);
-    int mod = ((base & 7) == 5) ? 1 : 0;  /* RBP/R13 needs mod=01+disp8 */
-    cb_emit8(cb, modrm(mod, dst, 4));       /* rm=4 â†’ SIB follows */
-    cb_emit8(cb, (uint8_t)(((idx & 7) << 3) | (base & 7)));
-    if (mod == 1) cb_emit8(cb, 0);
-}
-
-/* â”€â”€ LEA dst, [base + disp] (32-bit) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_lea_ri(CodeBuf *cb, int dst, int base, int32_t disp, int wide)
-{
-    if (wide) cb_emit8(cb, rex(1, dst, 0, base));
-    else      emit_rex32(cb, dst, 0, base);
-    cb_emit8(cb, 0x8D);
-    if (disp >= -128 && disp <= 127) {
-        cb_emit8(cb, modrm(1, dst, base));
-        if ((base & 7) == 4) cb_emit8(cb, 0x24);  /* SIB for RSP/R12 */
-        cb_emit8(cb, (uint8_t)(int8_t)disp);
-    } else {
-        cb_emit8(cb, modrm(2, dst, base));
-        if ((base & 7) == 4) cb_emit8(cb, 0x24);
-        cb_emit32(cb, (uint32_t)disp);
-    }
-}
-
-/* â”€â”€ idiv rcx (signed 64-bit divide: rdx:rax / rcx) â”€â”€â”€â”€â”€â”€ */
-
-static void emit_cdq(CodeBuf *cb)
-{
-    cb_emit8(cb, 0x99);             /* CDQ: sign-extend eax â†’ edx:eax */
-}
-
-static void emit_idiv_reg(CodeBuf *cb, int reg)
-{
-    emit_rex32(cb, 0, 0, reg);
-    cb_emit8(cb, 0xF7);
-    cb_emit8(cb, modrm(3, 7, reg)); /* /7 = idiv */
-}
-
-/* â”€â”€ mov [reg + disp32], src (64-bit) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void emit_store_mem(CodeBuf *cb, int base, int32_t disp, int src)
-{
-    cb_emit8(cb, rex(1, src, 0, base));
-    cb_emit8(cb, 0x89);
-    cb_emit8(cb, modrm(2, src, base));
-    if ((base & 7) == RSP) cb_emit8(cb, 0x24); /* SIB for RSP base */
-    cb_emit32(cb, (uint32_t)disp);
-}
-
-/* â”€â”€ mov dst, [reg + disp32] (64-bit) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-
-static void __attribute__((unused)) emit_load_mem(CodeBuf *cb, int dst, int base, int32_t disp)
-{
-    cb_emit8(cb, rex(1, dst, 0, base));
-    cb_emit8(cb, 0x8B);
-    cb_emit8(cb, modrm(2, dst, base));
-    if ((base & 7) == RSP) cb_emit8(cb, 0x24); /* SIB for RSP base */
-    cb_emit32(cb, (uint32_t)disp);
-}
-
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * rdata section builder (string literals)
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-static void rdata_init(X64Ctx *ctx)
-{
-    ctx->rdata_cap = 1024;
-    ctx->rdata_len = 0;
-    ctx->rdata = (uint8_t *)xmalloc(ctx->rdata_cap);
-}
-
-static int rdata_add_string(X64Ctx *ctx, const char *s)
-{
-    int slen = (int)strlen(s) + 1;  /* include NUL */
-    while (ctx->rdata_len + slen > ctx->rdata_cap) {
-        ctx->rdata_cap *= 2;
-        ctx->rdata = (uint8_t *)xrealloc(ctx->rdata, ctx->rdata_cap);
-    }
-    int off = ctx->rdata_len;
-    memcpy(&ctx->rdata[ctx->rdata_len], s, slen);
-    ctx->rdata_len += slen;
-    return off;
-}
-
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * Per-function code generation
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-/*
- * Windows x64 calling convention:
- *   args 1-4 in RCX, RDX, R8, R9
- *   caller must allocate 32 bytes shadow space
- *   stack 16-byte aligned before CALL
- *
- * Our frame layout (callee):
- *   [rbp+16]   = return address (pushed by call)
- *   [rbp+8]    = saved rbp
- *   [rbp]      = ...
- *   [rbp-8]    = temp 0
- *   [rbp-16]   = temp 1
- *   ...
- *   [rbp-N]    = last temp / local variable area
- *
- * We compute frame_size = max(temp_count * 8, stack_size) aligned to 16.
- * On entry: push rbp; mov rbp, rsp; sub rsp, frame_size
- * On exit:  mov rsp, rbp; pop rbp; ret
- */
-
-/* Arg registers for Windows x64 calling convention */
-static const int win64_arg_regs[4] = { RCX, RDX, R8, R9 };
-
-static void gen_function(X64Ctx *ctx, const IRFunc *fn);
-
-/* Forward declare runtime helpers we'll emit calls to */
-static const char *RT_WRITE_I64   = "__axis_write_i64";
-static const char *RT_WRITE_U64   = "__axis_write_u64";
-static const char *RT_WRITE_STR   = "__axis_write_str";
-static const char *RT_WRITE_BOOL  = "__axis_write_bool";
-static const char *RT_WRITE_CHAR  = "__axis_write_char";
-static const char *RT_WRITE_NL    = "__axis_write_nl";
-static const char *RT_READ_I64    = "__axis_read_i64";
-static const char *RT_READ_LINE   = "__axis_read_line";
-static const char *RT_READ_FAILED = "__axis_read_failed";
-static const char *RT_MEMCPY      = "__axis_memcpy";
-static const char *RT_DIV_ZERO    = "__axis_div_zero";
-static const char *RT_STR_CONCAT  = "__axis_str_concat";
-static const char *RT_STR_EQ      = "__axis_str_eq";
-
-/* â”€â”€ Emit a call to a named function (relocation-based) â”€â”€ */
-
-static void emit_call_sym(X64Ctx *ctx, const char *name)
-{
-    int patch = emit_call_rel32(&ctx->code);
-    add_reloc(ctx, RELOC_REL32, patch, name, 0, 0);
-}
-
-/* â”€â”€ Emit a LEA for a string literal (RIP-relative) â”€â”€â”€â”€â”€â”€ */
-
-static void emit_lea_string(X64Ctx *ctx, int reg, int str_idx)
-{
-    CodeBuf *cb = &ctx->code;
-    /* lea reg, [rip + disp32] */
-    cb_emit8(cb, rex(1, reg, 0, 0));
-    cb_emit8(cb, 0x8D);
-    cb_emit8(cb, modrm(0, reg, 5));    /* mod=00, rm=5 â†’ RIP+disp32 */
-    int patch = cb_pos(cb);
-    cb_emit32(cb, 0);                  /* placeholder disp32 */
-
-    /* Relocation: patch this to point to strings[str_idx] in .rdata */
-    add_reloc(ctx, RELOC_RIP_REL32, patch, NULL, str_idx, 0);
-}
-
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * IR instruction â†’ x86-64 lowering
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-/* Forward declaration â€“ defined after gen_instr */
-static void emit_epilogue(X64Ctx *ctx);
-
-static int gen_arith(X64Ctx *ctx, const IRFunc *fn, int idx,
-                        const IRInstr *ins)
-{
-    CodeBuf *cb = &ctx->code;
-    switch (ins->op) {
-    /* â”€â”€ Arithmetic â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_ADD: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        /* Check if either operand is an immediate (commutative) */
-        const IROper *imm_op = NULL, *reg_op = NULL;
-        if (ins->src2.kind == OPER_IMM) { imm_op = &ins->src2; reg_op = &ins->src1; }
-        else if (ins->src1.kind == OPER_IMM) { imm_op = &ins->src1; reg_op = &ins->src2; }
-        if (imm_op && imm_op->imm >= INT32_MIN && imm_op->imm <= INT32_MAX) {
-            int sr = oper_phys(ctx, reg_op);
-            if (sr >= 0) {
-                /* LEA: non-destructive reg + imm */
-                emit_lea_ri(cb, dr, sr, (int32_t)imm_op->imm, ins->dest.size == 8);
-            } else {
-                load_oper(ctx, dr, reg_op);
-                emit_alu_ri_w(cb, dr, 0, (int32_t)imm_op->imm, ins->dest.size == 8);
-            }
+    if (ins->src2.kind == OPER_IMM) {
+        int count = (int)(ins->src2.imm & (wide ? 63 : 31));
+        int d = dest_reg(g, ins, false), a = reg_of(g, &ins->src1);
+        if (op == SHIFT_LEFT && count == 1 && a != NO_REG && a != d) {
+            RM m = { true, a, a, 1, 0 };
+            asm_lea(cb, d, m, wide);
         } else {
-            int s1r = oper_phys(ctx, &ins->src1);
-            int s2r = oper_phys(ctx, &ins->src2);
-            if (s1r >= 0 && s2r >= 0) {
-                /* LEA: non-destructive reg + reg */
-                emit_lea_rr(cb, dr, s1r, s2r, ins->dest.size == 8);
-            } else {
-                const IROper *a = &ins->src1, *b = &ins->src2;
-                if (s2r == dr) { const IROper *t = a; a = b; b = t; s2r = oper_phys(ctx, b); }
-                load_oper(ctx, dr, a);
-                int s2 = (s2r >= 0 && s2r != dr) ? s2r : RCX;
-                if (s2 != s2r) load_oper(ctx, s2, b);
-                emit_alu_rr_w(cb, 0x01, dr, s2, ins->dest.size == 8);
-            }
+            load_into(g, d, &ins->src1);
+            if (count == 1 && op == SHIFT_LEFT)
+                asm_alu(cb, ALU_ADD, d, rm_reg(d), wide);
+            else if (count)
+                asm_shift(cb, op, rm_reg(d), count, wide);
         }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
+        finish(g, ins, d);
+        return;
     }
 
-    case IR_SUB: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        if (ins->src2.kind == OPER_IMM) {
-            int64_t v = ins->src2.imm;
-            if (v >= INT32_MIN && v <= INT32_MAX && v != (int64_t)INT32_MIN) {
-                /* Try LEA for non-destructive reg - imm */
-                int sr = oper_phys(ctx, &ins->src1);
-                if (sr >= 0) {
-                    emit_lea_ri(cb, dr, sr, -(int32_t)v, ins->dest.size == 8);
-                } else {
-                    load_oper(ctx, dr, &ins->src1);
-                    emit_alu_ri_w(cb, dr, 5, (int32_t)v, ins->dest.size == 8);
-                }
-            } else if (v >= INT32_MIN && v <= INT32_MAX) {
-                load_oper(ctx, dr, &ins->src1);
-                emit_alu_ri_w(cb, dr, 5, (int32_t)v, ins->dest.size == 8);
-            } else {
-                load_oper(ctx, dr, &ins->src1);
-                load_oper(ctx, RCX, &ins->src2);
-                emit_alu_rr_w(cb, 0x29, dr, RCX, ins->dest.size == 8);
-            }
-        } else {
-            int s2r = oper_phys(ctx, &ins->src2);
-            if (s2r == dr) dr = RAX;
-            load_oper(ctx, dr, &ins->src1);
-            int s2 = (s2r >= 0 && s2r != dr) ? s2r : RCX;
-            if (s2 != s2r) load_oper(ctx, s2, &ins->src2);
-            emit_alu_rr_w(cb, 0x29, dr, s2, ins->dest.size == 8);
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
-    }
+    /* The count has to be in CL */
+    int count = reg_of(g, &ins->src2), d = reg_of(g, &ins->dest);
+    g->taken = REG_BIT(RCX);
+    if (d == NO_REG || d == RCX || d == count) d = scratch(g, true);
+    load_into(g, d, &ins->src1);
+    load_into(g, RCX, &ins->src2);
+    asm_shift_cl(cb, op, rm_reg(d), wide);
+    finish(g, ins, d);
+}
 
-    case IR_MUL: {
-        /* LEA-multiply for small constants: Ã—3, Ã—5, Ã—9 */
-        const IROper *var_op = NULL;
-        int64_t cval = 0;
-        if (ins->src2.kind == OPER_IMM) {
-            var_op = &ins->src1; cval = ins->src2.imm;
-        } else if (ins->src1.kind == OPER_IMM) {
-            var_op = &ins->src2; cval = ins->src1.imm;
-        }
-        if (var_op && (cval == 3 || cval == 5 || cval == 9)) {
-            int dr = dest_reg(ctx, &ins->dest, RAX);
-            load_oper(ctx, dr, var_op);
-            int scale = (cval == 3) ? 2 : (cval == 5) ? 4 : 8;
-            emit_lea_scale(cb, dr, dr, scale, ins->dest.size == 8);
-            if (ins->dest.kind == OPER_TEMP)
-                store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-            break;
-        }
-        /* Ã—7 via mov+shl+sub: x*8-x (2c latency vs 4c for two complex LEAs) */
-        if (var_op && cval == 7) {
-            /* â”€â”€ MULÃ—7 + ADD fusion â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-             * Pattern: t1 = src * 7;  t2 = t1 + other;
-             * Fused:   lea t2, [other + src*8]; sub t2, src
-             * Saves 2 instructions vs non-fused (4 â†’ 2 insns). */
-            if (ins->dest.kind == OPER_TEMP && idx + 1 < fn->instr_count) {
-                const IRInstr *nx = &fn->instrs[idx + 1];
-                if (nx->op == IR_ADD && used_once(ctx, &ins->dest) &&
-                    (nx->dest.size == 8) == (ins->dest.size == 8)) {
-                    const IROper *add_other = NULL;
-                    if (nx->src1.kind == OPER_TEMP &&
-                        nx->src1.temp_id == ins->dest.temp_id)
-                        add_other = &nx->src2;
-                    else if (nx->src2.kind == OPER_TEMP &&
-                             nx->src2.temp_id == ins->dest.temp_id)
-                        add_other = &nx->src1;
-                    if (add_other && add_other->kind != OPER_IMM) {
-                        int sr = oper_phys(ctx, var_op);
-                        if (sr < 0 || sr == REG_SPILLED) {
-                            sr = RCX;
-                            load_oper(ctx, sr, var_op);
-                        }
-                        /* SIB can't encode R12/RSP as index */
-                        if ((sr & 7) != 4) {
-                            int ar = oper_phys(ctx, add_other);
-                            if (ar < 0 || ar == REG_SPILLED) {
-                                ar = (sr == RDX) ? RAX : RDX;
-                                load_oper(ctx, ar, add_other);
-                            }
-                            int dr = dest_reg(ctx, &nx->dest, RAX);
-                            if (dr != sr) {
-                                /* Normal: lea dr,[other+src*8]; sub dr,src */
-                                emit_lea_base_idx_scale(cb, dr, ar, sr, 8, ins->dest.size == 8);
-                                emit_alu_rr_w(cb, 0x29, dr, sr, ins->dest.size == 8);
-                            } else {
-                                /* dr==sr collision: use scratch to avoid
-                                 * clobbering src before the SUB */
-                                int tmp = RAX;
-                                if (tmp == sr || tmp == ar) tmp = RCX;
-                                if (tmp == sr || tmp == ar) tmp = RDX;
-                                src_invalidate(tmp);
-                                emit_lea_base_idx_scale(cb, tmp, ar, sr, 8, ins->dest.size == 8);
-                                emit_alu_rr_w(cb, 0x29, tmp, sr, ins->dest.size == 8);
-                                emit_mov_reg_reg64(cb, dr, tmp);
-                            }
-                            if (nx->dest.kind == OPER_TEMP)
-                                store_temp(ctx, nx->dest.temp_id, dr, nx->dest.size);
-                            return 2; /* consumed MUL + ADD */
-                        }
-                    }
-                }
-            }
-            /* â”€â”€ Non-fused Ã—7: mov+shl+sub â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-            int dr = dest_reg(ctx, &ins->dest, RAX);
-            int sr = oper_phys(ctx, var_op);
-            if (sr < 0 || sr == REG_SPILLED) {
-                sr = (dr == RCX) ? RDX : RCX;
-                load_oper(ctx, sr, var_op);
-            }
-            if (sr == dr) {
-                /* src and dest share register; stash src first */
-                int scratch = (dr == RCX) ? RDX : RCX;
-                src_invalidate(scratch);
-                emit_mov_reg_reg64(cb, scratch, sr);
-                emit_shift_imm(cb, dr, 4, 3, ins->dest.size == 8);
-                emit_alu_rr_w(cb, 0x29, dr, scratch, ins->dest.size == 8);
-            } else {
-                emit_mov_reg_reg64(cb, dr, sr);       /* dr = src   */
-                emit_shift_imm(cb, dr, 4, 3, ins->dest.size == 8);
-                emit_alu_rr_w(cb, 0x29, dr, sr, ins->dest.size == 8);
-            }
-            if (ins->dest.kind == OPER_TEMP)
-                store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-            break;
-        }
-        /* 3-operand IMUL with immediate: imul $imm, src, dst */
-        if (var_op && cval >= INT32_MIN && cval <= INT32_MAX) {
-            int dr = dest_reg(ctx, &ins->dest, RAX);
-            int sr = oper_phys(ctx, var_op);
-            if (sr < 0 || sr == REG_SPILLED) {
-                sr = RCX;
-                load_oper(ctx, sr, var_op);
-            }
-            emit_imul_ri3(cb, dr, sr, (int32_t)cval, ins->dest.size == 8);
-            if (ins->dest.kind == OPER_TEMP)
-                store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-            break;
-        }
-        /* General case: IMUL */
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        int s2r = oper_phys(ctx, &ins->src2);
-        const IROper *a = &ins->src1, *b = &ins->src2;
-        if (s2r == dr) { const IROper *t = a; a = b; b = t; s2r = oper_phys(ctx, b); }
-        load_oper(ctx, dr, a);
-        int s2 = (s2r >= 0 && s2r != dr) ? s2r : RCX;
-        if (s2 != s2r) load_oper(ctx, s2, b);
-        emit_imul_rr(cb, dr, s2, ins->dest.size == 8);  /* imul dr, s2 */
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
-    }
+/* ═════════════════════════════════════════════════════════════
+ * Comparisons and jumps
+ * ═════════════════════════════════════════════════════════════ */
 
-    case IR_DIV: {
-        int div_wide = (ins->dest.size == 8);
-        load_oper(ctx, RAX, &ins->src1);
-        load_oper(ctx, RCX, &ins->src2);
-        if (div_wide) {
-            cb_emit8(cb, rex(1, RCX, 0, RCX));
-            cb_emit8(cb, 0x85);
-            cb_emit8(cb, modrm(3, RCX, RCX)); /* test rcx, rcx */
-        } else {
-            emit_test_rr(cb, RCX, RCX);       /* test ecx, ecx */
-        }
-        cb_emit8(cb, 0x75); cb_emit8(cb, 5); /* jnz +5 (skip call) */
-        emit_call_sym(ctx, RT_DIV_ZERO);
-        if (ins->extra) {
-            emit_alu_rr(cb, 0x31, RDX, RDX); /* xor edx, edx */
-            if (div_wide) {
-                cb_emit8(cb, rex(1, 0, 0, RCX));
-                cb_emit8(cb, 0xF7);
-                cb_emit8(cb, modrm(3, 6, RCX)); /* div rcx */
-            } else {
-                emit_rex32(cb, 0, 0, RCX);
-                cb_emit8(cb, 0xF7);
-                cb_emit8(cb, modrm(3, 6, RCX)); /* div ecx */
-            }
-        } else {
-            if (div_wide) {
-                cb_emit8(cb, rex(1, 0, 0, 0));
-                cb_emit8(cb, 0x99);              /* cqo */
-                cb_emit8(cb, rex(1, 0, 0, RCX));
-                cb_emit8(cb, 0xF7);
-                cb_emit8(cb, modrm(3, 7, RCX)); /* idiv rcx */
-            } else {
-                emit_cdq(cb);
-                emit_idiv_reg(cb, RCX);
-            }
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-    }
-
-    case IR_MOD: {
-        int mod_wide = (ins->dest.size == 8);
-        load_oper(ctx, RAX, &ins->src1);
-        load_oper(ctx, RCX, &ins->src2);
-        if (mod_wide) {
-            cb_emit8(cb, rex(1, RCX, 0, RCX));
-            cb_emit8(cb, 0x85);
-            cb_emit8(cb, modrm(3, RCX, RCX)); /* test rcx, rcx */
-        } else {
-            emit_test_rr(cb, RCX, RCX);       /* test ecx, ecx */
-        }
-        cb_emit8(cb, 0x75); cb_emit8(cb, 5); /* jnz +5 (skip call) */
-        emit_call_sym(ctx, RT_DIV_ZERO);
-        if (ins->extra) {
-            emit_alu_rr(cb, 0x31, RDX, RDX); /* xor edx, edx */
-            if (mod_wide) {
-                cb_emit8(cb, rex(1, 0, 0, RCX));
-                cb_emit8(cb, 0xF7);
-                cb_emit8(cb, modrm(3, 6, RCX)); /* div rcx */
-            } else {
-                emit_rex32(cb, 0, 0, RCX);
-                cb_emit8(cb, 0xF7);
-                cb_emit8(cb, modrm(3, 6, RCX)); /* div ecx */
-            }
-        } else {
-            if (mod_wide) {
-                cb_emit8(cb, rex(1, 0, 0, 0));
-                cb_emit8(cb, 0x99);              /* cqo */
-                cb_emit8(cb, rex(1, 0, 0, RCX));
-                cb_emit8(cb, 0xF7);
-                cb_emit8(cb, modrm(3, 7, RCX)); /* idiv rcx */
-            } else {
-                emit_cdq(cb);
-                emit_idiv_reg(cb, RCX);
-            }
-        }
-        emit_mov_reg_reg64(cb, RAX, RDX);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-    }
-
-    case IR_NEG: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        load_oper(ctx, dr, &ins->src1);
-        emit_neg_reg_w(cb, dr, ins->dest.size == 8);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
-    }
-
+static CondCode condition(IROpcode op, bool is_unsigned, bool swapped)
+{
+    switch (op) {
+    case IR_CMP_EQ: return CC_E;
+    case IR_CMP_NE: return CC_NE;
+    case IR_CMP_LT: op = swapped ? IR_CMP_GT : op; break;
+    case IR_CMP_LE: op = swapped ? IR_CMP_GE : op; break;
+    case IR_CMP_GT: op = swapped ? IR_CMP_LT : op; break;
+    case IR_CMP_GE: op = swapped ? IR_CMP_LE : op; break;
     default: break;
     }
-    return 1;
+    switch (op) {
+    case IR_CMP_LT: return is_unsigned ? CC_B  : CC_L;
+    case IR_CMP_LE: return is_unsigned ? CC_BE : CC_LE;
+    case IR_CMP_GT: return is_unsigned ? CC_A  : CC_G;
+    default:        return is_unsigned ? CC_AE : CC_GE;
+    }
 }
 
-static int gen_bitwise(X64Ctx *ctx, const IRInstr *ins)
+/* TEST for an IR_BIT_AND whose result is compared with zero */
+static void emit_test_and(Gen *g, const IRInstr *and)
 {
-    CodeBuf *cb = &ctx->code;
-    switch (ins->op) {
-    /* â”€â”€ Bitwise â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_BIT_AND: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        /* immediate path: and reg, imm32 */
-        const IROper *imm_op = NULL, *reg_op = NULL;
-        if (ins->src2.kind == OPER_IMM) { imm_op = &ins->src2; reg_op = &ins->src1; }
-        else if (ins->src1.kind == OPER_IMM) { imm_op = &ins->src1; reg_op = &ins->src2; }
-        if (imm_op && imm_op->imm >= INT32_MIN && imm_op->imm <= INT32_MAX) {
-            load_oper(ctx, dr, reg_op);
-            emit_alu_ri_w(cb, dr, 4, (int32_t)imm_op->imm, ins->dest.size == 8);
-        } else {
-            int s2r = oper_phys(ctx, &ins->src2);
-            const IROper *a = &ins->src1, *b = &ins->src2;
-            if (s2r == dr) { const IROper *t = a; a = b; b = t; s2r = oper_phys(ctx, b); }
-            load_oper(ctx, dr, a);
-            int s2 = (s2r >= 0 && s2r != dr) ? s2r : RCX;
-            if (s2 != s2r) load_oper(ctx, s2, b);
-            emit_alu_rr_w(cb, 0x21, dr, s2, ins->dest.size == 8);
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
+    const IROper *a = &and->src1, *b = &and->src2;
+    bool wide = and->dest.size == 8;
+    if (a->kind == OPER_IMM || (reg_of(g, a) != NO_REG && b->kind != OPER_IMM)) {
+        const IROper *t = a; a = b; b = t;
     }
-
-    case IR_BIT_OR: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        /* immediate path: or reg, imm32 */
-        const IROper *imm_op = NULL, *reg_op = NULL;
-        if (ins->src2.kind == OPER_IMM) { imm_op = &ins->src2; reg_op = &ins->src1; }
-        else if (ins->src1.kind == OPER_IMM) { imm_op = &ins->src1; reg_op = &ins->src2; }
-        if (imm_op && imm_op->imm >= INT32_MIN && imm_op->imm <= INT32_MAX) {
-            load_oper(ctx, dr, reg_op);
-            emit_alu_ri_w(cb, dr, 1, (int32_t)imm_op->imm, ins->dest.size == 8);
-        } else {
-            int s2r = oper_phys(ctx, &ins->src2);
-            const IROper *a = &ins->src1, *b = &ins->src2;
-            if (s2r == dr) { const IROper *t = a; a = b; b = t; s2r = oper_phys(ctx, b); }
-            load_oper(ctx, dr, a);
-            int s2 = (s2r >= 0 && s2r != dr) ? s2r : RCX;
-            if (s2 != s2r) load_oper(ctx, s2, b);
-            emit_alu_rr_w(cb, 0x09, dr, s2, ins->dest.size == 8);
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
-    }
-
-    case IR_BIT_XOR: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        /* immediate path: xor reg, imm32 */
-        const IROper *imm_op = NULL, *reg_op = NULL;
-        if (ins->src2.kind == OPER_IMM) { imm_op = &ins->src2; reg_op = &ins->src1; }
-        else if (ins->src1.kind == OPER_IMM) { imm_op = &ins->src1; reg_op = &ins->src2; }
-        if (imm_op && imm_op->imm >= INT32_MIN && imm_op->imm <= INT32_MAX) {
-            load_oper(ctx, dr, reg_op);
-            emit_alu_ri_w(cb, dr, 6, (int32_t)imm_op->imm, ins->dest.size == 8);
-        } else {
-            int s2r = oper_phys(ctx, &ins->src2);
-            const IROper *a = &ins->src1, *b = &ins->src2;
-            if (s2r == dr) { const IROper *t = a; a = b; b = t; s2r = oper_phys(ctx, b); }
-            load_oper(ctx, dr, a);
-            int s2 = (s2r >= 0 && s2r != dr) ? s2r : RCX;
-            if (s2 != s2r) load_oper(ctx, s2, b);
-            emit_alu_rr_w(cb, 0x31, dr, s2, ins->dest.size == 8);
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
-    }
-
-    case IR_SHL:
-    case IR_SHR: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        uint8_t ext = ins->op == IR_SHL ? 4 : ins->extra ? 5 : 7; /* shl, shr, sar */
-        int wide_sh = (ins->dest.size == 8);
-        if (ins->src2.kind == OPER_IMM) {
-            load_oper(ctx, dr, &ins->src1);
-            emit_shift_imm(cb, dr, ext, (uint8_t)(ins->src2.imm & (wide_sh ? 63 : 31)), wide_sh);
-        } else {
-            /* The count is still needed after src1 is loaded, and goes to CL */
-            if (dr == RCX || dr == oper_phys(ctx, &ins->src2)) dr = RAX;
-            load_oper(ctx, dr, &ins->src1);
-            load_oper(ctx, RCX, &ins->src2);
-            emit_shift_cl(cb, dr, ext, wide_sh);
-        }
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        break;
-    }
-
-    default: break;
-    }
-    return 1;
+    if (b->kind == OPER_IMM && b->imm >= 0 && b->imm <= 0xFFFFFFFFLL)
+        asm_test_imm(g->cb, use_rm(g, a, wide), (int32_t)b->imm, false);
+    else if (fits_imm(b, wide))
+        asm_test_imm(g->cb, use_rm(g, a, wide), (int32_t)b->imm, wide);
+    else
+        asm_test(g->cb, use_rm(g, a, wide), use_reg(g, b), wide);
 }
 
-static int gen_cmp(X64Ctx *ctx, const IRFunc *fn, int idx,
-                      const IRInstr *ins)
+/* Set the flags for comparison k and the condition that stands for true */
+static void emit_compare(Gen *g, int k)
 {
-    CodeBuf *cb = &ctx->code;
-    switch (ins->op) {
-    /* â”€â”€ Comparison â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_CMP_EQ:
-    case IR_CMP_NE:
-    case IR_CMP_LT:
-    case IR_CMP_LE:
-    case IR_CMP_GT:
-    case IR_CMP_GE: {
-        /* Load operands using register-aware approach */
-        int s1r = oper_phys(ctx, &ins->src1);
-        int r1 = (s1r >= 0) ? s1r : RAX;
-        if (s1r < 0 || s1r != r1) load_oper(ctx, r1, &ins->src1);
-        if (ins->src2.kind == OPER_IMM &&
-            ins->src2.imm >= INT32_MIN && ins->src2.imm <= INT32_MAX) {
-            emit_alu_ri_w(cb, r1, 7, (int32_t)ins->src2.imm, ins->src1.size == 8);
-        } else {
-            int s2r = oper_phys(ctx, &ins->src2);
-            int r2 = (s2r >= 0 && s2r != r1) ? s2r : RCX;
-            if (r1 == r2) { r1 = RAX; r2 = RCX; load_oper(ctx, r1, &ins->src1); }
-            if (s2r < 0 || s2r != r2) load_oper(ctx, r2, &ins->src2);
-            emit_alu_rr_w(cb, 0x39, r1, r2, ins->src1.size == 8);
-        }
-
-        /* Map opcode to condition code */
-        uint8_t cc;
-        if (ins->extra) {
-            switch (ins->op) {
-            case IR_CMP_EQ: cc = 0x04; break;
-            case IR_CMP_NE: cc = 0x05; break;
-            case IR_CMP_LT: cc = 0x02; break;
-            case IR_CMP_LE: cc = 0x06; break;
-            case IR_CMP_GT: cc = 0x07; break;
-            case IR_CMP_GE: cc = 0x03; break;
-            default: cc = 0x04; break;
-            }
-        } else {
-            switch (ins->op) {
-            case IR_CMP_EQ: cc = 0x04; break;
-            case IR_CMP_NE: cc = 0x05; break;
-            case IR_CMP_LT: cc = 0x0C; break;
-            case IR_CMP_LE: cc = 0x0E; break;
-            case IR_CMP_GT: cc = 0x0F; break;
-            case IR_CMP_GE: cc = 0x0D; break;
-            default: cc = 0x04; break;
-            }
-        }
-
-        /* â”€â”€ CMP+Branch fusion â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-        /* If the next IR instruction is JZ/JNZ on the same temp,
-         * emit CMP + Jcc directly instead of SETCC+MOVZX+store
-         * then load+TEST+Jcc (saves ~5 instructions).           */
-        if (ins->dest.kind == OPER_TEMP && idx + 1 < fn->instr_count) {
-            const IRInstr *next = &fn->instrs[idx + 1];
-            if ((next->op == IR_JZ || next->op == IR_JNZ) &&
-                next->src1.kind == OPER_TEMP &&
-                next->src1.temp_id == ins->dest.temp_id &&
-                used_once(ctx, &ins->dest)) {
-                /* JNZ = jump when cmp is true  â†’ use cc as-is
-                 * JZ  = jump when cmp is false â†’ invert cc (XOR 1) */
-                uint8_t bcc = (next->op == IR_JNZ) ? cc : (uint8_t)(cc ^ 1);
-                int lbl = next->dest.label_id;
-                int target = get_label(ctx, lbl);
-                if (target >= 0) {
-                    cb_emit8(cb, 0x0F);
-                    cb_emit8(cb, (uint8_t)(0x80 + bcc));
-                    int from = cb_pos(cb) + 4;
-                    cb_emit32(cb, (uint32_t)(target - from));
-                } else {
-                    int patch = emit_jcc_rel32(cb, bcc);
-                    add_reloc(ctx, RELOC_REL32, patch, NULL, lbl, 0);
-                }
-                return 2;  /* consumed CMP + JZ/JNZ */
-            }
-        }
-
-        /* Non-fused fallback: materialize boolean result */
-        emit_setcc(cb, cc);
-        emit_movzx_rax_al(cb);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
+    const IRInstr *ins = &g->fn->instrs[k];
+    static const IROper zero = { OPER_IMM, 8, { .imm = 0 } };
+    const IROper *a = &ins->src1, *b = &ins->src2;
+    bool     wide = a->size == 8, swapped = false;
+    IROpcode op   = ins->op;
+    if (op == IR_LOG_NOT) {
+        op = IR_CMP_EQ;
+        b  = &zero;
     }
-
-    /* â”€â”€ Logical NOT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_LOG_NOT:
-        load_oper(ctx, RAX, &ins->src1);
-        emit_test_rr_w(cb, RAX, RAX, ins->src1.size == 8);
-        emit_setcc(cb, 0x04);              /* sete al (ZF=1 when RAX==0) */
-        emit_movzx_rax_al(cb);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-
-    /* â”€â”€ Conditional move â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_CMOV: {
-        /* if (src2 != 0) dest = src1 */
-        load_oper(ctx, RAX, &ins->dest);   /* current default value */
-        load_oper(ctx, RCX, &ins->src1);   /* alternative value */
-        load_oper(ctx, RDX, &ins->src2);   /* condition (0 or 1) */
-        emit_test_rr(cb, RDX, RDX);
-        /* CMOVne rax, rcx â€” REX.W 0F 45 ModRM(3,rax,rcx) */
-        cb_emit8(cb, rex(1, RAX, 0, RCX));
-        cb_emit8(cb, 0x0F);
-        cb_emit8(cb, 0x45);               /* CMOVne */
-        cb_emit8(cb, modrm(3, RAX, RCX));
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
+    if (g->info[k].part >= 0) {
+        emit_test_and(g, &g->fn->instrs[g->info[k].part]);
+        g->cc = condition(op, false, false);
+        return;
     }
-
-    default: break;
+    if (a->kind == OPER_IMM && b->kind != OPER_IMM) {
+        const IROper *t = a; a = b; b = t;
+        swapped = true;
     }
-    return 1;
+    g->cc = condition(op, ins->extra != 0, swapped);
+
+    RM x = use_rm(g, a, wide);
+    if (fits_imm(b, wide)) {
+        if (b->imm == 0 && !x.is_mem) asm_test(g->cb, x, x.reg, wide);
+        else asm_alu_imm(g->cb, ALU_CMP, x, (int32_t)b->imm, wide ? 8 : 4);
+    } else if (x.is_mem) {
+        asm_alu_store(g->cb, ALU_CMP, x, use_reg(g, b), wide);
+    } else {
+        asm_alu(g->cb, ALU_CMP, x.reg, use_rm(g, b, wide), wide);
+    }
 }
 
-static int gen_memory(X64Ctx *ctx, const IRInstr *ins)
+static bool compare_reads(const Gen *g, int k, int reg)
 {
-    CodeBuf *cb = &ctx->code;
-    switch (ins->op) {
-    /* â”€â”€ INDEX_LOAD: dest = base[idx] â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_INDEX_LOAD: {
-        /* dest = result, src1 = base (stack off), src2 = index
-         * extra = element size | 0x100 if unsigned */
-        bool is_unsig = (ins->extra & 0x100) != 0;
-        int esz = (ins->extra & 0xFF) ? (ins->extra & 0xFF) : 8;
-
-        /* Load index into RCX */
-        load_oper(ctx, RCX, &ins->src2);
-
-        /* Multiply index by element size â†’ RCX */
-        emit_load_imm(cb, RDX, esz);
-        emit_imul_rr(cb, RCX, RDX, 0);
-
-        /* LEA base address â†’ RAX (stack_off is already negative) */
-        if (ins->src1.kind == OPER_STACK)
-            emit_lea_rbp(cb, RAX, ctx->frame_size + ins->src1.stack_off);
-        else
-            load_oper(ctx, RAX, &ins->src1);
-
-        /* Add offset (array grows upward in our layout) */
-        emit_alu_rr64(cb, 0x01, RAX, RCX);  /* add rax, rcx */
-
-        /* Width-aware load from [rax] */
-        if (esz == 1) {
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, is_unsig ? 0xB6 : 0xBE);  /* movzx / movsx byte */
-            cb_emit8(cb, modrm(0, RAX, RAX));
-        } else if (esz == 2) {
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, is_unsig ? 0xB7 : 0xBF);  /* movzx / movsx word */
-            cb_emit8(cb, modrm(0, RAX, RAX));
-        } else if (esz <= 4) {
-            if (is_unsig) {
-                /* mov eax, [rax] â€” auto zero-extends to rax */
-                cb_emit8(cb, 0x8B);
-                cb_emit8(cb, modrm(0, RAX, RAX));
-            } else {
-                /* movsxd rax, dword [rax] */
-                cb_emit8(cb, rex(1, RAX, 0, RAX));
-                cb_emit8(cb, 0x63);
-                cb_emit8(cb, modrm(0, RAX, RAX));
-            }
-        } else {
-            /* mov rax, [rax] */
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x8B);
-            cb_emit8(cb, modrm(0, RAX, RAX));
-        }
-
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
+    for (; k >= 0; k = g->info[k].part) {
+        const IRInstr *ins = &g->fn->instrs[k];
+        if (reg_of(g, &ins->src1) == reg || reg_of(g, &ins->src2) == reg)
+            return true;
     }
-
-    /* â”€â”€ INDEX_STORE: base[idx] = val â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_INDEX_STORE: {
-        /* dest = base (stack off), src1 = index, src2 = value
-         * extra = element size */
-        int esz = ins->extra ? ins->extra : 8;
-
-        load_oper(ctx, RCX, &ins->src1);   /* index */
-        emit_load_imm(cb, RDX, esz);
-        emit_imul_rr(cb, RCX, RDX, 0);      /* RCX = index * esz */
-
-        /* LEA base address â†’ RAX (stack_off is already negative) */
-        if (ins->dest.kind == OPER_STACK)
-            emit_lea_rbp(cb, RAX, ctx->frame_size + ins->dest.stack_off);
-        else
-            load_oper(ctx, RAX, &ins->dest);
-
-        emit_alu_rr64(cb, 0x01, RAX, RCX);   /* RAX = base + offset */
-
-        load_oper(ctx, RDX, &ins->src2);    /* value */
-
-        /* Width-aware store: [rax] = rdx */
-        if (esz == 1) {
-            /* mov byte [rax], dl */
-            cb_emit8(cb, 0x88);
-            cb_emit8(cb, modrm(0, RDX, RAX));
-        } else if (esz == 2) {
-            /* mov word [rax], dx */
-            cb_emit8(cb, 0x66);             /* operand-size prefix */
-            cb_emit8(cb, 0x89);
-            cb_emit8(cb, modrm(0, RDX, RAX));
-        } else if (esz <= 4) {
-            /* mov dword [rax], edx */
-            cb_emit8(cb, 0x89);
-            cb_emit8(cb, modrm(0, RDX, RAX));
-        } else {
-            /* mov qword [rax], rdx */
-            cb_emit8(cb, rex(1, RDX, 0, RAX));
-            cb_emit8(cb, 0x89);
-            cb_emit8(cb, modrm(0, RDX, RAX));
-        }
-
-        break;
-    }
-
-    /* â”€â”€ FIELD_LOAD: dest = *(base + offset), width-aware â”€â”€ */
-    case IR_FIELD_LOAD: {
-        /* src1 = base, src2 = oper_imm(field_offset),
-         * extra = member size | 0x100 if unsigned */
-        bool is_unsig = (ins->extra & 0x100) != 0;
-        int esz = (ins->extra & 0xFF) ? (ins->extra & 0xFF) : 8;
-
-        if (ins->src1.kind == OPER_STACK)
-            emit_lea_rbp(cb, RAX, ctx->frame_size + ins->src1.stack_off);
-        else
-            load_oper(ctx, RAX, &ins->src1);
-
-        int foff = (int)ins->src2.imm;
-        if (foff != 0) {
-            emit_load_imm(cb, RCX, foff);
-            emit_alu_rr64(cb, 0x01, RAX, RCX);  /* add rax, rcx */
-        }
-
-        /* Width-aware load from [rax] */
-        if (esz == 1) {
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, is_unsig ? 0xB6 : 0xBE);  /* movzx / movsx byte */
-            cb_emit8(cb, modrm(0, RAX, RAX));
-        } else if (esz == 2) {
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, is_unsig ? 0xB7 : 0xBF);  /* movzx / movsx word */
-            cb_emit8(cb, modrm(0, RAX, RAX));
-        } else if (esz <= 4) {
-            if (is_unsig) {
-                /* mov eax, [rax] â€” auto zero-extends to rax */
-                cb_emit8(cb, 0x8B);
-                cb_emit8(cb, modrm(0, RAX, RAX));
-            } else {
-                /* movsxd rax, dword [rax] */
-                cb_emit8(cb, rex(1, RAX, 0, RAX));
-                cb_emit8(cb, 0x63);
-                cb_emit8(cb, modrm(0, RAX, RAX));
-            }
-        } else {
-            cb_emit8(cb, rex(1, RAX, 0, RAX));
-            cb_emit8(cb, 0x8B);
-            cb_emit8(cb, modrm(0, RAX, RAX));  /* mov rax, [rax] */
-        }
-
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-    }
-
-    /* â”€â”€ FIELD_STORE: *(base + offset) = val, width-aware â”€â”€ */
-    case IR_FIELD_STORE: {
-        /* dest = base, src1 = oper_imm(field_offset), src2 = value,
-         * extra = member size */
-        int esz = ins->extra ? ins->extra : 8;
-
-        if (ins->dest.kind == OPER_STACK)
-            emit_lea_rbp(cb, RAX, ctx->frame_size + ins->dest.stack_off);
-        else
-            load_oper(ctx, RAX, &ins->dest);
-
-        int foff = (int)ins->src1.imm;
-        if (foff != 0) {
-            emit_load_imm(cb, RDX, foff);
-            emit_alu_rr64(cb, 0x01, RAX, RDX);  /* add rax, rdx */
-        }
-
-        load_oper(ctx, RCX, &ins->src2);  /* value */
-
-        /* Width-aware store: [rax] = rcx */
-        if (esz == 1) {
-            cb_emit8(cb, 0x88);
-            cb_emit8(cb, modrm(0, RCX, RAX));  /* mov byte [rax], cl */
-        } else if (esz == 2) {
-            cb_emit8(cb, 0x66);                 /* operand-size prefix */
-            cb_emit8(cb, 0x89);
-            cb_emit8(cb, modrm(0, RCX, RAX));  /* mov word [rax], cx */
-        } else if (esz <= 4) {
-            cb_emit8(cb, 0x89);
-            cb_emit8(cb, modrm(0, RCX, RAX));  /* mov dword [rax], ecx */
-        } else {
-            cb_emit8(cb, rex(1, RCX, 0, RAX));
-            cb_emit8(cb, 0x89);
-            cb_emit8(cb, modrm(0, RCX, RAX));  /* mov qword [rax], rcx */
-        }
-        break;
-    }
-
-    /* â”€â”€ LEA: dest = address of stack slot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_LEA:
-        if (ins->src1.kind == OPER_STACK)
-            emit_lea_rbp(cb, RAX, ctx->frame_size + ins->src1.stack_off);
-        else
-            load_oper(ctx, RAX, &ins->src1);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-
-    /* â”€â”€ MEMCPY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_MEMCPY: {
-        /* dest = dst_addr (temp), src1 = src_addr (temp),
-         * src2.imm = byte count, extra: 0=runtime, 1=compile */
-        if (ins->src1.kind == OPER_IMM) {
-            /* Clear memory: rep stosq, then rep stosb for the rest */
-            load_oper(ctx, RDX, &ins->dest);
-            emit_push(cb, RDI);
-            emit_mov_reg_reg64(cb, RDI, RDX);
-            emit_load_imm(cb, RAX, 0);
-            emit_load_imm(cb, RCX, ins->src2.imm / 8);
-            cb_emit8(cb, 0xF3); cb_emit8(cb, 0x48); cb_emit8(cb, 0xAB);
-            if (ins->src2.imm % 8) {
-                emit_load_imm(cb, RCX, ins->src2.imm % 8);
-                cb_emit8(cb, 0xF3); cb_emit8(cb, 0xAA);
-            }
-            emit_pop(cb, RDI);
-            break;
-        }
-        load_oper(ctx, RCX, &ins->dest);   /* arg0: dst */
-        load_oper(ctx, RDX, &ins->src1);   /* arg1: src */
-        emit_load_imm(cb, R8, ins->src2.imm); /* arg2: count */
-        if (ins->extra) {
-            /* copy.compile â€” inline byte-copy loop (no call overhead) */
-            /* test r8, r8 */
-            cb_emit8(cb, 0x4D); cb_emit8(cb, 0x85); cb_emit8(cb, 0xC0);
-            /* jz skip (patch offset below) */
-            cb_emit8(cb, 0x74);
-            int jz_patch = cb->len;
-            cb_emit8(cb, 0x00); /* placeholder */
-            /* loop: movzx eax, byte [rdx] */
-            int loop_top = cb->len;
-            cb_emit8(cb, 0x0F); cb_emit8(cb, 0xB6); cb_emit8(cb, 0x02);
-            /* mov [rcx], al */
-            cb_emit8(cb, 0x88); cb_emit8(cb, 0x01);
-            /* inc rcx */
-            cb_emit8(cb, 0x48); cb_emit8(cb, 0xFF); cb_emit8(cb, 0xC1);
-            /* inc rdx */
-            cb_emit8(cb, 0x48); cb_emit8(cb, 0xFF); cb_emit8(cb, 0xC2);
-            /* dec r8 */
-            cb_emit8(cb, 0x49); cb_emit8(cb, 0xFF); cb_emit8(cb, 0xC8);
-            /* jnz loop_top */
-            cb_emit8(cb, 0x75);
-            cb_emit8(cb, (uint8_t)(loop_top - (cb->len + 1)));
-            /* patch jz to skip past loop */
-            cb->data[jz_patch] = (uint8_t)(cb->len - (jz_patch + 1));
-        } else {
-            /* copy.runtime â€” REP MOVSB via runtime stub */
-            /* Shadow space is pre-allocated in the frame */
-            emit_call_sym(ctx, RT_MEMCPY);
-        }
-        break;
-    }
-
-    /* â”€â”€ STORE_IND: *dest = src1 (store through pointer) â”€â”€ */
-    case IR_STORE_IND: {
-        /* dest = address (temp), src1 = value (temp), extra = size */
-        load_oper(ctx, RAX, &ins->dest);   /* address */
-        load_oper(ctx, RCX, &ins->src1);   /* value */
-        int sz = ins->extra;
-        if (sz == 1) {
-            cb_emit8(cb, 0x88);                     /* mov [rax], cl */
-            cb_emit8(cb, modrm(0, RCX, RAX));
-        } else if (sz == 2) {
-            cb_emit8(cb, 0x66);                     /* operand prefix */
-            cb_emit8(cb, 0x89);                     /* mov [rax], cx */
-            cb_emit8(cb, modrm(0, RCX, RAX));
-        } else if (sz == 4) {
-            cb_emit8(cb, 0x89);                     /* mov [rax], ecx */
-            cb_emit8(cb, modrm(0, RCX, RAX));
-        } else {
-            cb_emit8(cb, rex(1, RCX, 0, RAX));      /* REX.W */
-            cb_emit8(cb, 0x89);                     /* mov [rax], rcx */
-            cb_emit8(cb, modrm(0, RCX, RAX));
-        }
-        break;
-    }
-
-    default: break;
-    }
-    return 1;
+    return false;
 }
 
-static void gen_convert(X64Ctx *ctx, const IRInstr *ins)
+static void gen_compare(Gen *g, const IRInstr *ins)
 {
-    CodeBuf *cb = &ctx->code;
+    if (g->info[g->cur].drop & DROP_DEST) {     /* only the flags are needed */
+        emit_compare(g, g->cur);
+        return;
+    }
+    int d = reg_of(g, &ins->dest);
+    bool cleared = d != NO_REG && !compare_reads(g, g->cur, d) &&
+                   !g->info[g->cur].keep_flags;
+    if (cleared) asm_mov_imm(g->cb, d, 0, false);
+    emit_compare(g, g->cur);
+    if (d == NO_REG) d = dest_reg(g, ins, true);
+    asm_setcc(g->cb, g->cc, d);
+    if (!cleared) asm_extend(g->cb, d, rm_reg(d), 1, false, false);
+    finish(g, ins, d);
+}
+
+/* Bring the condition of a jump or a conditional move into the flags */
+static CondCode emit_condition(Gen *g, const IROper *value, int dropped)
+{
+    int part = g->info[g->cur].part;
+    if (part >= 0 && g->fn->instrs[part].op == IR_BIT_AND) {
+        emit_test_and(g, &g->fn->instrs[part]);
+        return CC_NE;
+    }
+    if (part >= 0) emit_compare(g, part);
+    if (g->info[g->cur].drop & dropped) return g->cc;
+
+    if (value->kind == OPER_STACK && value->size != 2) {
+        asm_alu_imm(g->cb, ALU_CMP, var_mem(g, value->stack_off), 0, value->size);
+    } else {
+        bool wide = value->size == 8;
+        RM x = use_rm(g, value, wide);
+        if (x.is_mem) asm_alu_imm(g->cb, ALU_CMP, x, 0, wide ? 8 : 4);
+        else          asm_test(g->cb, x, x.reg, wide);
+    }
+    return CC_NE;
+}
+
+/* if (src2 != 0) dest = src1 */
+static void gen_cmov(Gen *g, const IRInstr *ins)
+{
+    bool wide = ins->dest.size == 8;
+    RM from = use_rm(g, &ins->src1, wide);
+    int d = reg_of(g, &ins->dest);
+    if (d == NO_REG) {
+        d = scratch(g, true);
+        load_into(g, d, &ins->dest);
+    }
+    CondCode cc = emit_condition(g, &ins->src2, DROP_SRC2);
+    asm_cmov(g->cb, cc, d, from, wide);
+    finish(g, ins, d);
+}
+
+/* Does the label come next, so that a jump to it is not needed? */
+static bool falls_into(const Gen *g, int label)
+{
+    for (int i = g->cur + 1; i < g->fn->instr_count; i++) {
+        const IRInstr *ins = &g->fn->instrs[i];
+        if (ins->op == IR_LABEL && ins->dest.label_id == label) return true;
+        if (ins->op != IR_LABEL && ins->op != IR_NOP) return false;
+    }
+    return false;
+}
+
+static void gen_branch(Gen *g, const IRInstr *ins)
+{
+    bool if_zero = ins->op == IR_JZ;
+    if (ins->src1.kind == OPER_IMM) {
+        if ((ins->src1.imm == 0) == if_zero) emit_jump(g, ins->dest.label_id);
+        return;
+    }
+    CondCode cc = emit_condition(g, &ins->src1, DROP_SRC1);
+    emit_branch(g, if_zero ? cc ^ 1 : cc, ins->dest.label_id);
+}
+
+/* ═════════════════════════════════════════════════════════════
+ * Memory
+ * ═════════════════════════════════════════════════════════════ */
+
+static void gen_load(Gen *g, const IRInstr *ins, RM from, int size, bool sign)
+{
+    g->spare = NO_REG;
+    int d = dest_reg(g, ins, true);
+    asm_extend(g->cb, d, from, size, sign, ins->dest.size == 8);
+    finish(g, ins, d);
+}
+
+static void gen_mov(Gen *g, const IRInstr *ins)
+{
+    const IROper *v = &ins->src1;
+    if (ins->dest.kind == OPER_STACK) {
+        store_value(g, var_mem(g, ins->dest.stack_off), v, ins->dest.size);
+        return;
+    }
+    if (same_reg(g, &ins->dest, v) || same_slot(g, ins, v)) return;
+    if (in_slot(g, &ins->dest)) {
+        int size = g->ra.wide[ins->dest.temp_id] ? 8 : 4;
+        store_value(g, slot_mem(g, ins->dest.temp_id), v, size);
+        return;
+    }
+    if (ins->dest.kind == OPER_TEMP) load_into(g, reg_of(g, &ins->dest), v);
+}
+
+static void gen_lea(Gen *g, const IRInstr *ins)
+{
+    spare_dest(g, ins, &ins->src1, &ins->src2);
+    RM m = address(g, &ins->src1, &ins->src2, index_scale(ins), ins->disp);
+    g->spare = NO_REG;
+    int d = dest_reg(g, ins, true);
+    if (m.index == NO_REG && m.disp == 0) {
+        if (d != m.reg) asm_mov(g->cb, d, m.reg, true);
+    } else {
+        asm_lea(g->cb, d, m, true);
+    }
+    finish(g, ins, d);
+}
+
+static void gen_convert(Gen *g, const IRInstr *ins)
+{
     int from = ins->op == IR_TRUNC ? 4 : ins->extra;
-    int dr   = dest_reg(ctx, &ins->dest, RAX);
-    int sr   = oper_phys(ctx, &ins->src1);
-    if (sr < 0) {
-        load_oper(ctx, dr, &ins->src1);
-        sr = dr;
-    }
-    src_invalidate(dr);
-    emit_extend(cb, dr, sr, from, ins->op == IR_SEXT, ins->dest.size == 8);
-    if (ins->dest.kind == OPER_TEMP)
-        store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
+    const IROper *v = &ins->src1;
+    RM x = in_slot(g, v)                                ? slot_mem(g, v->temp_id)
+         : v->kind == OPER_STACK && v->size >= from ? var_mem(g, v->stack_off)
+                                                    : rm_reg(use_reg(g, v));
+    gen_load(g, ins, x, from, ins->op == IR_SEXT);
 }
 
-/*
- * gen_instr â€“ Lower a single IR instruction to x86-64 machine code.
- *
- * Returns the number of IR instructions consumed (normally 1, but
- * CMP+Branch fusion may consume 2).  idx is the current instruction
- * index within fn->instrs.
- */
-static int gen_instr(X64Ctx *ctx, const IRFunc *fn, int idx)
+/* Blocks up to this size are copied and cleared with single moves */
+#define INLINE_COPY 128
+
+/* Sizes of the moves for a block: 8 bytes as long as possible.  The last one
+ * may overlap the one before. */
+static int next_piece(int size, int *at)
 {
-    const IRInstr *ins = &fn->instrs[idx];
-    CodeBuf *cb = &ctx->code;
+    int left = size - *at;
+    int piece = left >= 8 ? 8 : left >= 4 ? 4 : left >= 2 ? 2 : 1;
+    if (left < 8 && size >= 8)                    piece = 8;
+    else if (left == 3 && size >= 4)              piece = 4;
+    if (left < piece) *at = size - piece;
+    return piece;
+}
 
-    /* Flush spill-reload cache for instructions that clobber registers
-     * outside of load_oper/store_temp (calls, divs, memory ops, etc.).
-     * Simple ALU/MOV/CMP/branch instructions are safe â€” their register
-     * usage is fully tracked through load_oper and store_temp.
-     *
-     * We flush both BEFORE and AFTER non-safe instructions.  The pre-flush
-     * prevents stale entries from being consumed by load_oper calls inside
-     * the instruction.  The post-flush prevents entries populated by
-     * load_oper from surviving past internal clobbers (e.g. IMUL in
-     * INDEX_LOAD trashes RCX after load_oper cached it). */
-    int need_post_flush = 0;
-    int result = 1;
-    switch (ins->op) {
-    case IR_NOP: case IR_MOV: case IR_LOAD_IMM: case IR_LOAD_STR:
-    case IR_LOAD_VAR: case IR_STORE_VAR:
-    case IR_ADD: case IR_SUB: case IR_MUL: case IR_NEG:
-    case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR:
-    case IR_SHL: case IR_SHR:
-    case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT:
-    case IR_CMP_LE: case IR_CMP_GT: case IR_CMP_GE:
-    case IR_LOG_NOT: case IR_ARG:
-    case IR_JMP: case IR_JZ: case IR_JNZ:
-    case IR_SEXT: case IR_ZEXT: case IR_TRUNC:
-    case IR_CMOV:
-        break;
-    default:
-        src_flush();
-        need_post_flush = 1;
-        break;
+static RM moved_by(RM m, int offset)
+{
+    m.disp += offset;
+    return m;
+}
+
+static void copy_pieces(Gen *g, RM to, RM from, int size, int tmp)
+{
+    for (int at = 0, piece; at < size; at += piece) {
+        piece = next_piece(size, &at);
+        asm_extend(g->cb, tmp, moved_by(from, at), piece, false, false);
+        asm_store(g->cb, moved_by(to, at), tmp, piece);
+    }
+}
+
+static void gen_memcpy(Gen *g, const IRInstr *ins)
+{
+    CodeBuf *cb = g->cb;
+    int  size  = (int)ins->src2.imm;
+    bool clear = ins->src1.kind == OPER_IMM;
+    if (size <= 0) return;
+
+    if (size <= INLINE_COPY) {
+        RM to = address(g, &ins->dest, NULL, 1, 0);
+        if (!clear) {
+            RM from = address(g, &ins->src1, NULL, 1, 0);
+            copy_pieces(g, to, from, size, scratch(g, true));
+            return;
+        }
+        int zero = size > 8 ? scratch(g, true) : NO_REG;
+        if (zero != NO_REG) asm_mov_imm(cb, zero, 0, false);
+        for (int at = 0, piece; at < size; at += piece) {
+            piece = next_piece(size, &at);
+            if (zero != NO_REG) asm_store(cb, moved_by(to, at), zero, piece);
+            else                asm_store_imm(cb, moved_by(to, at), 0, piece);
+        }
+        return;
     }
 
-    switch (ins->op) {
-
-    /* â”€â”€ NOP â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_NOP:
-        cb_emit8(cb, 0x90);
-        break;
-
-    /* â”€â”€ MOV: dest = src1 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_MOV: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        load_oper(ctx, dr, &ins->src1);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
-        else if (ins->dest.kind == OPER_STACK)
-            emit_store_rbp_sz(cb, ctx->frame_size + ins->dest.stack_off, dr,
-                              ins->dest.size);
-        break;
+    /* rep movsq / rep stosq: RCX times 8 bytes from RSI, or RAX, to RDI */
+    static const int regs[2] = { RDI, RSI };
+    const IROper *values[2] = { &ins->dest, &ins->src1 }, *temps[2];
+    int targets[2], count = 0, rest = size % 8;
+    for (int k = 0; k < (clear ? 1 : 2); k++)
+        if (values[k]->kind != OPER_STACK) {
+            targets[count] = regs[k];
+            temps[count++] = values[k];
+        }
+    load_registers(g, targets, temps, count);
+    for (int k = 0; k < (clear ? 1 : 2); k++)
+        if (values[k]->kind == OPER_STACK)
+            asm_lea(cb, regs[k], var_mem(g, values[k]->stack_off), true);
+    asm_mov_imm(cb, RCX, size / 8, false);
+    if (clear) {
+        asm_mov_imm(cb, RAX, 0, false);
+        asm_rep_stos(cb);
+        if (rest) asm_store(cb, rm_mem(RDI, rest - 8), RAX, 8);
+    } else {
+        asm_rep_movs(cb);
+        if (rest) copy_pieces(g, rm_mem(RDI, rest - 8), rm_mem(RSI, rest - 8),
+                              8, RCX);
     }
+}
 
-    /* â”€â”€ LOAD_IMM: dest = imm â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ═════════════════════════════════════════════════════════════
+ * Calls
+ * ═════════════════════════════════════════════════════════════ */
+
+static void gen_call(Gen *g, const IRInstr *ins)
+{
+    const IROper *values[4];
+    int regs[4], count = 0;
+
+    for (int i = g->cur - 1; i >= 0; i--) {
+        const IRInstr *arg = &g->fn->instrs[i];
+        if (arg->op == IR_NOP) continue;
+        if (arg->op != IR_ARG) break;
+        int index = (int)arg->dest.imm;
+        if (index < 4) {
+            regs[count]     = arg_regs[index];
+            values[count++] = &arg->src1;
+            continue;
+        }
+        RM to = rm_mem(RSP, (index - 4) * 8);
+        if (arg->src1.kind == OPER_IMM && fits_i32(arg->src1.imm)) {
+            asm_store_imm(g->cb, to, (int32_t)arg->src1.imm, 8);
+        } else {
+            int r = reg_of(g, &arg->src1);
+            if (r == NO_REG) {
+                r = scratch(g, false);
+                load_into(g, r, &arg->src1);
+            }
+            asm_store(g->cb, to, r, 8);
+            g->taken = 0;
+        }
+    }
+    load_registers(g, regs, values, count);
+    emit_call(g, ins->src1.func_name);
+    finish(g, ins, RAX);
+}
+
+static void gen_write(Gen *g, const IRInstr *ins)
+{
+    /* The helpers take 64 bits */
+    const IROper *v = &ins->src1;
+    bool sign = ins->extra == 0;
+    if (v->size >= 8) {
+        load_into(g, RCX, v);
+    } else if (v->kind == OPER_IMM) {
+        load_const(g, RCX, sign ? (int32_t)v->imm : (int64_t)(uint32_t)v->imm);
+    } else {
+        int r = reg_of(g, v);
+        if (r == NO_REG) load_into(g, r = RCX, v);
+        asm_extend(g->cb, RCX, rm_reg(r), 4, sign, true);
+    }
+    switch (ins->extra) {
+    case 1:  emit_call(g, RT_WRITE_STR);  break;
+    case 2:  emit_call(g, RT_WRITE_BOOL); break;
+    case 3:  emit_call(g, RT_WRITE_CHAR); break;
+    case 4:  emit_call(g, RT_WRITE_U64);  break;
+    default: emit_call(g, RT_WRITE_I64);  break;
+    }
+    if (ins->dest.imm) emit_call(g, RT_WRITE_NL);
+}
+
+static void gen_string_call(Gen *g, const IRInstr *ins)
+{
+    const IROper *values[2] = { &ins->src1, &ins->src2 };
+    load_registers(g, arg_regs, values, 2);
+    if (ins->op == IR_STR_CONCAT) {
+        emit_call(g, RT_STR_CONCAT);
+        finish(g, ins, RAX);
+        return;
+    }
+    emit_call(g, RT_STR_EQ);                /* 0 = equal */
+    asm_test(g->cb, rm_reg(RAX), RAX, false);
+    g->cc = ins->extra ? CC_NE : CC_E;
+    if (g->info[g->cur].drop & DROP_DEST) return;
+    asm_setcc(g->cb, g->cc, RAX);
+    asm_extend(g->cb, RAX, rm_reg(RAX), 1, false, false);
+    finish(g, ins, RAX);
+}
+
+static void emit_epilogue(Gen *g)
+{
+    if (g->frame_size)
+        asm_alu_imm(g->cb, ALU_ADD, rm_reg(RSP), g->frame_size, 8);
+    for (int i = g->saved_count - 1; i >= 0; i--) asm_pop(g->cb, g->saved[i]);
+    asm_ret(g->cb);
+}
+
+/* ═════════════════════════════════════════════════════════════
+ * One IR instruction
+ * ═════════════════════════════════════════════════════════════ */
+
+static void gen_instr(Gen *g, int i)
+{
+    const IRInstr *ins = &g->fn->instrs[i];
+    g->cur   = i;
+    g->taken = 0;
+    g->spare = NO_REG;
+
+    switch (ins->op) {
+    case IR_NOP: case IR_ARG:
+        break;
+
+    case IR_MOV:
+        gen_mov(g, ins);
+        break;
     case IR_LOAD_IMM: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        emit_load_imm(cb, dr, ins->src1.imm);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
+        IRInstr mov = *ins;
+        mov.src1.size = mov.dest.size;
+        gen_mov(g, &mov);
         break;
     }
-
-    /* â”€â”€ LOAD_STR: dest = &string[idx] â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
     case IR_LOAD_STR: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        emit_lea_string(ctx, dr, ins->src1.str_idx);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
+        int d = dest_reg(g, ins, false);
+        add_reloc(g->ctx, RELOC_RIP_REL32, asm_lea_rip(g->cb, d), NULL,
+                  ins->src1.str_idx);
+        finish(g, ins, d);
         break;
     }
-
-    /* â”€â”€ LOAD_VAR: dest = [rbp + stack_off] â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_LOAD_VAR: {
-        int dr = dest_reg(ctx, &ins->dest, RAX);
-        if (ins->extra)   /* unsigned â†’ zero-extend */
-            emit_load_rbp_zx(cb, dr, ctx->frame_size + ins->src1.stack_off, ins->src1.size);
-        else              /* signed   â†’ sign-extend */
-            emit_load_rbp_sx(cb, dr, ctx->frame_size + ins->src1.stack_off, ins->src1.size);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, dr, ins->dest.size);
+    case IR_LOAD_VAR:
+        gen_load(g, ins, var_mem(g, ins->src1.stack_off), ins->src1.size,
+                 !ins->extra);
         break;
-    }
-
-    /* â”€â”€ STORE_VAR: [rbp + stack_off] = src1 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_STORE_VAR: {
-        int s1r = oper_phys(ctx, &ins->src1);
-        int r = (s1r >= 0) ? s1r : RAX;
-        if (s1r < 0) load_oper(ctx, RAX, &ins->src1);
-        emit_store_rbp_sz(cb, ctx->frame_size + ins->dest.stack_off, r, ins->dest.size);
-        break;
-    }
-
-    case IR_ADD: case IR_SUB: case IR_MUL: case IR_DIV: case IR_MOD:
-    case IR_NEG:
-        result = gen_arith(ctx, fn, idx, ins);
+    case IR_STORE_VAR:
+        store_value(g, var_mem(g, ins->dest.stack_off), &ins->src1,
+                    ins->dest.size);
         break;
 
-    case IR_BIT_AND: case IR_BIT_OR: case IR_BIT_XOR: case IR_SHL:
-    case IR_SHR:
-        gen_bitwise(ctx, ins);
+    case IR_ADD:
+        if (g->info[i].part >= 0) gen_scaled_add(g, ins);
+        else                      gen_alu(g, ins, ALU_ADD);
         break;
+    case IR_SUB:     gen_alu(g, ins, ALU_SUB); break;
+    case IR_BIT_AND: gen_alu(g, ins, ALU_AND); break;
+    case IR_BIT_OR:  gen_alu(g, ins, ALU_OR);  break;
+    case IR_BIT_XOR: gen_alu(g, ins, ALU_XOR); break;
+    case IR_MUL:     gen_mul(g, ins);   break;
+    case IR_DIV:
+    case IR_MOD:     gen_div(g, ins);   break;
+    case IR_NEG:     gen_neg(g, ins);   break;
+    case IR_SHL:
+    case IR_SHR:     gen_shift(g, ins); break;
 
     case IR_CMP_EQ: case IR_CMP_NE: case IR_CMP_LT: case IR_CMP_LE:
-    case IR_CMP_GT: case IR_CMP_GE: case IR_LOG_NOT: case IR_CMOV:
-        result = gen_cmp(ctx, fn, idx, ins);
+    case IR_CMP_GT: case IR_CMP_GE: case IR_LOG_NOT:
+        gen_compare(g, ins);
+        break;
+    case IR_CMOV:
+        gen_cmov(g, ins);
         break;
 
-    /* â”€â”€ Labels â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
     case IR_LABEL:
-        src_flush();  /* branch target â€” register state unknown */
-        set_label(ctx, ins->dest.label_id, cb_pos(cb));
+        set_label(g->ctx, ins->dest.label_id, g->cb->len);
+        break;
+    case IR_JMP:
+        if (!falls_into(g, ins->dest.label_id)) emit_jump(g, ins->dest.label_id);
+        break;
+    case IR_JZ: case IR_JNZ:
+        gen_branch(g, ins);
         break;
 
-    /* â”€â”€ Unconditional jump â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_JMP: {
-        int lbl = ins->dest.label_id;
-        int target = get_label(ctx, lbl);
-        if (target >= 0) {
-            /* Backward jump â€“ target known */
-            cb_emit8(cb, 0xE9);
-            int from = cb_pos(cb) + 4;
-            cb_emit32(cb, (uint32_t)(target - from));
-        } else {
-            /* Forward jump â€“ need to patch later */
-            int patch = emit_jmp_rel32(cb);
-            /* Store patch info associated with label */
-            add_reloc(ctx, RELOC_REL32, patch, NULL, lbl, 0);
-        }
+    case IR_CALL:
+        gen_call(g, ins);
         break;
-    }
-
-    /* â”€â”€ Conditional jumps â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_JZ:
-    case IR_JNZ: {
-        load_oper(ctx, RAX, &ins->src1);
-        emit_test_rr_w(cb, RAX, RAX, ins->src1.size == 8);
-        uint8_t cc = (ins->op == IR_JZ) ? 0x04 : 0x05; /* je / jne */
-        int lbl = ins->dest.label_id;
-        int target = get_label(ctx, lbl);
-        if (target >= 0) {
-            cb_emit8(cb, 0x0F);
-            cb_emit8(cb, (uint8_t)(0x80 + cc));
-            int from = cb_pos(cb) + 4;
-            cb_emit32(cb, (uint32_t)(target - from));
-        } else {
-            int patch = emit_jcc_rel32(cb, cc);
-            add_reloc(ctx, RELOC_REL32, patch, NULL, lbl, 0);
-        }
-        break;
-    }
-
-    /* â”€â”€ ARG: handled by IR_CALL below â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_ARG:
-        /* IR_ARGs are processed directly by the IR_CALL handler
-         * which scans backwards to find them.  Nothing to emit here. */
-        break;
-
-    /* â”€â”€ CALL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_CALL: {
-        /* Shadow + stack-arg space is pre-allocated in the frame.
-         * Just load arguments and emit the call. */
-
-        /* Walk backwards through the preceding IR_ARG instructions
-         * and emit register loads / stack stores now. */
-        {
-            int call_idx = (int)(ins - fn->instrs);
-            for (int a = call_idx - 1; a >= 0 && fn->instrs[a].op == IR_ARG; a--) {
-                const IRInstr *ai = &fn->instrs[a];
-                int arg_idx = (int)ai->dest.imm;
-                if (arg_idx < 4) {
-                    load_oper(ctx, win64_arg_regs[arg_idx], &ai->src1);
-                } else {
-                    load_oper(ctx, RAX, &ai->src1);
-                    emit_store_mem(cb, RSP, (int32_t)((arg_idx - 4) * 8), RAX);
-                }
-            }
-        }
-
-        /* Emit call */
-        if (ins->src1.kind == OPER_FUNC) {
-            emit_call_sym(ctx, ins->src1.func_name);
-        } else {
-            x64_error("IR_CALL with non-function operand");
-        }
-
-        /* Result in RAX â†’ store to dest */
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-    }
-
-    /* â”€â”€ RET â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
     case IR_RET:
-        load_oper(ctx, RAX, &ins->src1);
-        __attribute__((fallthrough));
-    case IR_RET_VOID: {
-        /* Dead-jump elimination: if all remaining IR instructions are
-         * NOP/LABEL, the epilogue follows directly â€” no jmp needed. */
-        bool at_end = true;
-        for (int j = idx + 1; j < fn->instr_count; j++) {
-            IROpcode op2 = fn->instrs[j].op;
-            if (op2 != IR_NOP && op2 != IR_LABEL) {
-                at_end = false;
-                break;
-            }
-        }
-        if (!at_end) {
-            int lbl = ctx->epilogue_label;
-            int target = get_label(ctx, lbl);
-            if (target >= 0) {
-                cb_emit8(cb, 0xE9);
-                int from = cb_pos(cb) + 4;
-                cb_emit32(cb, (uint32_t)(target - from));
-            } else {
-                int patch = emit_jmp_rel32(cb);
-                add_reloc(ctx, RELOC_REL32, patch, NULL, lbl, 0);
-            }
-        }
+        load_into(g, RAX, &ins->src1);
+        emit_epilogue(g);
         break;
-    }
-
-    /* â”€â”€ WRITE (built-in I/O) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_WRITE: {
-        /* src1 = value to write, dest.imm = newline flag
-         * extra = 0 signed int, 1 str, 2 bool, 3 char, 4 unsigned int */
-        load_oper(ctx, RCX, &ins->src1);
-
-        /* The helpers take 64 bits; a narrow temp only has its lower half */
-        if (ins->src1.size < 8)
-            emit_extend(cb, RCX, RCX, 4, ins->extra == 0, true);
-
-        switch (ins->extra) {
-        case 1:  emit_call_sym(ctx, RT_WRITE_STR);  break;
-        case 2:  emit_call_sym(ctx, RT_WRITE_BOOL); break;
-        case 3:  emit_call_sym(ctx, RT_WRITE_CHAR); break;
-        case 4:  emit_call_sym(ctx, RT_WRITE_U64);  break;
-        default: emit_call_sym(ctx, RT_WRITE_I64);  break;
-        }
-
-        /* Newline? */
-        if (ins->dest.imm) {
-            emit_call_sym(ctx, RT_WRITE_NL);
-        }
+    case IR_RET_VOID:
+        emit_epilogue(g);
         break;
-    }
 
-    /* â”€â”€ READ (built-in I/O) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_READ: {
-        /* dest = result temp, src1.imm = read kind */
-        /* Shadow space is pre-allocated in the frame */
-        switch ((int)ins->src1.imm) {
-        case 1:  emit_call_sym(ctx, RT_READ_LINE);   break; /* read line */
-        case 3:  emit_call_sym(ctx, RT_READ_FAILED); break; /* read_failed flag */
-        default: emit_call_sym(ctx, RT_READ_I64);    break; /* read i64 */
-        }
-
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
+    case IR_WRITE:
+        gen_write(g, ins);
         break;
-    }
+    case IR_READ:
+        emit_call(g, ins->src1.imm == 1 ? RT_READ_LINE
+                   : ins->src1.imm == 3 ? RT_READ_FAILED : RT_READ_I64);
+        finish(g, ins, RAX);
+        break;
+    case IR_STR_CONCAT: case IR_STR_EQ:
+        gen_string_call(g, ins);
+        break;
+    case IR_SYSCALL:
+        code_u8(g->cb, 0xCC);               /* int3: not supported */
+        break;
 
-    case IR_INDEX_LOAD: case IR_INDEX_STORE: case IR_FIELD_LOAD:
-    case IR_FIELD_STORE: case IR_LEA: case IR_MEMCPY:
+    case IR_INDEX_LOAD:
+        spare_dest(g, ins, &ins->src1, &ins->src2);
+        gen_load(g, ins, address(g, &ins->src1, &ins->src2, index_scale(ins),
+                                 ins->disp),
+                 elem_size(ins), !(ins->extra & 0x100));
+        break;
+    case IR_INDEX_STORE:
+        store_value(g, address(g, &ins->dest, &ins->src1, index_scale(ins),
+                               ins->disp),
+                    &ins->src2, elem_size(ins));
+        break;
+    case IR_FIELD_LOAD:
+        spare_dest(g, ins, &ins->src1, &ins->src1);
+        gen_load(g, ins, address(g, &ins->src1, NULL, 1, ins->src2.imm),
+                 elem_size(ins), !(ins->extra & 0x100));
+        break;
+    case IR_FIELD_STORE:
+        store_value(g, address(g, &ins->dest, NULL, 1, ins->src1.imm),
+                    &ins->src2, elem_size(ins));
+        break;
     case IR_STORE_IND:
-        gen_memory(ctx, ins);
+        store_value(g, address(g, &ins->dest, NULL, 1, 0), &ins->src1,
+                    elem_size(ins));
+        break;
+    case IR_LEA:
+        gen_lea(g, ins);
+        break;
+    case IR_MEMCPY:
+        gen_memcpy(g, ins);
         break;
 
     case IR_SEXT: case IR_ZEXT: case IR_TRUNC:
-        gen_convert(ctx, ins);
+        gen_convert(g, ins);
         break;
-
-    /* â”€â”€ String concat: dest = str_concat(src1, src2) â”€â”€â”€â”€â”€ */
-    case IR_STR_CONCAT:
-        load_oper(ctx, RCX, &ins->src1);
-        load_oper(ctx, RDX, &ins->src2);
-        emit_call_sym(ctx, RT_STR_CONCAT);
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-
-    /* â”€â”€ String equality: dest = str_eq(src1, src2) â”€â”€â”€â”€â”€â”€ */
-    case IR_STR_EQ: {
-        load_oper(ctx, RCX, &ins->src1);
-        load_oper(ctx, RDX, &ins->src2);
-        emit_call_sym(ctx, RT_STR_EQ);
-        /* RAX = 0 if equal.  extra==0 â†’ want eq (sete), extra==1 â†’ want ne (setne) */
-        /* test eax, eax */
-        cb_emit8(cb, 0x85);
-        cb_emit8(cb, modrm(3, RAX, RAX));
-        if (ins->extra == 0) {
-            /* sete al */
-            cb_emit8(cb, 0x0F); cb_emit8(cb, 0x94); cb_emit8(cb, 0xC0);
-        } else {
-            /* setne al */
-            cb_emit8(cb, 0x0F); cb_emit8(cb, 0x95); cb_emit8(cb, 0xC0);
-        }
-        /* movzx eax, al */
-        cb_emit8(cb, 0x0F); cb_emit8(cb, 0xB6); cb_emit8(cb, modrm(3, RAX, RAX));
-        if (ins->dest.kind == OPER_TEMP)
-            store_temp(ctx, ins->dest.temp_id, RAX, ins->dest.size);
-        break;
-    }
-
-    /* â”€â”€ SYSCALL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    case IR_SYSCALL: {
-        /* Arguments pre-loaded via IR_ARG.
-         * syscall on Windows: not directly used; on Linux the
-         * ELF backend would remap for System V ABI.
-         * For now emit INT3 as placeholder. */
-        cb_emit8(cb, 0xCC);  /* int3 â€“ breakpoint / placeholder */
-        break;
-    }
 
     default:
-        x64_error("unhandled IR opcode %d", ins->op);
-        break;
+        x64_error("unhandled IR opcode", ins->op);
     }
-
-    /* Post-flush: clear cache entries that load_oper may have set during
-     * a non-safe instruction whose internal operations clobbered the
-     * scratch registers (e.g. INDEX_LOAD does IMUL after load_oper). */
-    if (need_post_flush)
-        src_flush();
-
-    return result;
 }
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * Function prologue / epilogue + instruction loop
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ═════════════════════════════════════════════════════════════
+ * Parameters and stack frame
+ * ═════════════════════════════════════════════════════════════ */
 
-/*
- * Emit function epilogue: tear down RSP-relative frame, restore
- * callee-saved registers via POP (reverse order), then RET.
- */
-static void emit_epilogue(X64Ctx *ctx)
+/* Find out for every parameter how the function uses its variable.  If it is
+ * only loaded once at the start, the value goes directly to a temp.  A
+ * parameter on the stack of the caller can stay there. */
+static void select_params(Gen *g)
 {
-    CodeBuf *cb = &ctx->code;
+    const IRFunc *fn = g->fn;
+    size_t n = (size_t)fn->param_count;
+    int  *refs   = arena_alloc(g->arena, n * sizeof(int));
+    int  *load   = arena_alloc(g->arena, n * sizeof(int));
+    bool *simple = arena_alloc(g->arena, n * sizeof(bool));
+    g->entry      = arena_alloc(g->arena, n * sizeof(EntryTemp));
+    g->homes      = arena_alloc(g->arena, n * sizeof(ParamHome));
+    g->param_used = arena_alloc(g->arena, n * sizeof(bool));
+    if (n == 0) return;
+    for (size_t p = 0; p < n; p++) simple[p] = true;
 
-    /* Deallocate the local frame */
-    if (ctx->frame_size > 0)
-        emit_add_rsp_imm32(cb, ctx->frame_size);
-
-    /* Restore callee-saved registers (reverse push order) */
-    for (int i = ctx->callee_save_count - 1; i >= 0; i--)
-        emit_pop(cb, ctx->callee_save_regs[i]);
-
-    emit_ret(cb);
-}
-
-/* Count the reads of every temp, so that code which merges an instruction
- * into the next one knows whether the result is needed elsewhere. */
-static void count_temp_uses(X64Ctx *ctx, const IRFunc *fn)
-{
-    ctx->temp_uses = (int *)arena_alloc(ctx->arena,
-                                        (size_t)(fn->temp_count + 1) * sizeof(int));
+    bool at_start = true;
     for (int i = 0; i < fn->instr_count; i++) {
         const IRInstr *ins = &fn->instrs[i];
-        if (ins->src1.kind == OPER_TEMP) ctx->temp_uses[ins->src1.temp_id]++;
-        if (ins->src2.kind == OPER_TEMP) ctx->temp_uses[ins->src2.temp_id]++;
-        if (ins->dest.kind == OPER_TEMP && ir_reads_dest(ins->op))
-            ctx->temp_uses[ins->dest.temp_id]++;
+        if (ins->op == IR_LABEL) at_start = false;
+        const IROper *ops[] = { &ins->dest, &ins->src1, &ins->src2 };
+        for (int k = 0; k < 3; k++) {
+            if (ops[k]->kind != OPER_STACK) continue;
+            for (int p = 0; p < fn->param_count; p++) {
+                const IRParamInfo *pi = &fn->param_info[p];
+                int size = pi->is_field ? pi->field_size : pi->size;
+                int off  = ops[k]->stack_off - pi->offset;
+                if (off < 0 || off >= size) continue;
+                refs[p]++;
+                load[p] = at_start && ins->op == IR_LOAD_VAR ? i : -1;
+                if (off != 0) simple[p] = false;
+            }
+        }
     }
+
+    for (int p = 0; p < fn->param_count; p++) {
+        const IRParamInfo *pi = &fn->param_info[p];
+        if (refs[p] == 0) continue;
+        if (!pi->is_field && refs[p] == 1 && load[p] >= 0 && simple[p]) {
+            const IRInstr *ins = &fn->instrs[load[p]];
+            EntryTemp e = { ins->dest.temp_id, p, ins->src1.size, ins->extra != 0 };
+            g->entry[g->entry_count++] = e;
+            g->info[load[p]].at = -1;
+        } else if (!pi->is_field && p >= 4 && simple[p]) {
+            ParamHome h = { pi->offset, p };
+            g->homes[g->home_count++] = h;
+        } else {
+            g->param_used[p] = true;
+        }
+    }
+}
+
+/* Registers that instructions overwrite, and space for call arguments */
+static void find_clobbers(Gen *g)
+{
+    for (int i = 0; i < g->fn->instr_count; i++) {
+        const IRInstr *ins  = &g->fn->instrs[i];
+        InstrInfo     *info = &g->info[i];
+        if (info->at < 0) continue;
+        switch (ins->op) {
+        case IR_CALL:
+            if (ins->src2.imm > 4)
+                g->call_area = AXIS_MAX(g->call_area, (int)(ins->src2.imm - 4) * 8);
+            __attribute__((fallthrough));
+        case IR_WRITE: case IR_READ: case IR_STR_CONCAT: case IR_STR_EQ:
+        case IR_SYSCALL:
+            info->clobber = CALLER_SAVED;
+            g->makes_calls = true;
+            break;
+        case IR_DIV: case IR_MOD:
+            info->clobber = REG_BIT(RAX) | REG_BIT(RDX);
+            g->makes_calls = true;          /* for a division by zero */
+            break;
+        case IR_SHL: case IR_SHR:
+            if (ins->src2.kind != OPER_IMM) info->clobber = REG_BIT(RCX);
+            break;
+        case IR_MEMCPY:
+            if (ins->src2.imm > INLINE_COPY)
+                info->clobber = REG_BIT(RCX) | REG_BIT(RDI) |
+                    (ins->src1.kind == OPER_IMM ? REG_BIT(RAX) : REG_BIT(RSI));
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+static void layout_frame(Gen *g)
+{
+    const IRFunc *fn = g->fn;
+    int      vars = 0;
+    uint32_t used = g->ra.used;
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (g->info[i].at < 0) continue;
+        used |= g->info[i].clobber;
+        const IROper *ops[] = { &ins->dest, &ins->src1, &ins->src2 };
+        for (int k = 0; k < 3; k++) {
+            if (ops[k]->kind != OPER_STACK || -ops[k]->stack_off <= vars) continue;
+            bool at_home = false;
+            for (int h = 0; h < g->home_count; h++)
+                at_home |= g->homes[h].stack_off == ops[k]->stack_off;
+            if (!at_home) vars = -ops[k]->stack_off;
+        }
+    }
+    for (int p = 0; p < fn->param_count; p++)
+        if (g->param_used[p]) vars = AXIS_MAX(vars, -fn->param_info[p].offset);
+
+    g->saved_count = 0;
+    for (int r = 0; r < REG_COUNT; r++)
+        if (used & CALLEE_SAVED & REG_BIT(r)) g->saved[g->saved_count++] = r;
+
+    g->frame_size = g->call_area + g->ra.slot_count * 8 + AXIS_ALIGN(vars, 8);
+    /* The call that led here has put 8 bytes on an aligned stack */
+    if (g->makes_calls && (incoming_args(g) & 15)) g->frame_size += 8;
+}
+
+/* Copy a field that was passed by address into the variable of the parameter.
+ * RAX, R10 and R11 are free at this point. */
+static void copy_field_param(Gen *g, RM to, int from, int size)
+{
+    CodeBuf *cb = g->cb;
+    if (size <= INLINE_COPY) {
+        copy_pieces(g, to, rm_mem(from, 0), size, RAX);
+        return;
+    }
+    int rest = size % 8;
+    if (rest)
+        copy_pieces(g, moved_by(to, size - 8), rm_mem(from, size - 8), 8, RAX);
+    asm_mov(cb, RAX, RCX, true);
+    asm_mov(cb, R10, RSI, true);
+    asm_mov(cb, R11, RDI, true);
+    asm_mov(cb, RSI, from, true);
+    asm_lea(cb, RDI, to, true);
+    asm_mov_imm(cb, RCX, size / 8, false);
+    asm_rep_movs(cb);
+    asm_mov(cb, RCX, RAX, true);
+    asm_mov(cb, RSI, R10, true);
+    asm_mov(cb, RDI, R11, true);
+}
+
+static void emit_prologue(Gen *g)
+{
+    CodeBuf      *cb = g->cb;
+    const IRFunc *fn = g->fn;
+    for (int i = 0; i < g->saved_count; i++) asm_push(cb, g->saved[i]);
+    if (g->frame_size)
+        asm_alu_imm(cb, ALU_SUB, rm_reg(RSP), g->frame_size, 8);
+
+    /* Parameters that stay in their variables */
+    for (int p = 0; p < fn->param_count; p++) {
+        const IRParamInfo *pi = &fn->param_info[p];
+        if (!g->param_used[p]) continue;
+        int from = p < 4 ? arg_regs[p] : R10;
+        if (p >= 4)
+            asm_extend(cb, from, incoming_arg(g, p), 8, false, true);
+        RM to = rm_mem(RSP, g->frame_size + pi->offset);
+        if (pi->is_field) copy_field_param(g, to, from, pi->field_size);
+        else              asm_store(cb, to, from, pi->size);
+    }
+
+    /* Parameters in temps.  First what does not change other registers, then
+     * the exchange of registers, then loads from the stack. */
+    int  to[4], from[4], count = 0;
+    bool wides[4];
+    for (int i = 0; i < g->entry_count; i++) {
+        const EntryTemp *e = &g->entry[i];
+        int  reg  = g->ra.reg[e->temp];
+        bool wide = g->ra.wide[e->temp];
+        if (e->index >= 4 && reg != NO_REG) continue;
+        int r = e->index < 4 ? arg_regs[e->index] : RAX;
+        if (e->index >= 4)
+            asm_extend(cb, r, incoming_arg(g, e->index), e->size, !e->is_unsigned,
+                       wide);
+        else if (e->size < 4 || (e->size == 4 && wide))
+            asm_extend(cb, r, rm_reg(r), e->size, !e->is_unsigned, wide);
+        if (reg == NO_REG) {
+            asm_store(cb, slot_mem(g, e->temp), r, wide ? 8 : 4);
+        } else {
+            to[count]      = reg;
+            from[count]    = r;
+            wides[count++] = wide;
+        }
+    }
+    move_registers(g, to, from, wides, count);
+    for (int i = 0; i < g->entry_count; i++) {
+        const EntryTemp *e = &g->entry[i];
+        if (e->index >= 4 && g->ra.reg[e->temp] != NO_REG)
+            asm_extend(cb, g->ra.reg[e->temp], incoming_arg(g, e->index), e->size,
+                       !e->is_unsigned, g->ra.wide[e->temp]);
+    }
+}
+
+/* ═════════════════════════════════════════════════════════════
+ * One function
+ * ═════════════════════════════════════════════════════════════ */
+
+/* Labels that something further down jumps back to */
+static bool *find_loop_heads(Gen *g)
+{
+    const IRFunc *fn = g->fn;
+    int max = -1;
+    for (int i = 0; i < fn->instr_count; i++)
+        if (fn->instrs[i].op == IR_LABEL)
+            max = AXIS_MAX(max, fn->instrs[i].dest.label_id);
+    g->end_label = max + 1;
+
+    bool *seen = arena_alloc(g->arena, (size_t)(max + 1) * sizeof(bool));
+    bool *head = arena_alloc(g->arena, (size_t)(max + 1) * sizeof(bool));
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (ins->op == IR_LABEL)
+            seen[ins->dest.label_id] = true;
+        else if ((ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ) &&
+                 seen[ins->dest.label_id])
+            head[ins->dest.label_id] = true;
+    }
+    return head;
+}
+
+static void emit_body(Gen *g, const bool *loop_head)
+{
+    const IRFunc *fn = g->fn;
+    int first_end_label = g->end_label;
+    g->retry          = false;
+    g->div_zero_label = -1;
+    emit_prologue(g);
+
+    for (int i = 0; i < fn->instr_count; i++) {
+        const IRInstr *ins = &fn->instrs[i];
+        if (g->info[i].at != i) continue;
+        if (g->ctx->opt_level >= 2 && ins->op == IR_LABEL &&
+            loop_head[ins->dest.label_id])
+            emit_align(g, 16);
+        gen_instr(g, i);
+    }
+    /* Only code that never returns can end without a return */
+    if (fn->instr_count == 0 ||
+        (fn->instrs[fn->instr_count - 1].op != IR_RET &&
+         fn->instrs[fn->instr_count - 1].op != IR_RET_VOID &&
+         fn->instrs[fn->instr_count - 1].op != IR_JMP))
+        emit_epilogue(g);
+
+    if (g->div_zero_label >= 0) {
+        set_label(g->ctx, g->div_zero_label, g->cb->len);
+        emit_call(g, RT_DIV_ZERO);
+    }
+    g->end_label = first_end_label;
 }
 
 static void gen_function(X64Ctx *ctx, const IRFunc *fn)
 {
-    CodeBuf *cb = &ctx->code;
-
-    /* Record function start */
     if (ctx->func_count >= ctx->func_cap) {
         ctx->func_cap = ctx->func_cap ? ctx->func_cap * 2 : 16;
-        ctx->funcs = (X64Func *)xrealloc(ctx->funcs,
-                                        ctx->func_cap * sizeof(X64Func));
+        ctx->funcs = (X64Func *)xrealloc(ctx->funcs, (size_t)ctx->func_cap *
+                                                     sizeof(X64Func));
     }
-    X64Func *xf = &ctx->funcs[ctx->func_count++];
-    xf->name = fn->name;
-    xf->text_offset = cb_pos(cb);
+    if (ctx->opt_level >= 2)
+        asm_nop(&ctx->code, -ctx->code.len & 15);
 
-    /* â”€â”€ Register allocation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    opt_regalloc(&ctx->cur_ra, fn, ctx->arena);
-
-    /* Give every spilled temp a stack slot.  Temps that the optimizer
-     * removed are marked as spilled too, but must not take up a slot. */
-    int spill_slots = 0;
-    {
-        int tc = ctx->cur_ra.temp_count;
-        ctx->spill_map = (int *)arena_alloc(ctx->arena, tc * sizeof(int));
-        for (int t = 0; t < tc; t++) ctx->spill_map[t] = -1;
-        for (int i = 0; i < fn->instr_count; i++) {
-            const IRInstr *ins = &fn->instrs[i];
-            const IROper *ops[] = { &ins->dest, &ins->src1, &ins->src2 };
-            for (int k = 0; k < 3; k++) {
-                if (ops[k]->kind != OPER_TEMP) continue;
-                int t = ops[k]->temp_id;
-                if (ctx->cur_ra.temp_reg[t] == REG_SPILLED && ctx->spill_map[t] < 0)
-                    ctx->spill_map[t] = spill_slots++;
-            }
-        }
-    }
-
-    count_temp_uses(ctx, fn);
-
-    /* Build list of callee-saved registers used by the allocator */
-    ctx->callee_save_count = 0;
-    for (int r = 0; r < 16; r++) {
-        if (ctx->cur_ra.callee_used[r])
-            ctx->callee_save_regs[ctx->callee_save_count++] = r;
-    }
-
-    /* Compute frame size (RSP-relative, no frame pointer).
-     * Variables occupy [RSP + frame_size - 1] down to [RSP + frame_size - stack_size].
-     * Spill slots below variables.  Call space at bottom.
-     * Callee-saved GPRs are PUSHed before SUB RSP, so NOT included here.
-     *
-     * Only SPILLED temps need stack slots; register-allocated temps skip. */
-    ctx->var_area_size = fn->stack_size;
-    int temps_space = spill_slots * 8;
-
-    /* Scan instructions to find maximum call-site allocation needed.
-     * AXIS callees store params to their own frame (not the caller's
-     * shadow space), and runtime stubs manage their own stack, so
-     * no 32-byte shadow space is reserved.  Only extra stack args
-     * for >4-parameter calls need space. */
-    int max_call_alloc = 0;
+    Arena arena;
+    arena_init(&arena);
+    Gen g = { .ctx = ctx, .cb = &ctx->code, .fn = fn, .arena = &arena };
+    int start = ctx->code.len;
+    g.first_reloc = ctx->reloc_count;
+    g.info = arena_alloc(&arena, (size_t)fn->instr_count * sizeof(InstrInfo));
     for (int i = 0; i < fn->instr_count; i++) {
-        int needed = 0;
-        if (fn->instrs[i].op == IR_CALL) {
-            int nargs = (int)fn->instrs[i].src2.imm;
-            if (nargs > 4) {
-                needed = AXIS_ALIGN((nargs - 4) * 8, 16);
-            }
-        }
-        if (needed > max_call_alloc) max_call_alloc = needed;
+        g.info[i].at   = fn->instrs[i].op == IR_NOP ? -1 : i;
+        g.info[i].part = -1;
     }
-
-    int raw = fn->stack_size + temps_space + max_call_alloc;
-    int frame = AXIS_ALIGN(raw, 16);
-    /* After CALL, RSP is 8-misaligned (return address).
-     * Each callee-save PUSH subtracts 8:
-     *   odd  push count -> RSP re-aligned (0 mod 16) -> frame 0 mod 16 OK
-     *   even push count -> RSP still 8 mod 16        -> need +8          */
-    if (!(ctx->callee_save_count & 1))
-        frame += 8;
-    ctx->frame_size = frame;
-    xf->stack_size = frame;
-
-    /* â”€â”€ Shrink-wrapping analysis â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-     * Scan the function's entry IR for a compare-and-branch on
-     * a parameter that leads to a simple return.  Two cases:
-     *   (a) BRANCH TARGET is a simple return â†’ post-prologue
-     *       fast path (cmp+jcc after prologue; fast ret after
-     *       epilogue, skipping callee-save restore).
-     *   (b) FALL-THROUGH is a simple return â†’ pre-prologue
-     *       fast path (cmp+jcc+ret BEFORE prologue; zero frame
-     *       overhead, matching GCC -O1 shrink-wrapping).       */
-    int  sw_patch = -1;       /* code-buf offset of Jcc's rel32 field  */
-    bool sw_has_retval = false;
-    int64_t sw_retval = 0;
-    bool sw_branch_target = false;  /* (a) post-prologue fast path */
-    bool sw_fallthrough   = false;  /* (b) pre-prologue fast path  */
-    bool sw_ret_param     = false;  /* fall-through returns param  */
-    int  sw_param_reg     = -1;
-    int  sw_param_size    = 0;
-    uint8_t sw_bcc        = 0;
-    int  sw_preg          = -1;
-    int32_t sw_fv         = 0;
-    bool sw_wide          = false;
-    IROpcode sw_cop       = (IROpcode)0;
-    int  sw_skip_start    = -1;   /* first IR index to skip (inclusive) */
-    int  sw_skip_end      = -1;   /* last IR index to skip (exclusive)  */
-
-    if (ctx->opt_level >= 1 && ctx->callee_save_count > 0 &&
-        fn->param_count >= 1 && fn->param_count <= 4 &&
-        fn->instr_count >= 3)
-    {
-        const IRInstr *ir = fn->instrs;
-        int ic = fn->instr_count;
-        int k = 0;
-        while (k < ic && ir[k].op == IR_NOP) k++;
-
-        /* Expect LOAD_VAR loading a parameter (first 4 only) */
-        if (k < ic && ir[k].op == IR_LOAD_VAR &&
-            ir[k].src1.kind == OPER_STACK)
-        {
-            int poff = ir[k].src1.stack_off;
-            int pt   = ir[k].dest.temp_id;
-            int pidx = -1;
-            for (int p = 0; p < fn->param_count && p < 4; p++) {
-                if (fn->param_info[p].offset == poff &&
-                    !fn->param_info[p].is_field) {
-                    pidx = p; break;
-                }
-            }
-            if (pidx >= 0) {
-                int j = k + 1;
-                while (j < ic && ir[j].op == IR_NOP) j++;
-
-                /* Optional LOAD_IMM for comparison constant */
-                int64_t cval = 0;  int ct = -1;
-                if (j < ic && ir[j].op == IR_LOAD_IMM) {
-                    cval = ir[j].src1.imm;
-                    ct   = ir[j].dest.temp_id;
-                    j++;
-                    while (j < ic && ir[j].op == IR_NOP) j++;
-                }
-
-                /* Expect CMP_xx */
-                if (j < ic && ir[j].op >= IR_CMP_EQ && ir[j].op <= IR_CMP_GE) {
-                    const IRInstr *cmp = &ir[j];
-                    bool ok = false;
-                    int64_t fv = 0;
-                    bool swapped = false;
-
-                    if (cmp->src1.kind == OPER_TEMP && cmp->src1.temp_id == pt) {
-                        if (cmp->src2.kind == OPER_IMM) {
-                            ok = true; fv = cmp->src2.imm;
-                        } else if (ct >= 0 && cmp->src2.kind == OPER_TEMP &&
-                                   cmp->src2.temp_id == ct) {
-                            ok = true; fv = cval;
-                        }
-                    } else if (cmp->src2.kind == OPER_TEMP && cmp->src2.temp_id == pt) {
-                        if (cmp->src1.kind == OPER_IMM) {
-                            ok = true; fv = cmp->src1.imm; swapped = true;
-                        } else if (ct >= 0 && cmp->src1.kind == OPER_TEMP &&
-                                   cmp->src1.temp_id == ct) {
-                            ok = true; fv = cval; swapped = true;
-                        }
-                    }
-
-                    /* The fast paths skip the constant and the compare */
-                    if ((ct >= 0 && ctx->temp_uses[ct] != 1) ||
-                        !used_once(ctx, &cmp->dest))
-                        ok = false;
-
-                    if (ok && fv >= INT32_MIN && fv <= INT32_MAX) {
-                        int cmpt = cmp->dest.temp_id;
-                        int b = j + 1;
-                        while (b < ic && ir[b].op == IR_NOP) b++;
-
-                        /* Expect JZ or JNZ on the CMP result */
-                        if (b < ic &&
-                            (ir[b].op == IR_JZ || ir[b].op == IR_JNZ) &&
-                            ir[b].src1.kind == OPER_TEMP &&
-                            ir[b].src1.temp_id == cmpt)
-                        {
-                            int blabel = ir[b].dest.label_id;
-                            bool is_jnz = (ir[b].op == IR_JNZ);
-
-                            /* Build x86 condition code */
-                            IROpcode cop = cmp->op;
-                            if (swapped) {
-                                if (cop == IR_CMP_LT) cop = IR_CMP_GT;
-                                else if (cop == IR_CMP_LE) cop = IR_CMP_GE;
-                                else if (cop == IR_CMP_GT) cop = IR_CMP_LT;
-                                else if (cop == IR_CMP_GE) cop = IR_CMP_LE;
-                            }
-                            uint8_t cc;
-                            if (cmp->extra) { /* unsigned */
-                                switch (cop) {
-                                case IR_CMP_EQ: cc=0x04; break;
-                                case IR_CMP_NE: cc=0x05; break;
-                                case IR_CMP_LT: cc=0x02; break;
-                                case IR_CMP_LE: cc=0x06; break;
-                                case IR_CMP_GT: cc=0x07; break;
-                                case IR_CMP_GE: cc=0x03; break;
-                                default:        cc=0x04; break;
-                                }
-                            } else { /* signed */
-                                switch (cop) {
-                                case IR_CMP_EQ: cc=0x04; break;
-                                case IR_CMP_NE: cc=0x05; break;
-                                case IR_CMP_LT: cc=0x0C; break;
-                                case IR_CMP_LE: cc=0x0E; break;
-                                case IR_CMP_GT: cc=0x0F; break;
-                                case IR_CMP_GE: cc=0x0D; break;
-                                default:        cc=0x04; break;
-                                }
-                            }
-                            uint8_t bcc = is_jnz ? cc : (uint8_t)(cc ^ 1);
-                            int preg = win64_arg_regs[pidx];
-
-                            /* Save analysis results for emission */
-                            sw_bcc  = bcc;
-                            sw_preg = preg;
-                            sw_fv   = (int32_t)fv;
-                            sw_cop  = cop;
-                            sw_wide = fn->param_info[pidx].size == 8;
-
-                            /* (a) Check branch TARGET â†’ simple return */
-                            int li = -1;
-                            for (int i2 = 0; i2 < ic; i2++) {
-                                if (ir[i2].op == IR_LABEL &&
-                                    ir[i2].dest.label_id == blabel) {
-                                    li = i2 + 1; break;
-                                }
-                            }
-                            if (li >= 0) {
-                                while (li < ic && ir[li].op == IR_NOP) li++;
-                                if (li < ic && ir[li].op == IR_RET_VOID) {
-                                    sw_branch_target = true;
-                                } else if (li < ic && ir[li].op == IR_RET &&
-                                           ir[li].src1.kind == OPER_IMM) {
-                                    sw_branch_target = true;
-                                    sw_has_retval = true;
-                                    sw_retval = ir[li].src1.imm;
-                                } else if (li < ic && ir[li].op == IR_LOAD_IMM) {
-                                    int rt = ir[li].dest.temp_id;
-                                    int64_t rv = ir[li].src1.imm;
-                                    int ri = li + 1;
-                                    while (ri < ic && ir[ri].op == IR_NOP) ri++;
-                                    if (ri < ic && ir[ri].op == IR_RET &&
-                                        ir[ri].src1.kind == OPER_TEMP &&
-                                        ir[ri].src1.temp_id == rt) {
-                                        sw_branch_target = true;
-                                        sw_has_retval = true;
-                                        sw_retval = rv;
-                                    }
-                                }
-                            }
-
-                            /* (b) Check FALL-THROUGH â†’ simple return */
-                            if (!sw_branch_target) {
-                                int ft = b + 1;
-                                while (ft < ic && ir[ft].op == IR_NOP) ft++;
-                                if (ft < ic && ir[ft].op == IR_RET_VOID) {
-                                    sw_fallthrough = true;
-                                    sw_skip_start = k + 1;
-                                    sw_skip_end   = ft + 1;
-                                } else if (ft < ic && ir[ft].op == IR_RET) {
-                                    if (ir[ft].src1.kind == OPER_IMM) {
-                                        sw_fallthrough = true;
-                                        sw_has_retval = true;
-                                        sw_retval = ir[ft].src1.imm;
-                                        sw_skip_start = k + 1;
-                                        sw_skip_end   = ft + 1;
-                                    } else if (ir[ft].src1.kind == OPER_TEMP &&
-                                               ir[ft].src1.temp_id == pt) {
-                                        sw_fallthrough = true;
-                                        sw_ret_param = true;
-                                        sw_param_reg = preg;
-                                        sw_param_size = fn->param_info[pidx].size;
-                                        sw_skip_start = k + 1;
-                                        sw_skip_end   = ft + 1;
-                                    }
-                                } else if (ft < ic && ir[ft].op == IR_LOAD_IMM) {
-                                    int rt = ir[ft].dest.temp_id;
-                                    int64_t rv = ir[ft].src1.imm;
-                                    int ri = ft + 1;
-                                    while (ri < ic && ir[ri].op == IR_NOP) ri++;
-                                    if (ri < ic && ir[ri].op == IR_RET &&
-                                        ir[ri].src1.kind == OPER_TEMP &&
-                                        ir[ri].src1.temp_id == rt &&
-                                        ctx->temp_uses[rt] == 1) {
-                                        sw_fallthrough = true;
-                                        sw_has_retval = true;
-                                        sw_retval = rv;
-                                        sw_skip_start = k + 1;
-                                        sw_skip_end   = ri + 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    /* A call reads its arguments itself */
+    for (int i = fn->instr_count - 1, call = -1; i >= 0; i--) {
+        if (fn->instrs[i].op == IR_ARG)      g.info[i].at = call;
+        else if (fn->instrs[i].op != IR_NOP) call = i;
     }
+    const bool *loop_head = find_loop_heads(&g);
+    select_params(&g);
+    select_parts(&g);
+    find_clobbers(&g);
 
-    /* â”€â”€ Pre-prologue fast return (fall-through case) â”€â”€â”€â”€â”€
-     * Emit cmp + jcc + retval + ret BEFORE the prologue.
-     * Base-case callers pay zero frame overhead.              */
-    if (sw_fallthrough) {
-        if (sw_fv == 0 && (sw_cop == IR_CMP_EQ || sw_cop == IR_CMP_NE)) {
-            emit_test_rr_w(cb, sw_preg, sw_preg, sw_wide);
-        } else {
-            emit_alu_ri_w(cb, sw_preg, 7, sw_fv, sw_wide);
-        }
-        int skip_patch = emit_jcc_rel32(cb, sw_bcc);
-        if (sw_ret_param) {
-            if (sw_param_size > 4)
-                emit_mov_reg_reg64(cb, RAX, sw_param_reg);
-            else
-                emit_mov_reg_reg(cb, RAX, sw_param_reg);
-        } else if (sw_has_retval) {
-            emit_load_imm(cb, RAX, sw_retval);
-        }
-        emit_ret(cb);
-        patch_jmp(cb, skip_patch);
+    regalloc_prepare(&g.ra, fn, g.info, g.entry, g.entry_count, &arena);
+    for (int round = 0;; round++) {
+        /* Still not enough after a few rounds: be more generous */
+        for (int i = 0; round == 6 && i < fn->instr_count; i++)
+            g.info[i].reserve |= REG_BIT(R9) | REG_BIT(R10) | REG_BIT(R11);
+        regalloc_assign(&g.ra);
+        layout_frame(&g);
+        emit_body(&g, loop_head);
+        if (!g.retry) break;
+        ctx->code.len    = start;
+        ctx->reloc_count = g.first_reloc;
+        g.fixup_count    = 0;
     }
+    relax_jumps(&g);
+    regalloc_free(&g.ra);
+    free(g.fixups);
+    arena_free(&arena);
 
-    /* â”€â”€ Prologue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    /* Push callee-saved registers (part of frame) */
-    for (int i = 0; i < ctx->callee_save_count; i++)
-        emit_push(cb, ctx->callee_save_regs[i]);
-
-    if (ctx->frame_size > 0)
-        emit_sub_rsp_imm32(cb, ctx->frame_size);
-
-    /* â”€â”€ Post-prologue fast path (branch-target case) â”€â”€â”€â”€â”€â”€
-     * CMP + Jcc emitted after prologue; the fast return itself
-     * is placed after the epilogue (patched via sw_patch).     */
-    if (sw_branch_target) {
-        if (sw_fv == 0 && (sw_cop == IR_CMP_EQ || sw_cop == IR_CMP_NE)) {
-            emit_test_rr_w(cb, sw_preg, sw_preg, sw_wide);
-        } else {
-            emit_alu_ri_w(cb, sw_preg, 7, sw_fv, sw_wide);
-        }
-        sw_patch = emit_jcc_rel32(cb, sw_bcc);
-    }
-
-    /* Spill incoming register parameters to their stack slots.
-     * Win64 ABI: first 4 integer args in RCX, RDX, R8, R9.
-     * Parameters beyond 4 are already on the caller's stack and
-     * need to be copied to the callee's local slots.
-     * Field/struct params are passed by pointer â€” we first spill
-     * ALL register args as raw 8-byte values (preserving pointers),
-     * then memcpy field params in a second pass. This avoids
-     * clobbering registers before all args are saved. */
-
-    /* â”€â”€ Param-spill elimination analysis (O1+) â”€â”€â”€â”€â”€â”€â”€â”€â”€
-     * For each register param: if it is NOT a field param, has no
-     * STORE_VARs to its slot, no IR_LEA taking its address, and
-     * exactly one IR_LOAD_VAR whose dest temp is register-allocated,
-     * we can skip the memory spill and emit a direct reg-to-reg
-     * transfer in the prologue, then skip the LOAD_VAR at codegen. */
-    int  param_skip_ir[4]  = {-1, -1, -1, -1};  /* IR index to skip */
-    bool param_skip[4]     = {false};             /* skip spill?      */
-    int  param_dest[4]     = {0};                 /* dest phys reg    */
-    int  param_src_size[4] = {0};                 /* src operand size */
-    bool param_is_zx[4]    = {false};             /* zero-extend?     */
-
-    {
-        int n = fn->param_count < 4 ? fn->param_count : 4;
-
-        if (ctx->opt_level >= 1) {
-            for (int p = 0; p < n; p++) {
-                if (fn->param_info[p].is_field)  continue;
-                if (fn->param_info[p].is_update) continue;
-                int poff = fn->param_info[p].offset;
-                int load_idx = -1, refs = 0;
-                bool in_entry = true;   /* before the first label? */
-                for (int j = 0; j < fn->instr_count; j++) {
-                    const IRInstr *ins = &fn->instrs[j];
-                    if (ins->op == IR_LABEL) in_entry = false;
-                    if (ins->op == IR_LOAD_VAR && in_entry &&
-                        ins->src1.kind == OPER_STACK &&
-                        ins->src1.stack_off == poff)
-                        load_idx = j;
-                    const IROper *ops[] = { &ins->dest, &ins->src1, &ins->src2 };
-                    for (int o = 0; o < 3; o++)
-                        if (ops[o]->kind == OPER_STACK &&
-                            ops[o]->stack_off == poff) refs++;
-                }
-                /* A single load that runs exactly once, and nothing else */
-                if (load_idx < 0 || refs != 1)
-                    continue;
-                /* Check that the LOAD_VAR dest temp is register-allocated */
-                const IRInstr *li = &fn->instrs[load_idx];
-                if (li->dest.kind != OPER_TEMP) continue;
-                int dreg = temp_phys(ctx, li->dest.temp_id);
-                if (dreg < 0 || dreg == REG_SPILLED) continue;
-                param_skip[p]     = true;
-                param_skip_ir[p]  = load_idx;
-                param_dest[p]     = dreg;
-                param_src_size[p] = li->src1.size;
-                param_is_zx[p]    = (li->extra != 0);
-            }
-            /* Conflict check 1: if an optimised param's dest_reg equals
-             * another param's ABI source reg, disable the former to
-             * avoid clobbering before the source is consumed. */
-            for (int p = 0; p < n; p++) {
-                if (!param_skip[p]) continue;
-                for (int q = 0; q < n; q++) {
-                    if (q == p) continue;
-                    if (param_dest[p] == win64_arg_regs[q]) {
-                        param_skip[p] = false;
-                        param_skip_ir[p] = -1;
-                        break;
-                    }
-                }
-            }
-            /* Conflict check 2: the param now lives in its register from the
-             * start of the function instead of from its LOAD_VAR on, which is
-             * all the allocator knows.  Fall back to a stack spill if
-             * something before the LOAD_VAR uses that register: another temp,
-             * a call, or the copying of field params below. */
-            for (int p = 0; p < n; p++) {
-                if (!param_skip[p]) continue;
-                int  dreg = param_dest[p];
-                bool scratch = dreg == R10 || dreg == R11;
-                bool clash = false;
-                for (int i = 0; i < fn->param_count; i++)
-                    if (fn->param_info[i].is_field && scratch) clash = true;
-                for (int j = 0; j < param_skip_ir[p] && !clash; j++) {
-                    const IRInstr *ins = &fn->instrs[j];
-                    if (scratch && ir_is_call(ins->op)) clash = true;
-                    if (ins->dest.kind == OPER_TEMP &&
-                        temp_phys(ctx, ins->dest.temp_id) == dreg)
-                        clash = true;
-                }
-                if (clash) {
-                    param_skip[p] = false;
-                    param_skip_ir[p] = -1;
-                }
-            }
-        }
-
-        /* Pass 1: spill all register args (pointers or scalars) */
-        for (int i = 0; i < n; i++) {
-            if (param_skip[i]) continue;   /* optimised â€” no spill needed */
-            int off  = fn->param_info[i].offset;
-            int size = fn->param_info[i].size;
-            if (fn->param_info[i].is_field) {
-                /* Save the pointer (8 bytes) to the local slot.
-                 * The slot is field_size bytes wide, so 8 bytes is fine. */
-                emit_store_rbp64(cb, ctx->frame_size + off, win64_arg_regs[i]);
-            } else {
-                emit_store_rbp_sz(cb, ctx->frame_size + off, win64_arg_regs[i], size);
-            }
-        }
-
-        /* Pass 1b: emit direct reg-to-reg transfers for optimised params.
-         * This runs AFTER all non-optimised spills so we don't clobber
-         * any ABI registers before they are saved. */
-        for (int p = 0; p < n; p++) {
-            if (!param_skip[p]) continue;
-            int src = win64_arg_regs[p];
-            int dst = param_dest[p];
-            int sz  = param_src_size[p];
-            if (param_is_zx[p]) {
-                /* zero-extend */
-                switch (sz) {
-                case 1: /* movzx r32, r8  */
-                    emit_rex32(cb, dst, 0, src);
-                    cb_emit8(cb, 0x0F); cb_emit8(cb, 0xB6);
-                    cb_emit8(cb, modrm(3, dst, src));
-                    break;
-                case 2: /* movzx r32, r16 */
-                    emit_rex32(cb, dst, 0, src);
-                    cb_emit8(cb, 0x0F); cb_emit8(cb, 0xB7);
-                    cb_emit8(cb, modrm(3, dst, src));
-                    break;
-                case 4: /* mov r32, r32 â€” implicit zero-ext */
-                    emit_mov_reg_reg(cb, dst, src);
-                    break;
-                default: /* 8-byte: plain 64-bit mov */
-                    if (dst != src) emit_mov_reg_reg64(cb, dst, src);
-                    break;
-                }
-            } else {
-                /* sign-extend */
-                switch (sz) {
-                case 1: /* movsx r64, r8  */
-                    cb_emit8(cb, rex(1, dst, 0, src));
-                    cb_emit8(cb, 0x0F); cb_emit8(cb, 0xBE);
-                    cb_emit8(cb, modrm(3, dst, src));
-                    break;
-                case 2: /* movsx r64, r16 */
-                    cb_emit8(cb, rex(1, dst, 0, src));
-                    cb_emit8(cb, 0x0F); cb_emit8(cb, 0xBF);
-                    cb_emit8(cb, modrm(3, dst, src));
-                    break;
-                case 4: /* movsxd r64, r32 */
-                    cb_emit8(cb, rex(1, dst, 0, src));
-                    cb_emit8(cb, 0x63);
-                    cb_emit8(cb, modrm(3, dst, src));
-                    break;
-                default: /* 8-byte: plain 64-bit mov */
-                    if (dst != src) emit_mov_reg_reg64(cb, dst, src);
-                    break;
-                }
-            }
-        }
-
-        /* Pass 2: for field params, memcpy from saved pointer to slot.
-         * The pointer is at [rbp + off], and we overwrite the same
-         * slot with the actual struct data. */
-        for (int i = 0; i < n; i++) {
-            if (!fn->param_info[i].is_field) continue;
-            int off = fn->param_info[i].offset;
-            int fsz = fn->param_info[i].field_size;
-            /* Load the saved pointer into RDX (src) */
-            emit_load_rbp64(cb, RDX, ctx->frame_size + off);
-            emit_lea_rbp(cb, RCX, ctx->frame_size + off);             /* dst */
-            emit_load_imm(cb, R8, fsz);             /* count */
-            /* Shadow space is pre-allocated in the frame */
-            emit_call_sym(ctx, RT_MEMCPY);
-        }
-
-        /* Args 5..N: caller placed them at [old_rsp + (i-4)*8 + 8].
-         * After callee-save PUSHes + SUB RSP, that is at
-         * [RSP + frame_size + callee_save_count*8 + 8 + (i-4)*8]. */
-        for (int i = 4; i < fn->param_count; i++) {
-            int caller_off = ctx->frame_size + ctx->callee_save_count * 8
-                           + 8 + (i - 4) * 8;
-            emit_load_rbp64(cb, RAX, caller_off);
-            int off  = fn->param_info[i].offset;
-            int size = fn->param_info[i].size;
-            if (fn->param_info[i].is_field) {
-                int fsz = fn->param_info[i].field_size;
-                emit_mov_reg_reg64(cb, RDX, RAX);     /* src ptr */
-                emit_lea_rbp(cb, RCX, ctx->frame_size + off);           /* dst */
-                emit_load_imm(cb, R8, fsz);           /* count */
-                /* Shadow space is pre-allocated in the frame */
-                emit_call_sym(ctx, RT_MEMCPY);
-            } else {
-                emit_store_rbp_sz(cb, ctx->frame_size + off, RAX, size);
-            }
-        }
-    }
-
-    /* Reset label table for this function */
-    for (int i = 0; i < ctx->label_cap; i++)
-        ctx->label_offsets[i] = -1;
-
-    /* Reserve a label ID for the shared epilogue (max label + 1) */
-    int max_lbl = -1;
-    {
-        for (int i = 0; i < fn->instr_count; i++)
-            if (fn->instrs[i].op == IR_LABEL && fn->instrs[i].dest.label_id > max_lbl)
-                max_lbl = fn->instrs[i].dest.label_id;
-        ctx->epilogue_label = max_lbl + 1;
-    }
-
-    /* â”€â”€ Identify loop header labels (back-edge targets) for alignment â”€â”€ */
-    int lbl_count = max_lbl + 2;  /* +1 for epilogue, +1 for size */
-    bool *loop_headers = (bool *)xcalloc((size_t)lbl_count, sizeof(bool));
-    {
-        bool *label_seen = (bool *)xcalloc((size_t)lbl_count, sizeof(bool));
-        for (int i = 0; i < fn->instr_count; i++) {
-            const IRInstr *ins = &fn->instrs[i];
-            if (ins->op == IR_LABEL)
-                label_seen[ins->dest.label_id] = true;
-            else if (ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ) {
-                int lbl = ins->dest.label_id;
-                if (lbl < lbl_count && label_seen[lbl])
-                    loop_headers[lbl] = true;
-            }
-        }
-        free(label_seen);
-    }
-
-    /* â”€â”€ Instruction loop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    src_flush();  /* start with clean spill-reload cache */
-    for (int i = 0; i < fn->instr_count; ) {
-        /* Skip IR instructions already handled by pre-prologue shrink-wrap */
-        if (sw_skip_start >= 0 && i >= sw_skip_start && i < sw_skip_end) {
-            i++;
-            continue;
-        }
-        /* Skip LOAD_VARs replaced by param-spill elimination */
-        if (param_skip_ir[0] == i || param_skip_ir[1] == i ||
-            param_skip_ir[2] == i || param_skip_ir[3] == i) {
-            i++;
-            continue;
-        }
-        /* Align loop header labels to 16-byte boundary (DSB optimization, O2+ only) */
-        if (ctx->opt_level >= 2 && fn->instrs[i].op == IR_LABEL && loop_headers[fn->instrs[i].dest.label_id]) {
-            while (cb_pos(cb) & 15)
-                cb_emit8(cb, 0x90);  /* NOP padding */
-        }
-        i += gen_instr(ctx, fn, i);
-    }
-    free(loop_headers);
-
-    /* â”€â”€ Shared epilogue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    set_label(ctx, ctx->epilogue_label, cb_pos(cb));
-    emit_epilogue(ctx);
-
-    /* â”€â”€ Shrink-wrap fast return â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-    if (sw_patch >= 0) {
-        uint32_t fast_ret_pos = cb_pos(cb);
-        if (sw_has_retval)
-            emit_load_imm(cb, RAX, sw_retval);
-        /* Tear down RSP-relative frame (same as epilogue) */
-        if (ctx->frame_size > 0)
-            emit_add_rsp_imm32(cb, ctx->frame_size);
-        for (int i = ctx->callee_save_count - 1; i >= 0; i--)
-            emit_pop(cb, ctx->callee_save_regs[i]);
-        emit_ret(cb);
-        /* Patch the Jcc rel32 to point here */
-        cb_patch32(&ctx->code, sw_patch,
-                   (uint32_t)(fast_ret_pos - (sw_patch + 4)));
-    }
-
-    xf->text_size = cb_pos(cb) - xf->text_offset;
-
-    /* Resolve label relocs for THIS function while labels are still valid */
-    resolve_label_relocs(ctx);
+    X64Func *xf = &ctx->funcs[ctx->func_count++];
+    xf->name        = fn->name;
+    xf->text_offset = start;
+    xf->text_size   = ctx->code.len - start;
+    xf->stack_size  = g.frame_size;
 }
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * Label relocation resolution (second pass within .text)
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ═════════════════════════════════════════════════════════════
+ * Calls between functions
+ * ═════════════════════════════════════════════════════════════ */
 
-static void resolve_label_relocs(X64Ctx *ctx)
+static uint32_t hash_name(const char *s)
 {
+    uint32_t h = 2166136261u;
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
+
+/* Fill in the calls of functions in this program and keep the relocations
+ * for runtime helpers and strings, which the PE and ELF writers handle. */
+static void resolve_calls(X64Ctx *ctx)
+{
+    int size = 16;
+    while (size < ctx->func_count * 2) size *= 2;
+    int *table = (int *)xcalloc((size_t)size, sizeof(int));  /* index + 1 */
+    for (int i = 0; i < ctx->func_count; i++) {
+        uint32_t h = hash_name(ctx->funcs[i].name);
+        while (table[h & (uint32_t)(size - 1)]) h++;
+        table[h & (uint32_t)(size - 1)] = i + 1;
+    }
+
+    int kept = 0;
     for (int i = 0; i < ctx->reloc_count; i++) {
         Reloc *r = &ctx->relocs[i];
-        if (r->target_sym != NULL) continue; /* function reloc, not label */
-        if (r->kind != RELOC_REL32) continue;
-
-        int target = get_label(ctx, r->target_label);
-        if (target < 0) {
-            x64_error("unresolved label %d", r->target_label);
+        const X64Func *target = NULL;
+        if (r->kind == RELOC_REL32) {
+            uint32_t h = hash_name(r->target_sym);
+            for (int f; (f = table[h & (uint32_t)(size - 1)]) && !target; h++)
+                if (strcmp(ctx->funcs[f - 1].name, r->target_sym) == 0)
+                    target = &ctx->funcs[f - 1];
         }
-        int from = r->offset + 4; /* rel32 is measured from end of imm */
-        int rel = target - from + r->addend;
-        cb_patch32(&ctx->code, r->offset, (uint32_t)rel);
-
-        /* Mark as resolved by clearing target_sym / setting a sentinel */
-        r->kind = (RelocKind)-1; /* resolved */
+        if (target)
+            code_patch32(&ctx->code, r->offset,
+                         (uint32_t)(target->text_offset - (r->offset + 4)));
+        else
+            ctx->relocs[kept++] = *r;
     }
+    ctx->reloc_count = kept;
+    free(table);
 }
 
-/* Remove resolved (label) relocs, keep only function/string relocs. */
-static void compact_relocs(X64Ctx *ctx)
-{
-    int w = 0;
-    for (int i = 0; i < ctx->reloc_count; i++) {
-        if ((int)ctx->relocs[i].kind >= 0) {
-            if (w != i) ctx->relocs[w] = ctx->relocs[i];
-            w++;
-        }
-    }
-    ctx->reloc_count = w;
-}
-
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
- * Resolve function call relocations (intra-module)
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-static int find_func_offset(const X64Ctx *ctx, const char *name)
-{
-    for (int i = 0; i < ctx->func_count; i++)
-        if (strcmp(ctx->funcs[i].name, name) == 0)
-            return ctx->funcs[i].text_offset;
-    return -1; /* external / runtime â€“ leave for PE/ELF linker */
-}
-
-static void resolve_func_relocs(X64Ctx *ctx)
-{
-    for (int i = 0; i < ctx->reloc_count; i++) {
-        Reloc *r = &ctx->relocs[i];
-        if (r->target_sym == NULL) continue;
-        if (r->kind != RELOC_REL32) continue;
-
-        int target = find_func_offset(ctx, r->target_sym);
-        if (target < 0) continue;  /* external â€“ keep for linker */
-
-        int from = r->offset + 4;
-        int rel = target - from + r->addend;
-        cb_patch32(&ctx->code, r->offset, (uint32_t)rel);
-        r->kind = (RelocKind)-1; /* resolved */
-    }
-    compact_relocs(ctx);
-}
-
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+/* ═════════════════════════════════════════════════════════════
  * Public API
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+ * ═════════════════════════════════════════════════════════════ */
+
+static int rdata_add_string(X64Ctx *ctx, const char *s)
+{
+    int size = (int)strlen(s) + 1;
+    while (ctx->rdata_len + size > ctx->rdata_cap) {
+        ctx->rdata_cap *= 2;
+        ctx->rdata = (uint8_t *)xrealloc(ctx->rdata, (size_t)ctx->rdata_cap);
+    }
+    int offset = ctx->rdata_len;
+    memcpy(&ctx->rdata[offset], s, (size_t)size);
+    ctx->rdata_len += size;
+    return offset;
+}
 
 void x64_codegen(X64Ctx *ctx, const IRProgram *ir, Arena *arena)
 {
-    int saved_opt = ctx->opt_level;
+    int opt_level = ctx->opt_level;
     memset(ctx, 0, sizeof(*ctx));
-    ctx->opt_level = saved_opt;
-    ctx->ir    = ir;
-    ctx->arena = arena;
+    ctx->opt_level = opt_level;
+    ctx->ir        = ir;
+    ctx->arena     = arena;
+    code_init(&ctx->code);
+    ctx->rdata_cap = 1024;
+    ctx->rdata     = (uint8_t *)xmalloc((size_t)ctx->rdata_cap);
 
-    cb_init(&ctx->code);
-    rdata_init(ctx);
-
-    /* Prepare label table */
-    ctx->label_cap     = 256;
-    ctx->label_offsets = (int *)xmalloc(ctx->label_cap * sizeof(int));
-    for (int i = 0; i < ctx->label_cap; i++)
-        ctx->label_offsets[i] = -1;
-
-    /* Build string table in .rdata */
     ctx->string_count = ir->str_count;
-    ctx->strings = (X64String *)xmalloc(ir->str_count * sizeof(X64String));
+    ctx->strings = (X64String *)xmalloc((size_t)(ir->str_count + 1) *
+                                        sizeof(X64String));
     for (int i = 0; i < ir->str_count; i++) {
         ctx->strings[i].data = ir->strings[i];
         ctx->strings[i].rdata_offset = rdata_add_string(ctx, ir->strings[i]);
     }
 
-    /* Generate code for all user-defined functions */
-    for (int i = 0; i < ir->func_count; i++) {
+    for (int i = 0; i < ir->func_count; i++)
         gen_function(ctx, &ir->funcs[i]);
-    }
-
-    /* Generate code for top-level statements (entry point) */
     if (ir->top_level.name != NULL)
         gen_function(ctx, &ir->top_level);
-
-    /* Resolve intra-module jumps are now done per-function in gen_function */
-    compact_relocs(ctx);
-
-    /* Resolve intra-module function calls */
-    resolve_func_relocs(ctx);
+    resolve_calls(ctx);
 }
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+/* ═════════════════════════════════════════════════════════════
  * Debug dump
- * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+ * ═════════════════════════════════════════════════════════════ */
 
 void x64_dump(const X64Ctx *ctx, FILE *out)
 {

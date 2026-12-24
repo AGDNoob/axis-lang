@@ -25,13 +25,6 @@
 #include <sys/stat.h>
 #endif
 
-/* x86-64 register indices (matching x64.c) */
-enum {
-    RAX = 0, RCX = 1, RDX = 2, RBX = 3,
-    RSP = 4, RBP = 5, RSI = 6, RDI = 7,
-    R8  = 8, R9  = 9, R10 = 10, R11_ = 11
-};
-
 /* Linux syscall numbers */
 #define SYS_READ   0
 #define SYS_WRITE  1

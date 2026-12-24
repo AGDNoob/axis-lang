@@ -2,7 +2,7 @@
  * axis_opt.h – Flat-IR optimization passes for the AXIS compiler.
  *
  * These complement the SSA-level passes declared in axis_ssa.h.
- * opt_dce and opt_regalloc always run, everything else from -O1 on.
+ * opt_dce always runs, everything else from -O1 on.
  */
 #ifndef AXIS_OPT_H
 #define AXIS_OPT_H
@@ -201,33 +201,6 @@ void opt_simplify_cfg(IRProgram *ir);
  * For ADD, MUL, AND, OR, XOR.
  */
 void opt_reassociate(IRProgram *ir);
-
-/* ═════════════════════════════════════════════════════════════
- * Register Allocation – Linear Scan
- * ═════════════════════════════════════════════════════════════ */
-
-/* Physical register or spill sentinel */
-#define REG_SPILLED (-1)
-
-/*
- * Per-temp allocation result: either a physical register id
- * (RAX=0 .. R15=15) or REG_SPILLED (-1) meaning it lives on the stack.
- */
-typedef struct {
-    int *temp_reg;       /* array[temp_count]: physical reg or REG_SPILLED */
-    int  temp_count;
-    bool callee_used[16]; /* which callee-saved regs are actually used */
-} RegAlloc;
-
-/*
- * opt_regalloc – Perform linear-scan register allocation for a function.
- *
- * Allocates from the callee-saved pool (RBX, RSI, RDI, R12–R15) first,
- * then caller-saved scratch (R10, R11).  Temps that don't fit are spilled.
- *
- * The caller must free ra->temp_reg when done (or use the arena).
- */
-void opt_regalloc(RegAlloc *ra, const IRFunc *fn, Arena *arena);
 
 /* ── New GCC -O1 equivalent passes ────────────────────────── */
 void opt_fwdprop(IRProgram *ir);

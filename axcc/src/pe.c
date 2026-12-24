@@ -14,11 +14,6 @@
 #include "axis_rt.h"
 #include <string.h>
 
-/* x86-64 register indices (matching x64.c) */
-enum {
-    RAX = 0, RCX = 1, RDX = 2, R11 = 11
-};
-
 /* ═════════════════════════════════════════════════════════════
  * PE structure definitions (minimal subset)
  * ═════════════════════════════════════════════════════════════ */
