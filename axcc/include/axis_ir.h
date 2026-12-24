@@ -205,6 +205,31 @@ static inline bool ir_reads_dest(IROpcode op)
            op == IR_STORE_IND || op == IR_CMOV;
 }
 
+/* Does the instruction give temp t a new value? */
+static inline bool ir_defines(const IRInstr *ins, int t)
+{
+    return ins->dest.kind == OPER_TEMP && ins->dest.temp_id == t &&
+           (!ir_reads_dest(ins->op) || ins->op == IR_CMOV);
+}
+
+/* Does the instruction read temp t? */
+static inline bool ir_uses(const IRInstr *ins, int t)
+{
+    return (ins->src1.kind == OPER_TEMP && ins->src1.temp_id == t) ||
+           (ins->src2.kind == OPER_TEMP && ins->src2.temp_id == t) ||
+           (ins->dest.kind == OPER_TEMP && ins->dest.temp_id == t &&
+            ir_reads_dest(ins->op));
+}
+
+/* Could the instruction stop the program?  Such a division must neither be
+ * removed nor run where the source would not have run it. */
+static inline bool ir_can_trap(const IRInstr *ins)
+{
+    return (ins->op == IR_DIV || ins->op == IR_MOD) &&
+           !(ins->src2.kind == OPER_IMM && ins->src2.imm != 0 &&
+             ins->src2.imm != -1);
+}
+
 /* Constant evaluation (irfold.c) — matches the generated code exactly */
 
 /* Canonical immediate for a value of the given type (see irfold.c) */
@@ -216,5 +241,7 @@ bool      ir_fold_binary(IROpcode op, int64_t a, int64_t b, int size,
                          bool is_unsigned, int64_t *out);
 bool      ir_fold_unary(IROpcode op, int64_t v, int from_size, int size,
                         int64_t *out);
+/* Evaluate ins for the operand values a and b (b is ignored by unary ops) */
+bool      ir_fold_instr(const IRInstr *ins, int64_t a, int64_t b, int64_t *out);
 
 #endif /* AXIS_IR_H */

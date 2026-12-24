@@ -99,3 +99,16 @@ bool ir_fold_unary(IROpcode op, int64_t v, int from_size, int size, int64_t *out
         return false;
     }
 }
+
+bool ir_fold_instr(const IRInstr *ins, int64_t a, int64_t b, int64_t *out)
+{
+    if (ins->src2.kind == OPER_NONE) {
+        bool extends = ins->op == IR_SEXT || ins->op == IR_ZEXT;
+        return ir_fold_unary(ins->op, a, extends ? ins->extra : ins->src1.size,
+                             ins->dest.size, out);
+    }
+    /* Comparisons work on the width of their operands */
+    bool is_cmp = ins->op >= IR_CMP_EQ && ins->op <= IR_CMP_GE;
+    return ir_fold_binary(ins->op, a, b, is_cmp ? ins->src1.size : ins->dest.size,
+                          ins->extra != 0, out);
+}
