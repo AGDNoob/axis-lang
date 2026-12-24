@@ -14,8 +14,9 @@ Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimi
 ### Added
 
 - `alias` for a second name of the same variable: `y: i32 = alias x`. Works with arrays and field instances too
+- `const` in front of field types (`const Player: field:`), enum types and single members. This was announced for v1.3.0, but was a syntax error
 - Warning if a number does not fit into the type of its variable
-- 157 tests that check output and error messages, next to the 300 that check the exit code
+- 170 tests that check output and error messages, next to the 300 that check the exit code
 - CI builds and runs all tests on Windows, and runs them on Linux with sanitizers
 
 ### Changed
@@ -24,7 +25,9 @@ Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimi
 - `const c: i32 = x` is allowed if `x` is mutable, because `c` is a copy
 - `input()` reads one whole line. Text with spaces is no longer cut off at the first space, and `12abc` is not accepted as a number
 - `-O1`, `-O2` and `-Os` run the same passes at the moment, `-O3` inlines more
+- `axis check` always checks types too. Before, it only did so with `--unused`, `--dead` or `--all`, and said OK to programs that did not compile
 - Script mode and compile mode share one IR generator
+- `main()` cannot have parameters, and `range()` cannot have the step 0
 - Cached scripts have the compiler version in their name, so an update never runs programs built by an older version
 - The compiler is much faster for large functions (100 loops in one function: 6.6 s before, 0.03 s now)
 
@@ -40,12 +43,15 @@ Bug fix release. Programs built by v1.3.0 crashed on Windows, and several optimi
 - **Windows**: functions with large local arrays crashed
 - **Windows**: the division by zero message goes to stderr, as on Linux
 - **Linux**: string concatenation crashed
+- **Scripts**: a function called `main` ran instead of the script, and a script with nothing but functions ran the last one
+- **Exit code**: `main()` without a return type ended with a random exit code, now with 0
 - **Types**: unsigned values were compared, divided, shifted and printed as signed ones; `i8`, `i16`, `u8` and `u16` did not wrap; numbers beyond 32 bits were cut off
 - **Types**: default values of fields were ignored, and programs with enums crashed at `-O1` and above
 - **Optimizer**: wrong results in constant folding and propagation, value numbering, loop-invariant code motion, load and store elimination, copy propagation, if-conversion, range analysis and loop inversion
 - **Optimizer**: division by some constants, such as 7, was wrong for large values
 - **Optimizer**: a division by zero could be removed instead of being reported
 - **Code generator**: values in registers were lost during calls and string operations, and with more values than registers
+- **Compiler**: no longer crashes after the error message if the output file cannot be written, or if `axis build` is used on a script
 - **Compiler**: no longer hangs on functions that only call each other, and no longer crashes on tail calls in large functions
 - **Build**: files are rebuilt when a header changes
 - **Build**: the prebuilt Linux compiler `axcc/axis` crashed on start, because git changed its line endings
