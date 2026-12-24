@@ -9,15 +9,15 @@ const CONTEXTUAL = new Map<string, { before: RegExp; after: RegExp }>([
         before: /=\s*$/,
         after: /^\s+(?!(?:and|or|as)\b)[A-Za-z_]/,
     }],
-    // import file
+    // import file.axis
     ['import', {
         before: /^\s*$/,
         after: /^\s+(?!(?:and|or|as)\b)(?:\.\.\/|[A-Za-z_])/,
     }],
-    // import name from file
+    // import name from file.axis
     ['from', {
         before: /^\s*import\s+\w[\w\s,]*\s$/,
-        after: /^\s+(?:\.\.\/)*[A-Za-z_][\w/]*\s*(?:$|\/\/|#)/,
+        after: /^\s+(?:\.\.\/)*[A-Za-z_][\w/.]*\s*(?:$|\/\/|#)/,
     }],
     // export func, export const Name: enum, export Name: field
     ['export', {

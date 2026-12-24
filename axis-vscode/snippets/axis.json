@@ -6,12 +6,12 @@
   },
   "Import File": {
     "prefix": "import",
-    "body": ["import ${1:file}"],
+    "body": ["import ${1:file}.axis"],
     "description": "Import a file, used as file.name"
   },
   "Import Names": {
     "prefix": "importn",
-    "body": ["import ${2:name} from ${1:file}"],
+    "body": ["import ${2:name} from ${1:file}.axis"],
     "description": "Import single names from a file"
   },
   "Export Function": {

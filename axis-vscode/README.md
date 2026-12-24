@@ -14,7 +14,7 @@ Syntax highlighting, snippets, IntelliSense and a built-in linter for the
 - **Labels** — `@label` on loops, plus `stop @label` / `skip @label`
 - **Type definitions** — `field`, `enum` with type name + underlying type coloring
 - **Modifiers** — `update`, `copy`, `const`, and `alias` in `y: i32 = alias x`
-- **Imports** — `import geometry`, `import Vec2 as V from shapes/circle`, `export` in front of `func`, `field` and `enum`
+- **Imports** — `import geometry.axis`, `import Vec2 as V from shapes/circle.axis`, `export` in front of `func`, `field` and `enum`
 - **Names from other files** — `geometry.length2(v)`, `geometry.Vec2`, `geometry.Axis.X`
 - **Cast operator** — `as` (e.g. `x as i64`)
 - **Logical operators** — `and`, `or`, `not`

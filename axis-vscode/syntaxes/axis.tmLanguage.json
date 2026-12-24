@@ -81,7 +81,7 @@
     "import-declaration": {
       "patterns": [
         {
-          "comment": "import path/to/file, import a, b as c from file — only a keyword in front of a name at the start of a line, a variable may also be called import",
+          "comment": "import path/to/file.axis, import a, b as c from file.axis — only a keyword in front of a name at the start of a line, a variable may also be called import",
           "begin": "^\\s*(import)\\s+(?!(?:and|or|as)\\b)(?=\\.\\./|[a-zA-Z_])",
           "beginCaptures": {
             "1": { "name": "keyword.control.import.axis" }
@@ -91,7 +91,7 @@
             { "include": "#comments" },
             {
               "comment": "from — the last one in the line, a file or a name may also be called from",
-              "begin": "\\b(from)\\s+(?=(?:\\.\\./)*[a-zA-Z_][a-zA-Z0-9_/]*\\s*(?:$|//|#))",
+              "begin": "\\b(from)\\s+(?=(?:\\.\\./)*[a-zA-Z_][a-zA-Z0-9_/.]*\\s*(?:$|//|#))",
               "beginCaptures": {
                 "1": { "name": "keyword.control.import.axis" }
               },
@@ -134,7 +134,7 @@
         },
         {
           "name": "entity.name.namespace.axis",
-          "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
+          "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b(?:\\.axis\\b)?"
         }
       ]
     },

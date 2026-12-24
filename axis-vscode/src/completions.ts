@@ -45,6 +45,12 @@ const KEYWORDS: CompletionSpec[] = [
     { label: 'compile', kind: vscode.CompletionItemKind.Value, detail: 'mode: compile' },
 ];
 
+const FILE_ENDING: CompletionSpec = {
+    label: 'axis',
+    kind: vscode.CompletionItemKind.File,
+    detail: 'ending of the imported file',
+};
+
 const TYPES: CompletionSpec[] = (
     ['i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'bool', 'str', 'ptr', 'void']
 ).map(t => ({
@@ -139,6 +145,11 @@ export function registerCompletions(context: vscode.ExtensionContext): void {
             const quoteCount = (linePrefix.match(/"/g) ?? []).length;
             if (quoteCount % 2 === 1) {
                 return [];
+            }
+
+            // import geometry.axis: nothing else can follow the dot
+            if (/^\s*import\s.*\w\.\w*$/.test(linePrefix)) {
+                return [toItem(FILE_ENDING)];
             }
 
             const items: vscode.CompletionItem[] = [];

@@ -7,9 +7,9 @@ import * as path from 'path';
 // Strip ANSI colour codes from compiler output.
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
-// "import path/to/file" and "import a, b as c from path/to/file".
+// "import path/to/file.axis" and "import a, b as c from path/to/file.axis".
 const IMPORT_RE =
-    /^(\s*import\s+(?:\w[\w\s,]*\sfrom\s+)?)((?:\.\.\/)*[A-Za-z_]\w*(?:\/[A-Za-z_]\w*)*)/;
+    /^(\s*import\s+(?:\w[\w\s,]*\sfrom\s+)?)((?:\.\.\/)*[A-Za-z_]\w*(?:\/[A-Za-z_]\w*)*\.axis)\b/;
 
 interface CompilerInvocation {
     command: string;
@@ -407,7 +407,7 @@ function findImports(doc: vscode.TextDocument): ImportLine[] {
         if (m) {
             const start = m[1].length;
             imports.push({
-                file: path.join(folder, m[2] + '.axis'),
+                file: path.join(folder, m[2]),
                 range: new vscode.Range(i, start, i, start + m[2].length),
             });
         }

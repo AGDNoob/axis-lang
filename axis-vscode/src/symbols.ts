@@ -167,12 +167,12 @@ export const KEYWORD_DOCS: Record<string, string> = {
         'declaration.\n\n```axis\ny: i32 = alias x\n```',
     import: 'Use the exported functions, fields and enums of another file. Imports ' +
         'stand at the top of the file, paths are relative to the folder of the file ' +
-        'and written without `.axis`.\n\n' +
-        '```axis\nimport geometry                  // used as geometry.name\n' +
-        'import ../common/text as t       // used as t.name\n' +
-        'import Vec2, area from geometry  // only these names, used as they are\n```',
+        'and end with `.axis`.\n\n' +
+        '```axis\nimport geometry.axis                  // used as geometry.name\n' +
+        'import ../common/text.axis as t       // used as t.name\n' +
+        'import Vec2, area from geometry.axis  // only these names, used as they are\n```',
     from: 'The file that the imported names come from.\n\n' +
-        '```axis\nimport Vec2, area from geometry\n```',
+        '```axis\nimport Vec2, area from geometry.axis\n```',
     export: 'Let other files import this function, field or enum. Everything else is ' +
         'private to its file.\n\n' +
         '```axis\nexport func area(w: i32, h: i32) -> i32:\n    return w * h\n```',
