@@ -674,26 +674,30 @@ static void sink_func(IRFunc *fn)
         for (int i = 0; i < fn->instr_count; i++) {
             IRInstr *ins = &fn->instrs[i];
             if (ins->op == IR_NOP) continue;
-            if (!is_pure_op(ins->op)) continue;
+            if (!is_pure_op(ins->op) || ins->op == IR_CMOV) continue;
+            if (ir_can_trap(ins)) continue;
             if (ins->dest.kind != OPER_TEMP) continue;
 
             int tid = ins->dest.temp_id;
             if (use_cnt[tid] != 1) continue;
             int up = use_pos[tid];
+            /* The arguments of a call must stay together */
+            while (up > 0 && (fn->instrs[up].op == IR_ARG ||
+                              fn->instrs[up].op == IR_CALL) &&
+                   fn->instrs[up - 1].op == IR_ARG)
+                up--;
             if (up <= i + 1) continue; /* already adjacent or no use */
 
             /* Collect label IDs in (def, use). */
             int lbl_ids[64];
             int lbl_cnt = 0;
-            bool has_label = false;
             for (int j = i + 1; j < up; j++) {
-                if (fn->instrs[j].op == IR_LABEL) {
-                    has_label = true;
-                    if (lbl_cnt < 64)
-                        lbl_ids[lbl_cnt++] = fn->instrs[j].dest.label_id;
-                }
+                if (fn->instrs[j].op != IR_LABEL) continue;
+                if (lbl_cnt < 64) lbl_ids[lbl_cnt] = fn->instrs[j].dest.label_id;
+                lbl_cnt++;
             }
-            if (!has_label) continue; /* same BB — nothing to sink */
+            if (lbl_cnt == 0) continue; /* same BB — nothing to sink */
+            if (lbl_cnt > 64) continue; /* too many to check */
 
             /* Safety: if ANY jump in the function targets one of
              * those labels from outside [def+1, use-1], the sink
