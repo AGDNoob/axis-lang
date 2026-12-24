@@ -17,6 +17,7 @@
  */
 
 #include "axis_elf.h"
+#include "axis_rt.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -126,7 +127,6 @@ static void sb_free(StubBuf *sb)
 typedef struct {
     int true_off;       /* offset within .data of "true\0"   */
     int false_off;      /* offset within .data of "false\0"  */
-    int buf_off;        /* offset within .data of 256B input buffer */
     int flag_off;       /* offset within .data of read_failed flag  */    int div_zero_off;    /* offset within .data of div-by-zero msg  */
     int div_zero_len;    /* length of div-by-zero message (no NUL)  */    int total;          /* total .data size including additions     */
 } RtData;
@@ -136,7 +136,6 @@ static void init_rt_data(RtData *rt, int rdata_len)
     int off = rdata_len;
     rt->true_off  = off; off += 5;    /* "true\0"  */
     rt->false_off = off; off += 6;    /* "false\0" */
-    rt->buf_off   = off; off += 256;  /* input buffer */
     rt->flag_off  = off; off += 1;    /* read_failed flag */
     rt->div_zero_off = off;
     rt->div_zero_len = 32;
@@ -150,6 +149,7 @@ static void init_rt_data(RtData *rt, int rdata_len)
 
 typedef struct {
     int write_i64_off;
+    int write_u64_off;
     int write_str_off;
     int write_bool_off;
     int write_char_off;
@@ -186,19 +186,30 @@ static void sb_emit_lea_rip(StubBuf *sb, int reg,
     sb_emit32(sb, (uint32_t)disp);
 }
 
-/* MOV byte [rip + disp32], imm8  →  7 bytes */
-static void sb_emit_mov_rip_byte(StubBuf *sb, uint8_t val,
+/* MOV byte [rip + disp32], dl  —  6 bytes */
+static void sb_emit_store_dl_rip(StubBuf *sb,
                                  uint64_t data_va, int data_off,
                                  uint64_t text_va, int stub_text_off)
 {
     uint64_t rip = text_va + (uint64_t)stub_text_off
-                 + (uint64_t)sb->len + 7;
+                 + (uint64_t)sb->len + 6;
     int32_t disp = (int32_t)((int64_t)(data_va + (uint64_t)data_off)
                            - (int64_t)rip);
-    sb_emit8(sb, 0xC6);          /* MOV r/m8, imm8 */
-    sb_emit8(sb, 0x05);          /* modrm: [rip+disp32] */
+    sb_emit8(sb, 0x88);
+    sb_emit8(sb, 0x15);          /* modrm: dl, [rip+disp32] */
     sb_emit32(sb, (uint32_t)disp);
-    sb_emit8(sb, val);
+}
+
+static void sb_emit_bytes(StubBuf *sb, const uint8_t *code, size_t n)
+{
+    for (size_t i = 0; i < n; i++) sb_emit8(sb, code[i]);
+}
+
+/* CALL rel32 to an earlier position in the stub buffer */
+static void sb_emit_call_stub(StubBuf *sb, int target)
+{
+    sb_emit8(sb, 0xE8);
+    sb_emit32(sb, (uint32_t)(target - (sb->len + 4)));
 }
 
 /* MOVZX eax, byte [rip + disp32]  →  7 bytes */
@@ -251,10 +262,12 @@ static StubOffsets gen_stubs(StubBuf *sb,
     int base = user_code_len;
 
     /* ────────────────────────────────────────────────────────
-     * __axis_write_i64(value in RCX)
+     * __axis_write_i64 / __axis_write_u64(value in RCX)
      * Convert int64 to decimal string on stack, write to stdout.
      * ──────────────────────────────────────────────────────── */
-    so.write_i64_off = base + sb->len;
+    for (int is_signed = 1; is_signed >= 0; is_signed--) {
+    if (is_signed) so.write_i64_off = base + sb->len;
+    else           so.write_u64_off = base + sb->len;
 
     sb_emit8(sb, 0x56);                                       /* push rsi (callee-save) */
     sb_emit8(sb, 0x57);                                       /* push rdi (callee-save) */
@@ -264,11 +277,13 @@ static StubOffsets gen_stubs(StubBuf *sb,
 
     sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC8); /* mov rax, rcx   */
     sb_emit8(sb, 0x45); sb_emit8(sb, 0x31); sb_emit8(sb, 0xC0); /* xor r8d, r8d   */
-    sb_emit8(sb, 0x48); sb_emit8(sb, 0x85); sb_emit8(sb, 0xC0); /* test rax, rax  */
-    sb_emit8(sb, 0x79); sb_emit8(sb, 0x09);                     /* jns .pos (+9)  */
-    sb_emit8(sb, 0x48); sb_emit8(sb, 0xF7); sb_emit8(sb, 0xD8); /* neg rax        */
-    sb_emit8(sb, 0x41); sb_emit8(sb, 0xB8);                     /* mov r8d, 1     */
-    sb_emit32(sb, 1);
+    if (is_signed) {
+        sb_emit8(sb, 0x48); sb_emit8(sb, 0x85); sb_emit8(sb, 0xC0); /* test rax, rax  */
+        sb_emit8(sb, 0x79); sb_emit8(sb, 0x09);                     /* jns .pos (+9)  */
+        sb_emit8(sb, 0x48); sb_emit8(sb, 0xF7); sb_emit8(sb, 0xD8); /* neg rax        */
+        sb_emit8(sb, 0x41); sb_emit8(sb, 0xB8);                     /* mov r8d, 1     */
+        sb_emit32(sb, 1);
+    }
     /* .pos: */
     sb_emit8(sb, 0x4C); sb_emit8(sb, 0x8D); sb_emit8(sb, 0x5D); /* lea r11,[rbp+0]*/
     sb_emit8(sb, 0x00);
@@ -305,6 +320,7 @@ static StubOffsets gen_stubs(StubBuf *sb,
     sb_emit8(sb, 0x5F);                                       /* pop rdi  (callee-restore) */
     sb_emit8(sb, 0x5E);                                       /* pop rsi  (callee-restore) */
     sb_emit_ret(sb);
+    }
 
     /* ────────────────────────────────────────────────────────
      * __axis_write_str(pointer in RCX)
@@ -417,146 +433,32 @@ static StubOffsets gen_stubs(StubBuf *sb,
     sb_emit8(sb, 0x5E);                                       /* pop rsi  (callee-restore) */
     sb_emit_ret(sb);
 
-    /* ────────────────────────────────────────────────────────
-     * __axis_read_i64()
-     * Read line from stdin, parse decimal integer, return in RAX.
-     * Sets read_failed flag on error.
-     * ──────────────────────────────────────────────────────── */
+    /* __axis_read_line: a line of text in memory of its own -> RAX */
+    int linux_read_line = sb->len;
+    sb_emit_bytes(sb, RT_LINUX_READ_LINE, sizeof(RT_LINUX_READ_LINE));
+    int read_line = sb->len;
+    so.read_line_off = base + read_line;
+    sb_emit_call_stub(sb, linux_read_line);
+    sb_emit_store_dl_rip(sb, data_va, rt->flag_off, text_va, base);
+    sb_emit_ret(sb);
+
+    /* __axis_read_i64: read a line, parse it and return its memory -> RAX */
+    int parse_i64 = sb->len;
+    sb_emit_bytes(sb, RT_PARSE_I64, sizeof(RT_PARSE_I64));
     so.read_i64_off = base + sb->len;
-
-    sb_emit8(sb, 0x56);                                       /* push rsi (callee-save) */
-    sb_emit8(sb, 0x57);                                       /* push rdi (callee-save) */
-    sb_emit_push_rbp(sb);
-    sb_emit_mov_rbp_rsp(sb);
-    sb_emit_sub_rsp(sb, 48);
-
-    /* read(0, rbp-32, 31) */
-    sb_emit8(sb, 0x31); sb_emit8(sb, 0xC0);                     /* xor eax, eax   */
-    sb_emit8(sb, 0x31); sb_emit8(sb, 0xFF);                     /* xor edi, edi   */
-    sb_emit8(sb, 0x48); sb_emit8(sb, 0x8D); sb_emit8(sb, 0x75); /* lea rsi,[rbp-32]*/
-    sb_emit8(sb, 0xE0);
-    sb_emit8(sb, 0xBA); sb_emit32(sb, 31);                      /* mov edx, 31    */
+    sb_emit8(sb, 0x53);                                          /* push rbx     */
+    sb_emit8(sb, 0x57);                                          /* push rdi     */
+    sb_emit_call_stub(sb, read_line);
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC7); /* mov rdi, rax */
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC1); /* mov rcx, rax */
+    sb_emit_call_stub(sb, parse_i64);
+    sb_emit_store_dl_rip(sb, data_va, rt->flag_off, text_va, base);
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC3); /* mov rbx, rax */
+    sb_emit8(sb, 0xB8); sb_emit32(sb, SYS_BRK);                 /* brk(line)    */
     sb_emit_syscall(sb);
-
-    /* test eax, eax; jle .error */
-    sb_emit8(sb, 0x85); sb_emit8(sb, 0xC0);                     /* test eax, eax  */
-    int jle_patch_ri = sb->len;
-    sb_emit8(sb, 0x7E); sb_emit8(sb, 0x00);                     /* jle .error (patch) */
-
-    /* Parse decimal: r10 = pointer, rax = result, r8d = neg flag */
-    sb_emit8(sb, 0x4C); sb_emit8(sb, 0x8D); sb_emit8(sb, 0x55); /* lea r10,[rbp-32]*/
-    sb_emit8(sb, 0xE0);
-    sb_emit8(sb, 0x31); sb_emit8(sb, 0xC0);                     /* xor eax, eax   */
-    sb_emit8(sb, 0x45); sb_emit8(sb, 0x31); sb_emit8(sb, 0xC0); /* xor r8d, r8d   */
-
-    /* Check for '-' */
-    sb_emit8(sb, 0x41); sb_emit8(sb, 0x0F); sb_emit8(sb, 0xB6); /* movzx ecx,[r10]*/
-    sb_emit8(sb, 0x0A);
-    sb_emit8(sb, 0x80); sb_emit8(sb, 0xF9); sb_emit8(sb, 0x2D); /* cmp cl, '-'    */
-    sb_emit8(sb, 0x75); sb_emit8(sb, 0x09);                     /* jne .digit (+9)*/
-    sb_emit8(sb, 0x41); sb_emit8(sb, 0xB8); sb_emit32(sb, 1);   /* mov r8d, 1     */
-    sb_emit8(sb, 0x49); sb_emit8(sb, 0xFF); sb_emit8(sb, 0xC2); /* inc r10        */
-
-    /* .digit: */
-    int digit_loop = sb->len;
-    sb_emit8(sb, 0x41); sb_emit8(sb, 0x0F); sb_emit8(sb, 0xB6); /* movzx ecx,[r10]*/
-    sb_emit8(sb, 0x0A);
-    sb_emit8(sb, 0x80); sb_emit8(sb, 0xE9); sb_emit8(sb, 0x30); /* sub cl, '0'    */
-    sb_emit8(sb, 0x80); sb_emit8(sb, 0xF9); sb_emit8(sb, 0x09); /* cmp cl, 9      */
-    /* ja .parse_done (skip imul+movzx+add+inc+jmp = 4+3+3+3+2 = 15) */
-    sb_emit8(sb, 0x77); sb_emit8(sb, 0x0F);
-    sb_emit8(sb, 0x48); sb_emit8(sb, 0x6B); sb_emit8(sb, 0xC0); /* imul rax,rax,10*/
-    sb_emit8(sb, 0x0A);
-    sb_emit8(sb, 0x0F); sb_emit8(sb, 0xB6); sb_emit8(sb, 0xC9); /* movzx ecx, cl  */
-    sb_emit8(sb, 0x48); sb_emit8(sb, 0x01); sb_emit8(sb, 0xC8); /* add rax, rcx   */
-    sb_emit8(sb, 0x49); sb_emit8(sb, 0xFF); sb_emit8(sb, 0xC2); /* inc r10        */
-    /* jmp .digit */
-    sb_emit8(sb, 0xEB);
-    sb_emit8(sb, (uint8_t)(digit_loop - (sb->len + 1)));
-
-    /* .parse_done: negate if needed */
-    sb_emit8(sb, 0x45); sb_emit8(sb, 0x85); sb_emit8(sb, 0xC0); /* test r8d, r8d  */
-    sb_emit8(sb, 0x74); sb_emit8(sb, 0x03);                     /* jz .ok (+3)    */
-    sb_emit8(sb, 0x48); sb_emit8(sb, 0xF7); sb_emit8(sb, 0xD8); /* neg rax        */
-
-    /* .ok: clear flag, return */
-    sb_emit_mov_rip_byte(sb, 0, data_va, rt->flag_off, text_va, base);
-    sb_emit_leave(sb);
-    sb_emit8(sb, 0x5F);                                       /* pop rdi  (callee-restore) */
-    sb_emit8(sb, 0x5E);                                       /* pop rsi  (callee-restore) */
-    sb_emit_ret(sb);
-
-    /* .error: set flag, return 0 */
-    sb->data[jle_patch_ri + 1] = (uint8_t)(sb->len - (jle_patch_ri + 2));
-    sb_emit8(sb, 0x31); sb_emit8(sb, 0xC0);                     /* xor eax, eax   */
-    sb_emit_mov_rip_byte(sb, 1, data_va, rt->flag_off, text_va, base);
-    sb_emit_leave(sb);
-    sb_emit8(sb, 0x5F);                                       /* pop rdi  (callee-restore) */
-    sb_emit8(sb, 0x5E);                                       /* pop rsi  (callee-restore) */
-    sb_emit_ret(sb);
-
-    /* ────────────────────────────────────────────────────────
-     * __axis_read_line()
-     * Read line from stdin into static buffer.
-     * Strips trailing newline, null-terminates.
-     * Returns pointer to buffer in RAX.
-     * ──────────────────────────────────────────────────────── */
-    so.read_line_off = base + sb->len;
-
-    sb_emit8(sb, 0x56);                                       /* push rsi (callee-save) */
-    sb_emit8(sb, 0x57);                                       /* push rdi (callee-save) */
-    sb_emit_push_rbp(sb);
-    sb_emit_mov_rbp_rsp(sb);
-
-    /* read(0, buf, 255) */
-    sb_emit8(sb, 0x31); sb_emit8(sb, 0xC0);                     /* xor eax, eax   */
-    sb_emit8(sb, 0x31); sb_emit8(sb, 0xFF);                     /* xor edi, edi   */
-    sb_emit_lea_rip(sb, RSI, data_va, rt->buf_off, text_va, base);
-    sb_emit8(sb, 0xBA); sb_emit32(sb, 255);                     /* mov edx, 255   */
-    sb_emit_syscall(sb);
-
-    sb_emit8(sb, 0x85); sb_emit8(sb, 0xC0);                     /* test eax, eax  */
-    int jle_patch_rl = sb->len;
-    sb_emit8(sb, 0x7E); sb_emit8(sb, 0x00);                     /* jle .error     */
-
-    /* Save byte count in r9d */
-    sb_emit8(sb, 0x41); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC1); /* mov r9d, eax   */
-
-    /* Scan for newline: rdi = buf, ecx = count */
-    sb_emit_lea_rip(sb, RDI, data_va, rt->buf_off, text_va, base);
-    sb_emit8(sb, 0x44); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC9); /* mov ecx, r9d   */
-
-    /* .scan: */
-    int scan_loop = sb->len;
-    sb_emit8(sb, 0x85); sb_emit8(sb, 0xC9);                     /* test ecx, ecx  */
-    sb_emit8(sb, 0x74); sb_emit8(sb, 0x0C);                     /* jz .done (+12) */
-    sb_emit8(sb, 0x80); sb_emit8(sb, 0x3F); sb_emit8(sb, 0x0A); /* cmp byte[rdi],\n */
-    sb_emit8(sb, 0x74); sb_emit8(sb, 0x07);                     /* je .done (+7)  */
-    sb_emit8(sb, 0x48); sb_emit8(sb, 0xFF); sb_emit8(sb, 0xC7); /* inc rdi        */
-    sb_emit8(sb, 0xFF); sb_emit8(sb, 0xC9);                     /* dec ecx        */
-    /* jmp .scan */
-    sb_emit8(sb, 0xEB);
-    sb_emit8(sb, (uint8_t)(scan_loop - (sb->len + 1)));
-
-    /* .done: null-terminate at rdi */
-    sb_emit8(sb, 0xC6); sb_emit8(sb, 0x07); sb_emit8(sb, 0x00); /* mov byte[rdi],0*/
-
-    /* Return buffer pointer in rax */
-    sb_emit_lea_rip(sb, RAX, data_va, rt->buf_off, text_va, base);
-    /* Clear flag */
-    sb_emit_mov_rip_byte(sb, 0, data_va, rt->flag_off, text_va, base);
-    sb_emit_leave(sb);
-    sb_emit8(sb, 0x5F);                                       /* pop rdi  (callee-restore) */
-    sb_emit8(sb, 0x5E);                                       /* pop rsi  (callee-restore) */
-    sb_emit_ret(sb);
-
-    /* .error: */
-    sb->data[jle_patch_rl + 1] = (uint8_t)(sb->len - (jle_patch_rl + 2));
-    sb_emit8(sb, 0x31); sb_emit8(sb, 0xC0);                     /* xor eax, eax   */
-    sb_emit_mov_rip_byte(sb, 1, data_va, rt->flag_off, text_va, base);
-    sb_emit_leave(sb);
-    sb_emit8(sb, 0x5F);                                       /* pop rdi  (callee-restore) */
-    sb_emit8(sb, 0x5E);                                       /* pop rsi  (callee-restore) */
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xD8); /* mov rax, rbx */
+    sb_emit8(sb, 0x5F);                                          /* pop rdi      */
+    sb_emit8(sb, 0x5B);                                          /* pop rbx      */
     sb_emit_ret(sb);
 
     /* ────────────────────────────────────────────────────────
@@ -817,6 +719,7 @@ static void patch_runtime_relocs(X64Ctx *x64_mut, const StubOffsets *so)
 
         int target = -1;
         if      (strcmp(r->target_sym, "__axis_write_i64") == 0)   target = so->write_i64_off;
+        else if (strcmp(r->target_sym, "__axis_write_u64") == 0)   target = so->write_u64_off;
         else if (strcmp(r->target_sym, "__axis_write_str") == 0)   target = so->write_str_off;
         else if (strcmp(r->target_sym, "__axis_write_bool") == 0)  target = so->write_bool_off;
         else if (strcmp(r->target_sym, "__axis_write_char") == 0)  target = so->write_char_off;
@@ -921,7 +824,7 @@ int elf_write(ELFCtx *ctx, const X64Ctx *x64)
     memcpy(data_buf + rt.true_off,  "true",  5);
     memcpy(data_buf + rt.false_off, "false", 6);
     memcpy(data_buf + rt.div_zero_off, "runtime error: division by zero\n", 33);
-    /* buffer and flag are already zero from calloc */
+    /* the flag is already zero from calloc */
 
     /* ── Entry point VA ──────────────────────────────────────── */
     uint64_t entry_va = text_va + (uint64_t)entry_stub_off;

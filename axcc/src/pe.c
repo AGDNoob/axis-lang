@@ -7,10 +7,11 @@
  *   .idata  – import directory (kernel32.dll, msvcrt.dll)
  *
  * The runtime stubs (__axis_write_i64, etc.) are small thunks that
- * call into msvcrt.dll's printf/scanf/putchar/getchar.
+ * call into msvcrt.dll's printf, putchar, getchar and friends.
  */
 
 #include "axis_pe.h"
+#include "axis_rt.h"
 #include <string.h>
 
 /* x86-64 register indices (matching x64.c) */
@@ -190,29 +191,27 @@ static uint32_t align_up(uint32_t v, uint32_t align)
  * These are appended to .text after the user code.
  *
  * Import functions we need:
- *   msvcrt.dll:  printf, scanf, putchar, getchar, _write
- *   kernel32.dll: ExitProcess, GetStdHandle, WriteConsoleA,
- *                 ReadConsoleA
- *
- * For simplicity we'll route through msvcrt's printf/scanf.
+ *   msvcrt.dll:  see import_names below
  * ═════════════════════════════════════════════════════════════ */
 
 /* Import function indices (for IAT lookup) */
 enum {
     IMP_PRINTF = 0,
-    IMP_SCANF,
+    IMP_WRITE,
     IMP_PUTCHAR,
     IMP_GETCHAR,
     IMP_EXIT,
     IMP_MALLOC,
+    IMP_REALLOC,
+    IMP_FREE,
     IMP_STRLEN,
     IMP_STRCMP,
     IMP_COUNT
 };
 
 static const char *import_names[IMP_COUNT] = {
-    "printf", "scanf", "putchar", "getchar", "exit",
-    "malloc", "strlen", "strcmp"
+    "printf", "_write", "putchar", "getchar", "exit",
+    "malloc", "realloc", "free", "strlen", "strcmp"
 };
 
 /* We'll store the IAT entry offsets (RVA) for each import.
@@ -326,7 +325,7 @@ static void idata_patch64(IdataBuilder *ib, int off, uint64_t v)
 
 /*
  * Build the .idata section data.
- * We have one DLL: msvcrt.dll, importing printf, scanf, putchar, getchar, exit.
+ * We have one DLL: msvcrt.dll, importing import_names.
  */
 static void build_idata(IdataBuilder *ib, uint32_t idata_rva)
 {
@@ -426,13 +425,12 @@ static void build_idata(IdataBuilder *ib, uint32_t idata_rva)
 typedef struct {
     /* format string offsets in .rdata */
     int fmt_lld;    /* "%lld"  */
+    int fmt_llu;    /* "%llu"  */
     int fmt_s;      /* "%s"    */
     int fmt_true;   /* "true"  */
     int fmt_false;  /* "false" */
     int fmt_c;      /* "%c"    */
     int fmt_nl;     /* "\n"    */
-    int fmt_lld_in; /* "%lld"  (for scanf) */
-    int fmt_buf;    /* 256-byte input buffer */
     int read_failed_flag; /* 1-byte flag for read_failed() */
     int fmt_div_zero;       /* "runtime error: division by zero\n" */
 } RtFormats;
@@ -455,21 +453,12 @@ static RtFormats add_rt_formats(uint8_t **rdata, int *rdata_len, int *rdata_cap)
 } while(0)
 
     RT_ADD_STR(fmt_lld,    "%lld");
+    RT_ADD_STR(fmt_llu,    "%llu");
     RT_ADD_STR(fmt_s,      "%s");
     RT_ADD_STR(fmt_true,   "true");
     RT_ADD_STR(fmt_false,  "false");
     RT_ADD_STR(fmt_c,      "%c");
     RT_ADD_STR(fmt_nl,     "\n");
-    RT_ADD_STR(fmt_lld_in, "%lld");
-
-    /* 256-byte input buffer */
-    while (*rdata_len + 256 > *rdata_cap) {
-        *rdata_cap *= 2;
-        *rdata = (uint8_t *)xrealloc(*rdata, *rdata_cap);
-    }
-    rf.fmt_buf = *rdata_len;
-    memset(*rdata + *rdata_len, 0, 256);
-    *rdata_len += 256;
 
     /* 1-byte read_failed flag (0 = ok, 1 = failed) */
     while (*rdata_len + 1 > *rdata_cap) {
@@ -569,6 +558,38 @@ static void sb_emit_ret(StubBuf *sb)
     sb_emit8(sb, 0xC3);
 }
 
+static void sb_emit_bytes(StubBuf *sb, const uint8_t *code, size_t n)
+{
+    for (size_t i = 0; i < n; i++) sb_emit8(sb, code[i]);
+}
+
+/* Emit: call rel32 to an earlier position in the stub buffer */
+static void sb_emit_call_stub(StubBuf *sb, int target)
+{
+    sb_emit8(sb, 0xE8);
+    sb_emit32(sb, (uint32_t)(target - (sb->len + 4)));
+}
+
+/* Emit: mov reg, [rip + disp32]  to load an imported function's address */
+static void sb_emit_load_iat(StubBuf *sb, int reg, uint32_t iat_rva,
+                             uint32_t text_rva, int stub_text_off)
+{
+    int64_t rip = (int64_t)text_rva + stub_text_off + sb->len + 7;
+    sb_emit8(sb, (uint8_t)(0x48 | ((reg >= 8) ? 0x04 : 0)));
+    sb_emit8(sb, 0x8B);
+    sb_emit8(sb, (uint8_t)(0x05 | ((reg & 7) << 3)));
+    sb_emit32(sb, (uint32_t)(int32_t)((int64_t)iat_rva - rip));
+}
+
+/* Emit: mov byte [rip + disp32], dl  to set the read_failed flag */
+static void sb_emit_store_flag_dl(StubBuf *sb, uint32_t rdata_rva, int flag_off,
+                                  uint32_t text_rva, int stub_text_off)
+{
+    int64_t rip = (int64_t)text_rva + stub_text_off + sb->len + 6;
+    sb_emit8(sb, 0x88); sb_emit8(sb, 0x15);
+    sb_emit32(sb, (uint32_t)(int32_t)((int64_t)rdata_rva + flag_off - rip));
+}
+
 /*
  * Generate all runtime stubs.  Returns stub info (name + text offset)
  * for each stub so we can patch call relocations in the user code.
@@ -579,6 +600,7 @@ static void sb_emit_ret(StubBuf *sb)
  */
 typedef struct {
     int write_i64_off;
+    int write_u64_off;
     int write_str_off;
     int write_bool_off;
     int write_char_off;
@@ -609,6 +631,17 @@ static StubOffsets gen_stubs(StubBuf *sb,
     sb_emit_mov_rdx_rcx(sb);   /* value → rdx (arg2) */
     sb_emit_lea_rip(sb, RCX, rdata_rva, rf->fmt_lld,
                     text_rva, base);   /* fmt → rcx (arg1) */
+    sb_emit_sub_rsp_40(sb);
+    sb_emit_call_iat(sb, idata->iat_entry_rva[IMP_PRINTF],
+                     text_rva, base);
+    sb_emit_add_rsp_40(sb);
+    sb_emit_ret(sb);
+
+    /* __axis_write_u64: printf("%llu", val) */
+    so.write_u64_off = base + sb->len;
+    sb_emit_mov_rdx_rcx(sb);
+    sb_emit_lea_rip(sb, RCX, rdata_rva, rf->fmt_llu,
+                    text_rva, base);
     sb_emit_sub_rsp_40(sb);
     sb_emit_call_iat(sb, idata->iat_entry_rva[IMP_PRINTF],
                      text_rva, base);
@@ -673,50 +706,40 @@ static StubOffsets gen_stubs(StubBuf *sb,
     sb_emit_add_rsp_40(sb);
     sb_emit_ret(sb);
 
-    /* ── __axis_read_i64: scanf("%lld", &buf) → return buf ── */
-    so.read_i64_off = base + sb->len;
-    sb_emit_lea_rip(sb, RDX, rdata_rva, rf->fmt_buf,
-                    text_rva, base);  /* &buf → rdx */
-    sb_emit_lea_rip(sb, RCX, rdata_rva, rf->fmt_lld_in,
-                    text_rva, base);  /* fmt → rcx */
-    sb_emit_sub_rsp_40(sb);
-    sb_emit_call_iat(sb, idata->iat_entry_rva[IMP_SCANF],
+    /* __axis_read_line: a line of text in a buffer of its own */
+    int win_read_line = sb->len;
+    sb_emit_bytes(sb, RT_WIN_READ_LINE, sizeof(RT_WIN_READ_LINE));
+    int read_line = sb->len;
+    so.read_line_off = base + read_line;
+    sb_emit_load_iat(sb, RCX, idata->iat_entry_rva[IMP_GETCHAR],
                      text_rva, base);
+    sb_emit_load_iat(sb, RDX, idata->iat_entry_rva[IMP_REALLOC],
+                     text_rva, base);
+    sb_emit_sub_rsp_40(sb);
+    sb_emit_call_stub(sb, win_read_line);
     sb_emit_add_rsp_40(sb);
-    /* eax = scanf return (1=success). Set read_failed flag. */
-    sb_emit8(sb, 0x83); sb_emit8(sb, 0xF8); sb_emit8(sb, 0x01); /* cmp eax, 1 */
-    sb_emit8(sb, 0x0F); sb_emit8(sb, 0x95); sb_emit8(sb, 0xC1); /* setne cl */
-    sb_emit_lea_rip(sb, R11, rdata_rva, rf->read_failed_flag,
-                    text_rva, base);  /* lea r11, [rip+flag] */
-    sb_emit8(sb, 0x41); sb_emit8(sb, 0x88); sb_emit8(sb, 0x0B); /* mov byte [r11], cl */
-    /* Load result: mov rax, [buf_addr] */
-    sb_emit_lea_rip(sb, RAX, rdata_rva, rf->fmt_buf,
-                    text_rva, base);
-    /* mov rax, [rax] */
-    sb_emit8(sb, 0x48); sb_emit8(sb, 0x8B); sb_emit8(sb, 0x00);
+    sb_emit_store_flag_dl(sb, rdata_rva, rf->read_failed_flag, text_rva, base);
     sb_emit_ret(sb);
 
-    /* ── __axis_read_line: fgets-like → return ptr to buffer ── */
-    so.read_line_off = base + sb->len;
-    /* Simple: read chars with getchar until newline, store in buf */
-    /* For now: return pointer to static buffer (filled by scanf) */
-    sb_emit_lea_rip(sb, RDX, rdata_rva, rf->fmt_buf,
-                    text_rva, base);
-    /* Use scanf("%255s", buf) – simplified */
-    sb_emit_lea_rip(sb, RCX, rdata_rva, rf->fmt_s,
-                    text_rva, base);
-    sb_emit_sub_rsp_40(sb);
-    sb_emit_call_iat(sb, idata->iat_entry_rva[IMP_SCANF],
-                     text_rva, base);
-    sb_emit_add_rsp_40(sb);
-    /* eax = scanf return (1=success). Set read_failed flag. */
-    sb_emit8(sb, 0x83); sb_emit8(sb, 0xF8); sb_emit8(sb, 0x01); /* cmp eax, 1 */
-    sb_emit8(sb, 0x0F); sb_emit8(sb, 0x95); sb_emit8(sb, 0xC1); /* setne cl */
-    sb_emit_lea_rip(sb, R11, rdata_rva, rf->read_failed_flag,
-                    text_rva, base);
-    sb_emit8(sb, 0x41); sb_emit8(sb, 0x88); sb_emit8(sb, 0x0B); /* mov byte [r11], cl */
-    sb_emit_lea_rip(sb, RAX, rdata_rva, rf->fmt_buf,
-                    text_rva, base);
+    /* __axis_read_i64: read a line, parse it and free it again */
+    int parse_i64 = sb->len;
+    sb_emit_bytes(sb, RT_PARSE_I64, sizeof(RT_PARSE_I64));
+    so.read_i64_off = base + sb->len;
+    sb_emit8(sb, 0x53);                                         /* push rbx */
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x83); sb_emit8(sb, 0xEC); /* sub rsp, 32 */
+    sb_emit8(sb, 0x20);
+    sb_emit_call_stub(sb, read_line);
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC3); /* mov rbx, rax */
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC1); /* mov rcx, rax */
+    sb_emit_call_stub(sb, parse_i64);
+    sb_emit_store_flag_dl(sb, rdata_rva, rf->read_failed_flag, text_rva, base);
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xD9); /* mov rcx, rbx */
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xC3); /* mov rbx, rax */
+    sb_emit_call_iat(sb, idata->iat_entry_rva[IMP_FREE], text_rva, base);
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x89); sb_emit8(sb, 0xD8); /* mov rax, rbx */
+    sb_emit8(sb, 0x48); sb_emit8(sb, 0x83); sb_emit8(sb, 0xC4); /* add rsp, 32 */
+    sb_emit8(sb, 0x20);
+    sb_emit8(sb, 0x5B);                                         /* pop rbx */
     sb_emit_ret(sb);
 
     /* ── __axis_read_failed: return the flag byte ──────── */
@@ -743,12 +766,16 @@ static StubOffsets gen_stubs(StubBuf *sb,
     sb_emit8(sb, 0x5F);  /* pop rdi */
     sb_emit_ret(sb);
 
-    /* ── __axis_div_zero: print error message and exit(1) ──── */
+    /* __axis_div_zero: _write(2, message, length), then exit(1) */
     so.div_zero_off = base + sb->len;
-    sb_emit_lea_rip(sb, RCX, rdata_rva, rf->fmt_div_zero,
-                    text_rva, base);   /* error msg → rcx (arg1) */
+    sb_emit8(sb, 0xB9); sb_emit32(sb, 2);                       /* mov ecx, 2 */
+    sb_emit_lea_rip(sb, RDX, rdata_rva, rf->fmt_div_zero,
+                    text_rva, base);
+    sb_emit8(sb, 0x41); sb_emit8(sb, 0xB8);                     /* mov r8d, len */
+    sb_emit32(sb, (uint32_t)strlen("runtime error: division by zero\n"));
+    /* Called from generated code, where RSP is 16-byte aligned */
     sb_emit_sub_rsp_40(sb);
-    sb_emit_call_iat(sb, idata->iat_entry_rva[IMP_PRINTF],
+    sb_emit_call_iat(sb, idata->iat_entry_rva[IMP_WRITE],
                      text_rva, base);
     sb_emit_add_rsp_40(sb);
     sb_emit8(sb, 0xB9); sb_emit8(sb, 0x01); sb_emit8(sb, 0x00);
@@ -851,6 +878,7 @@ static void patch_runtime_relocs(X64Ctx *x64_mut, const StubOffsets *so)
 
         int target = -1;
         if (strcmp(r->target_sym, "__axis_write_i64") == 0)  target = so->write_i64_off;
+        else if (strcmp(r->target_sym, "__axis_write_u64") == 0)  target = so->write_u64_off;
         else if (strcmp(r->target_sym, "__axis_write_str") == 0)  target = so->write_str_off;
         else if (strcmp(r->target_sym, "__axis_write_bool") == 0) target = so->write_bool_off;
         else if (strcmp(r->target_sym, "__axis_write_char") == 0) target = so->write_char_off;
