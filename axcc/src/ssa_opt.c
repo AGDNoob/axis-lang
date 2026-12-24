@@ -83,18 +83,6 @@ static void oper_replace_temp(IROper *op, int old_temp, int new_temp)
         op->temp_id = new_temp;
 }
 
-/* Check if a block dominates another */
-static bool dominates(const SSAFunc *sf, int dom, int block)
-{
-    if (dom == block) return true;
-    int cur = block;
-    while (cur != -1 && cur != 0) {
-        cur = sf->blocks[cur].idom;
-        if (cur == dom) return true;
-    }
-    return false;
-}
-
 /* ═════════════════════════════════════════════════════════════
  * Tier 2 – Sparse Conditional Constant Propagation (SCCP)
  *
@@ -814,7 +802,7 @@ void ssa_gvn(SSAFunc *sf)
             int slot = gvn_slot(&tbl, &key);
             if (tbl.valid[slot]) {
                 int existing = tbl.entries[slot].result_temp;
-                if (dominates(sf, sf->def_block[existing], b)) {
+                if (ssa_dominates(sf, sf->def_block[existing], b)) {
                     vn[dest] = vn[existing];    /* computed before */
                     continue;
                 }
@@ -960,7 +948,7 @@ static int collect_loop(const SSAFunc *sf, int h, bool *in_loop, int *body,
     body[n++] = h;
     for (int p = 0; p < hdr->pred_count; p++) {
         int pred = hdr->preds[p];
-        if (dominates(sf, h, pred)) {
+        if (ssa_dominates(sf, h, pred)) {
             if (!in_loop[pred]) { in_loop[pred] = true; body[n++] = pred; }
         } else {
             before = pred;
@@ -971,7 +959,7 @@ static int collect_loop(const SSAFunc *sf, int h, bool *in_loop, int *body,
         const SSABlock *blk = &sf->blocks[body[i]];
         for (int p = 0; p < blk->pred_count; p++) {
             int pred = blk->preds[p];
-            if (in_loop[pred] || !dominates(sf, h, pred)) continue;
+            if (in_loop[pred] || !ssa_dominates(sf, h, pred)) continue;
             in_loop[pred] = true;
             body[n++] = pred;
         }
