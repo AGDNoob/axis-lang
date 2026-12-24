@@ -438,39 +438,13 @@ static bool is_reassoc_op(IROpcode op)
     }
 }
 
-static int64_t combine_reassoc(IROpcode op, int64_t a, int64_t b)
-{
-    switch (op) {
-    case IR_ADD:     return a + b;
-    case IR_MUL:     return a * b;
-    case IR_BIT_AND: return a & b;
-    case IR_BIT_OR:  return a | b;
-    case IR_BIT_XOR: return a ^ b;
-    default:         return 0;
-    }
-}
-
 static void reassoc_func(IRFunc *fn)
 {
     if (fn->instr_count < 2) return;
 
-    /* Count uses of each temp */
     int tc = fn->temp_count;
     if (tc <= 0) return;
-    int *use_count = (int *)xcalloc((size_t)tc, sizeof(int));
-
-    for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
-        if (ins->src1.kind == OPER_TEMP && ins->src1.temp_id < tc)
-            use_count[ins->src1.temp_id]++;
-        if (ins->src2.kind == OPER_TEMP && ins->src2.temp_id < tc)
-            use_count[ins->src2.temp_id]++;
-        /* dest-as-use (stores) */
-        if ((ins->op == IR_FIELD_STORE || ins->op == IR_INDEX_STORE ||
-             ins->op == IR_STORE_IND) &&
-            ins->dest.kind == OPER_TEMP && ins->dest.temp_id < tc)
-            use_count[ins->dest.temp_id]++;
-    }
+    int *use_count = opt_count_uses(fn);
 
     for (int i = 0; i + 1 < fn->instr_count; i++) {
         IRInstr *def  = &fn->instrs[i];
@@ -478,6 +452,7 @@ static void reassoc_func(IRFunc *fn)
 
         if (!is_reassoc_op(def->op)) continue;
         if (use->op != def->op) continue;
+        if (use->dest.size != def->dest.size) continue;
 
         /* def must write to a temp with single use */
         if (def->dest.kind != OPER_TEMP) continue;
@@ -516,7 +491,9 @@ static void reassoc_func(IRFunc *fn)
         if (!use_has_imm) continue;
 
         /* Combine: use->src1 = non_imm, use->src2 = combined_imm */
-        int64_t combined = combine_reassoc(def->op, imm1, imm2);
+        int64_t combined;
+        if (!ir_fold_binary(def->op, imm1, imm2, def->dest.size, false, &combined))
+            continue;
         use->src1 = non_imm1;
         use->src2.kind = OPER_IMM;
         use->src2.imm = combined;
@@ -544,71 +521,72 @@ void opt_reassociate(IRProgram *ir)
  *   LOG_NOT t1,t0 ; JNZ L,t1  →  JZ  L,t0
  *   NEG t1,t0 ;  ADD t2,x,t1  →  SUB t2,x,t0
  * ═════════════════════════════════════════════════════════════ */
+
+/* Look for op t, x just before instruction i, where t is only used by i.
+ * Returns the instruction if x still has the same value at i. */
+static IRInstr *find_unary_def(IRFunc *fn, int i, const IROper *t, IROpcode op,
+                               const int *def_cnt, const int *use_cnt)
+{
+    if (t->kind != OPER_TEMP || def_cnt[t->temp_id] != 1 ||
+        use_cnt[t->temp_id] != 1)
+        return NULL;
+
+    int def = i - 1;
+    while (def >= 0 && !ir_defines(&fn->instrs[def], t->temp_id)) {
+        IROpcode mid = fn->instrs[def].op;
+        if (mid == IR_LABEL || mid == IR_JMP || mid == IR_JZ || mid == IR_JNZ)
+            return NULL;
+        def--;
+    }
+    if (def < 0 || fn->instrs[def].op != op) return NULL;
+
+    const IROper *x = &fn->instrs[def].src1;
+    for (int j = def + 1; j < i; j++)
+        if (x->kind == OPER_TEMP && ir_defines(&fn->instrs[j], x->temp_id))
+            return NULL;
+    return &fn->instrs[def];
+}
+
 static void fwdprop_func(IRFunc *fn)
 {
     if (fn->instr_count == 0 || fn->temp_count == 0) return;
 
-    /* Build def map and use count */
-    int tc = fn->temp_count;
-    int *def_idx = (int *)xmalloc((size_t)tc * sizeof(int));
-    int *use_cnt = (int *)xcalloc((size_t)tc, sizeof(int));
-    for (int i = 0; i < tc; i++) def_idx[i] = -1;
+    int *def_cnt = opt_count_defs(fn), *use_cnt = opt_count_uses(fn);
 
     for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
-        if (ins->op == IR_NOP) continue;
-        if (ins->dest.kind == OPER_TEMP)
-            def_idx[ins->dest.temp_id] = i;
-        if (ins->src1.kind == OPER_TEMP) use_cnt[ins->src1.temp_id]++;
-        if (ins->src2.kind == OPER_TEMP) use_cnt[ins->src2.temp_id]++;
-    }
-
-    for (int i = 0; i < fn->instr_count; i++) {
-        IRInstr *ins = &fn->instrs[i];
+        IRInstr *ins = &fn->instrs[i], *def;
 
         /* LOG_NOT + JZ/JNZ → JNZ/JZ */
-        if ((ins->op == IR_JZ || ins->op == IR_JNZ) &&
-            ins->src1.kind == OPER_TEMP)
-        {
-            int tid = ins->src1.temp_id;
-            int di = def_idx[tid];
-            if (di >= 0 && fn->instrs[di].op == IR_LOG_NOT &&
-                use_cnt[tid] == 1)
-            {
-                ins->src1 = fn->instrs[di].src1;
+        if (ins->op == IR_JZ || ins->op == IR_JNZ) {
+            def = find_unary_def(fn, i, &ins->src1, IR_LOG_NOT, def_cnt, use_cnt);
+            if (def) {
+                ins->src1 = def->src1;
                 ins->op = (ins->op == IR_JZ) ? IR_JNZ : IR_JZ;
-                fn->instrs[di].op = IR_NOP;
+                def->op = IR_NOP;
             }
         }
 
+        if (ins->op != IR_ADD) continue;
+
         /* NEG t,x ; ADD r,y,t → SUB r,y,x */
-        if (ins->op == IR_ADD && ins->src2.kind == OPER_TEMP) {
-            int tid = ins->src2.temp_id;
-            int di = def_idx[tid];
-            if (di >= 0 && fn->instrs[di].op == IR_NEG &&
-                use_cnt[tid] == 1)
-            {
-                ins->op = IR_SUB;
-                ins->src2 = fn->instrs[di].src1;
-                fn->instrs[di].op = IR_NOP;
-            }
+        def = find_unary_def(fn, i, &ins->src2, IR_NEG, def_cnt, use_cnt);
+        if (def && def->dest.size == ins->dest.size) {
+            ins->op = IR_SUB;
+            ins->src2 = def->src1;
+            def->op = IR_NOP;
+            continue;
         }
         /* NEG t,x ; ADD r,t,y → SUB r,y,x */
-        if (ins->op == IR_ADD && ins->src1.kind == OPER_TEMP) {
-            int tid = ins->src1.temp_id;
-            int di = def_idx[tid];
-            if (di >= 0 && fn->instrs[di].op == IR_NEG &&
-                use_cnt[tid] == 1)
-            {
-                ins->op = IR_SUB;
-                ins->src1 = ins->src2;
-                ins->src2 = fn->instrs[di].src1;
-                fn->instrs[di].op = IR_NOP;
-            }
+        def = find_unary_def(fn, i, &ins->src1, IR_NEG, def_cnt, use_cnt);
+        if (def && def->dest.size == ins->dest.size) {
+            ins->op = IR_SUB;
+            ins->src1 = ins->src2;
+            ins->src2 = def->src1;
+            def->op = IR_NOP;
         }
     }
 
-    free(def_idx);
+    free(def_cnt);
     free(use_cnt);
 }
 
