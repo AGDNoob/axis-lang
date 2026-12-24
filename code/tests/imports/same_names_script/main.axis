@@ -1,0 +1,25 @@
+// OUTPUT: 10
+// OUTPUT: 200
+// OUTPUT: 3000
+// OUTPUT: off
+// OUTPUT: 1
+mode script
+
+import first
+import second
+
+// The private types and functions of the three files have the same names
+State: enum:
+    On
+    Off
+
+func step(n: i32) -> i32:
+    return n * 1000
+
+writeln(first.run(1))
+writeln(second.run(2))
+writeln(step(3))
+s: State = State.Off
+when s == State.Off:
+    writeln("off")
+writeln(second.number())

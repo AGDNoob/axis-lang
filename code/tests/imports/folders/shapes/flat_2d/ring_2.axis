@@ -1,0 +1,11 @@
+import ../../common/text
+import ../../common/numbers/difference as d
+import ../circle
+
+export func width(outer: i32, inner: i32) -> i32:
+    when circle.area(outer) < circle.area(inner):
+        return 0
+    return d.difference(outer, inner)
+
+export func name() -> str:
+    return text.tag("ring")

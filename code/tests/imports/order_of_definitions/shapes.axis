@@ -1,0 +1,12 @@
+export func area(r: Rect) -> i32:
+    return times(r.w, r.h.n)
+
+export Rect: field:
+    w: i32 = 3
+    h: Height
+
+func times(a: i32, b: i32) -> i32:
+    return a * b
+
+export Height: field:
+    n: i32 = 4

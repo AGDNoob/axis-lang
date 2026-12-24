@@ -1,0 +1,15 @@
+// OUTPUT: 1
+// OUTPUT: 2
+// OUTPUT: 6
+mode compile
+
+// from.axis is a normal file, and import and export are normal names in it
+import from
+import export, import as get from from
+import number as from_number from export
+
+func main() -> i32:
+    writeln(from.export())
+    writeln(get())
+    writeln(export() + from_number())
+    return 0

@@ -1,0 +1,10 @@
+// ERROR: 'g' is already the name of an imported file
+// ERROR AT: main.axis:8
+mode compile
+
+import geometry as g
+
+func main() -> i32:
+    for g in range(0, 3):
+        writeln(g)
+    return 0

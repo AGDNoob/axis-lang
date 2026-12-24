@@ -1,0 +1,37 @@
+// OUTPUT: 7 -3
+// OUTPUT: box
+// OUTPUT: true
+// OUTPUT: deep
+// OUTPUT: 1
+// OUTPUT: 1 2 9
+// OUTPUT: 7 -3
+// OUTPUT: 5 -3
+mode compile
+
+import Box, show_corner from box
+
+// The defaults in box.axis must use the enum of box.axis
+Depth: enum:
+    Deep
+    Flat
+
+func main() -> i32:
+    b: Box
+    show_corner(b.corner)
+    writeln(b.name)
+    writeln(b.open)
+    when b.depth_is_deep:
+        writeln("deep")
+    writeln(b.depth)
+    write(b.sizes[0])
+    write(" ")
+    write(b.sizes[1])
+    write(" ")
+    writeln(b.big - 9000000000)
+
+    list: (Box; 2)
+    show_corner(list[1].corner)
+    c: Box = Box("other")
+    c.corner.x = 5
+    show_corner(c.corner)
+    return 0

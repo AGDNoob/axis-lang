@@ -1,0 +1,18 @@
+// OUTPUT: 12
+// OUTPUT: 6
+// OUTPUT: <ring>
+// OUTPUT: 9
+// OUTPUT: 27
+mode compile
+
+import shapes/circle
+import shapes/flat_2d/ring_2
+import _numbers
+
+func main() -> i32:
+    writeln(circle.area(2))
+    writeln(ring_2.width(9, 3))
+    writeln(ring_2.name())
+    writeln(_numbers.square(3))
+    writeln(_numbers.cube(3))
+    return 0

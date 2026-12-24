@@ -1,0 +1,7 @@
+// ERROR: cannot find 'circle.axis' (imports are relative to the folder of this file)
+// ERROR AT: main.axis:5
+mode script
+
+import area from circle
+
+writeln("not printed")

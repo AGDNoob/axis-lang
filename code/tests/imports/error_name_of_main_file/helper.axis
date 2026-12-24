@@ -1,0 +1,3 @@
+// main.axis has a function twice, but this file does not import it
+export func run(n: i32) -> i32:
+    return twice(n)

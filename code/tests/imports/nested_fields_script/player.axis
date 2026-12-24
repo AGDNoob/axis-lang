@@ -1,0 +1,7 @@
+import Vec2 from vector
+
+export Player: field:
+    name: str = ""
+    position: Vec2
+    path: (Vec2; 3)
+    hp: i64 = 100

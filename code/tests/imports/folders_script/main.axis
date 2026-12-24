@@ -1,0 +1,8 @@
+// OUTPUT: 12
+// OUTPUT: <circle>
+mode script
+
+import shapes/circle
+
+writeln(circle.area(2))
+writeln(circle.name())

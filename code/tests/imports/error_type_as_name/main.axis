@@ -1,0 +1,8 @@
+// ERROR: expected a name to import, got 'i32'
+// ERROR AT: main.axis:5
+mode compile
+
+import i32 from numbers
+
+func main() -> i32:
+    return 0

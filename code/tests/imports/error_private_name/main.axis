@@ -1,0 +1,9 @@
+// ERROR: 'square' is private in 'geometry.axis', write 'export' in front of it to use it here
+// ERROR AT: main.axis:5
+mode compile
+
+import length2, square from geometry
+
+func main() -> i32:
+    writeln(square(2))
+    return 0

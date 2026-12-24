@@ -1,0 +1,9 @@
+// ERROR: 'area' is already imported in line 5
+// ERROR AT: main.axis:6
+mode compile
+
+import area
+import area from area
+
+func main() -> i32:
+    return 0

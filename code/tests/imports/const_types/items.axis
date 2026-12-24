@@ -1,0 +1,19 @@
+export Item: field:
+    const id: i32 = 4
+    count: i32
+
+export const Fixed: field:
+    x: i32 = 9
+
+export Box: field:
+    f: Fixed
+    const limits: field:
+        low: i32 = 2
+    count: i32
+
+export const Mode: enum:
+    Fast
+    const Slow
+
+export func add(update i: Item, n: i32):
+    i.count += n

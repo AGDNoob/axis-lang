@@ -1,0 +1,7 @@
+// ERROR: 'tool.axis' cannot be imported, it has code outside of functions (line 6)
+// ERROR AT: main.axis:5
+mode script
+
+import tool
+
+writeln(tool.twice(2))

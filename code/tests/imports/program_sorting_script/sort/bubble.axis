@@ -1,0 +1,15 @@
+import in_order, Order from order
+
+export func sort(update list: (i32; 6), order: Order) -> i32:
+    moves: i32 = 0
+    for end in range(5, 0, -1):
+        for i in range(0, end):
+            when not in_order(list[i], list[i + 1], order):
+                swap(list, i, i + 1)
+                moves += 1
+    return moves
+
+func swap(update list: (i32; 6), i: i32, j: i32):
+    temp: i32 = copy list[i]
+    list[i] = copy list[j]
+    list[j] = temp

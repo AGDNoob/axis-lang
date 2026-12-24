@@ -1,0 +1,6 @@
+// ERROR: only functions, fields and enums can be exported
+// ERROR AT: main.axis:5
+mode script
+
+export size: i32 = 5
+writeln(size)

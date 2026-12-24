@@ -1,0 +1,7 @@
+// ERROR: 'state' is exported, but uses the private type 'State'. Export 'State' too
+// ERROR AT: door.axis
+mode script
+
+import state from door
+
+writeln(state())

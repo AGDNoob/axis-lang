@@ -1,0 +1,8 @@
+export func show(list: (i32; 6)):
+    first: bool = True
+    for n in list:
+        when not first:
+            write(" ")
+        first = False
+        write(n)
+    writeln("")

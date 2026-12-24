@@ -1,0 +1,11 @@
+// WARNING: match on enum 'light.Color' missing variant 'Green'
+// WARNING AT: main.axis:8
+mode compile
+
+import light
+
+func main() -> i32:
+    match light.now():
+        light.Color.Red:
+            writeln("red")
+    return 0

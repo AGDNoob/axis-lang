@@ -1,0 +1,5 @@
+export Circle: field:
+    radius: i32
+
+export func area(c: Circle) -> i32:
+    return 3 * c.radius * c.radius

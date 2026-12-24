@@ -1,0 +1,6 @@
+Vec2: field:
+    x: i32
+
+export Player: field:
+    name: str
+    position: Vec2

@@ -1,0 +1,5 @@
+// one folder up from here, not from the main file
+import square from ../_numbers
+
+export func area(radius: i32) -> i32:
+    return 3 * square(radius)

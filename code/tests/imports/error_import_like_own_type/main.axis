@@ -1,0 +1,10 @@
+// ERROR: 'Vec2' is already defined in line 7
+// ERROR AT: main.axis
+mode script
+
+import Vec2 from geometry
+
+Vec2: field:
+    n: i32
+
+v: Vec2

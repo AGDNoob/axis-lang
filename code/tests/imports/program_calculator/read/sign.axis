@@ -1,0 +1,21 @@
+export Sign: enum u8:
+    Plus
+    Minus
+    Times
+    Divide
+    Equal
+    Unknown
+
+export func read() -> Sign:
+    s: str = input()
+    when s == "+":
+        return Sign.Plus
+    else when s == "-":
+        return Sign.Minus
+    else when s == "*":
+        return Sign.Times
+    else when s == "/":
+        return Sign.Divide
+    else when s == "=":
+        return Sign.Equal
+    return Sign.Unknown

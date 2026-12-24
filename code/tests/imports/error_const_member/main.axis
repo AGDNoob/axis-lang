@@ -1,0 +1,11 @@
+// ERROR: Cannot assign to const member 'id' of 'items.Item'
+// ERROR AT: main.axis:10
+mode compile
+
+import items
+
+func main() -> i32:
+    i: items.Item
+    i.count = 1
+    i.id = 5
+    return 0

@@ -1,0 +1,23 @@
+import Sign from read/sign
+
+export Calculator: field:
+    value: i64
+    count: i32
+
+export func apply(update c: Calculator, s: Sign, n: i64) -> bool:
+    c.count += 1
+    match s:
+        Sign.Plus:
+            c.value += n
+        Sign.Minus:
+            c.value -= n
+        Sign.Times:
+            c.value *= n
+        Sign.Divide:
+            when n == 0:
+                writeln("cannot divide by 0")
+                return False
+            c.value /= n
+        _:
+            return False
+    return True

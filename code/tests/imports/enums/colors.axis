@@ -1,0 +1,21 @@
+export Color: enum:
+    Red
+    Green
+    Blue
+
+export func next(c: Color) -> Color:
+    match c:
+        Color.Red:
+            return Color.Green
+        Color.Green:
+            return Color.Blue
+        _:
+            return Color.Red
+
+export func count(last: Color) -> i32:
+    n: i32 = 1
+    c: Color = Color.Red
+    while c != last:
+        c = next(c)
+        n += 1
+    return n

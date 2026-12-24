@@ -1,0 +1,7 @@
+export Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+export func move(update v: Vec2, x: i32, y: i32):
+    v.x += x
+    v.y += y

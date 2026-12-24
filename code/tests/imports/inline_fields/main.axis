@@ -1,0 +1,35 @@
+// OUTPUT: Team A 3
+// OUTPUT: 90
+// OUTPUT: Anna 10
+// OUTPUT: nobody 0
+// OUTPUT: 5
+// OUTPUT: 1 2
+mode compile
+
+import game
+import show from game
+import other
+
+// Same name and same members as in game.axis and other.axis
+Game: field:
+    home: field:
+        name: i32 = 1
+        score: i32 = 2
+
+func main() -> i32:
+    g: game.Game
+    g.home.name = "Team A"
+    g.home.score = 3
+    show(g)
+    writeln(g.rules.minutes)
+    g.home.players[2].name = "Anna"
+    g.home.players[2].number = 10
+    game.show_player(g, 2)
+    game.show_player(g, 1)
+    o: other.Game
+    writeln(o.home.score)
+    own: Game
+    write(own.home.name)
+    write(" ")
+    writeln(own.home.score)
+    return 0

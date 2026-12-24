@@ -1,0 +1,2 @@
+export func area(side: i32) -> i32:
+    return side * side

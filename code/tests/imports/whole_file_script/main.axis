@@ -1,0 +1,19 @@
+// OUTPUT: 25
+// OUTPUT: 5
+// OUTPUT: x
+// OUTPUT: other axis
+mode script
+
+import geometry
+
+v: geometry.Vec2 = geometry.Vec2(3, 4)
+writeln(geometry.length2(v))
+w: geometry.Vec2
+w.x = 1
+w.y = 2
+writeln(geometry.length2(w))
+a: geometry.Axis = geometry.Axis.X
+when a == geometry.Axis.X:
+    writeln("x")
+when geometry.other(a) == geometry.Axis::Y:
+    writeln("other axis")

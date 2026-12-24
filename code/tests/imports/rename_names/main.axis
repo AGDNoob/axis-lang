@@ -1,0 +1,29 @@
+// OUTPUT: 12
+// OUTPUT: 9
+// OUTPUT: 40
+// OUTPUT: 3 4
+// OUTPUT: green
+mode compile
+
+import area as circle_area from circle
+import area as square_area, Vec2 as Point, Color as Paint from square
+
+// not the one from the files
+func area(n: i32) -> i32:
+    return n * 10
+
+func main() -> i32:
+    writeln(circle_area(2))
+    writeln(square_area(3))
+    writeln(area(4))
+    p: Point = Point(3, 4)
+    write(p.x)
+    write(" ")
+    writeln(p.y)
+    c: Paint = Paint.Green
+    match c:
+        Paint.Red:
+            writeln("red")
+        Paint::Green:
+            writeln("green")
+    return 0

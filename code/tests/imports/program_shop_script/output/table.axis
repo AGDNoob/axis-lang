@@ -1,0 +1,9 @@
+export func label(name: str, value: i32):
+    write(name + ": ")
+    writeln(value)
+
+export func line(length: i32) -> str:
+    s: str = ""
+    for i in range(0, length):
+        s = s + "-"
+    return s

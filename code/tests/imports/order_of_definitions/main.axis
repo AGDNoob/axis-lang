@@ -1,0 +1,18 @@
+// OUTPUT: 12
+// OUTPUT: 12
+mode compile
+
+import shapes
+
+// Everything can be used above its definition
+func main() -> i32:
+    b: Big
+    writeln(area(b))
+    writeln(shapes.area(b.inner))
+    return 0
+
+func area(b: Big) -> i32:
+    return shapes.area(b.inner)
+
+Big: field:
+    inner: shapes.Rect

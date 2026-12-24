@@ -1,0 +1,13 @@
+export Color: enum u8:
+    Red
+    Green
+    Blue
+
+export func next(c: Color) -> Color:
+    match c:
+        Color.Red:
+            return Color.Green
+        Color.Green:
+            return Color.Blue
+        _:
+            return Color.Red

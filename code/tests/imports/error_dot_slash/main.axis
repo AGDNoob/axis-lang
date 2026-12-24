@@ -1,0 +1,8 @@
+// ERROR: imports are always relative to this file, write it without './'
+// ERROR AT: main.axis:5
+mode compile
+
+import ./geometry
+
+func main() -> i32:
+    return 0

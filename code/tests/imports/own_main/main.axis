@@ -1,0 +1,11 @@
+// EXPECT: 3
+// OUTPUT: start
+// OUTPUT: tool 5
+mode compile
+
+import tool
+
+func main() -> i32:
+    writeln("start")
+    writeln(tool.main(5))
+    return 3

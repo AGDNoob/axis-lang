@@ -1,0 +1,10 @@
+// ERROR: 'Vec2' is not defined in 'sprite.axis', import it from 'geometry.axis'
+// ERROR AT: main.axis:5
+mode compile
+
+import Sprite, Vec2 from sprite
+
+func main() -> i32:
+    v: Vec2
+    writeln(v.x)
+    return 0

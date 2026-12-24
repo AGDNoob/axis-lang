@@ -1,0 +1,29 @@
+// OUTPUT: green
+// OUTPUT: blue
+// OUTPUT: 1
+// OUTPUT: same
+mode script
+
+import colors
+import Color as Paint, next from colors
+
+func print_color(c: Paint):
+    match c:
+        colors.Color.Red:
+            writeln("red")
+        Paint.Green:
+            writeln("green")
+        Paint::Blue:
+            writeln("blue")
+
+c: colors.Color = Paint.Green
+print_color(c)
+c = next(c)
+print_color(c)
+match c:
+    colors.Color.Blue:
+        writeln(1)
+    _:
+        writeln(0)
+when colors.Color::Blue == Paint.Blue:
+    writeln("same")

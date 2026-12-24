@@ -1,0 +1,7 @@
+// ERROR: 'square' is private in 'geometry.axis', write 'export' in front of it to use it here
+// ERROR AT: main.axis:7
+mode script
+
+import geometry
+
+writeln(geometry.square(2))

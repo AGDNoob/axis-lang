@@ -1,0 +1,20 @@
+// OUTPUT: 25
+// OUTPUT: 25
+// OUTPUT: 3
+// OUTPUT: same
+mode compile
+
+import geometry
+import Vec2, length2, Axis from geometry
+
+func main() -> i32:
+    // Vec2 and geometry.Vec2 are the same type
+    a: Vec2 = geometry.Vec2(3, 4)
+    b: geometry.Vec2 = a
+    writeln(geometry.length2(a))
+    writeln(length2(b))
+    a = b
+    writeln(a.x)
+    when Axis.Y == geometry.Axis.Y:
+        writeln("same")
+    return 0

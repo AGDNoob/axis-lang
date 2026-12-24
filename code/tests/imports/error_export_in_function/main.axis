@@ -1,0 +1,8 @@
+// ERROR: 'export' is only allowed at the top level of a file
+// ERROR AT: main.axis:6
+mode compile
+
+func main() -> i32:
+    export func inner() -> i32:
+        return 1
+    return 0

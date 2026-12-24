@@ -1,0 +1,36 @@
+// OUTPUT: 3
+// OUTPUT: 10
+// OUTPUT: 26
+// OUTPUT: 5 0
+// OUTPUT: 9
+// OUTPUT: line
+// OUTPUT: 7
+// OUTPUT: 11
+mode compile
+
+import geometry
+import geometry as g
+import Vec2 as Point from geometry
+
+Shape: field:
+    corner: geometry.Vec2 = geometry.Vec2(4, 5)
+    line: g.Line
+
+func main() -> i32:
+    a: geometry.Vec2 = geometry.Vec2(1, 2)
+    writeln(geometry.sum(a))
+    // constructors of three names inside of each other and as arguments
+    l: geometry.Line = geometry.Line(Point(1, 2), g.Vec2(3, 4))
+    writeln(geometry.sum(l.start) + g.sum(l.end))
+    writeln(geometry.sum(Point(12, 14)))
+    p: Point = Point(5)
+    write(p.x)
+    write(" ")
+    writeln(p.y)
+    s: Shape
+    writeln(geometry.sum(s.corner))
+    writeln(s.line.name)
+    const c: geometry.Vec2 = Point(3, 4)
+    writeln(geometry.sum(c))
+    writeln(geometry.sum_of_default() + a.x)
+    return 0

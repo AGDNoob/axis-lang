@@ -1,0 +1,42 @@
+// OUTPUT: 11 22
+// OUTPUT: 11
+// OUTPUT: 10
+// OUTPUT: 5
+// OUTPUT: 2 1
+// OUTPUT: 0
+// OUTPUT: 12
+mode compile
+
+import tools
+import move, Vec2 from tools
+
+func move_twice(update v: tools.Vec2):
+    move(v, 5, 10)
+    tools.move(v, 5, 10)
+
+func main() -> i32:
+    v: Vec2 = Vec2(1, 2)
+    move_twice(v)
+    write(v.x)
+    write(" ")
+    writeln(v.y)
+    // a copy parameter does not change the variable
+    tools.moved_x(v)
+    writeln(v.x)
+
+    n: i32 = 5
+    tools.double(n)
+    writeln(n)
+    writeln(tools.halved(n))
+    a: i32 = 1
+    b: i32 = 2
+    tools.swap(a, b)
+    write(a)
+    write(" ")
+    writeln(b)
+    tools.reset(v)
+    writeln(v.x)
+    list: (i32; 3) = [1, 2, 3]
+    tools.double_all(list)
+    writeln(list[0] + list[1] + list[2])
+    return 0

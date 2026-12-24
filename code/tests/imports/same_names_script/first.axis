@@ -1,0 +1,9 @@
+State: field:
+    n: i32 = 10
+
+func step(n: i32) -> i32:
+    s: State
+    return n * s.n
+
+export func run(n: i32) -> i32:
+    return step(n)

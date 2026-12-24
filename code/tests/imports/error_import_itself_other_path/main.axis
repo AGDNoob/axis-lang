@@ -1,0 +1,9 @@
+// ERROR: a file cannot import itself
+// ERROR AT: shapes/circle.axis:1
+mode compile
+
+import shapes/circle
+
+func main() -> i32:
+    writeln(circle.area(2))
+    return 0

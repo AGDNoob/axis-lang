@@ -1,0 +1,15 @@
+export Vec: field:
+    x: i32
+    y: i32
+
+export func size(v: Vec) -> i32:
+    return help(v.x, v.y)
+
+export func show():
+    writeln(title())
+
+func help(a: i32, b: i32) -> i32:
+    return a + b
+
+func title() -> str:
+    return "flat"

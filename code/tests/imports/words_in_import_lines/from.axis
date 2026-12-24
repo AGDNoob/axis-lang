@@ -1,0 +1,5 @@
+export func export() -> i32:
+    return 1
+
+export func import() -> i32:
+    return 2

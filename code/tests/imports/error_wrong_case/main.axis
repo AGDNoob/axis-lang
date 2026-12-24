@@ -1,0 +1,8 @@
+// ERROR: cannot find 'Geometry.axis', did you mean 'geometry.axis'? Upper and lower case have to match
+// ERROR AT: main.axis:5
+mode compile
+
+import Geometry
+
+func main() -> i32:
+    return 0

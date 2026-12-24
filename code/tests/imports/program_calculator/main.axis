@@ -1,0 +1,50 @@
+// INPUT: 12
+// INPUT: +
+// INPUT: 30
+// INPUT: *
+// INPUT: two
+// INPUT: 2
+// INPUT: /
+// INPUT: 0
+// INPUT: ?
+// INPUT: -
+// INPUT: 100
+// INPUT: =
+// OUTPUT: 42
+// OUTPUT: not a number
+// OUTPUT: 84
+// OUTPUT: cannot divide by 0
+// OUTPUT: unknown sign
+// OUTPUT: -16
+// OUTPUT: result: -16, 4 times calculated
+// EXPECT: 1
+mode compile
+
+import read
+import read/sign
+import Sign from read/sign
+import calculate as calc
+
+func main() -> i32:
+    c: calc.Calculator = calc.Calculator(read.number())
+    errors: i32 = 0
+    repeat:
+        s: Sign = sign.read()
+        match s:
+            Sign.Equal:
+                stop
+            Sign.Unknown:
+                writeln("unknown sign")
+                skip
+            _:
+                n: i64 = read.number()
+                when calc.apply(c, s, n):
+                    writeln(c.value)
+                else:
+                    errors += 1
+    write("result: ")
+    write(c.value)
+    write(", ")
+    write(c.count)
+    writeln(" times calculated")
+    return errors

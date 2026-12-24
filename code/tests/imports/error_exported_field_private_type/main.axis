@@ -1,0 +1,10 @@
+// ERROR: 'Player' is exported, but uses the private type 'Vec2'. Export 'Vec2' too
+// ERROR AT: player.axis
+mode compile
+
+import player
+
+func main() -> i32:
+    p: player.Player
+    writeln(p.name)
+    return 0

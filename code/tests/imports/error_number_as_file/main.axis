@@ -1,0 +1,8 @@
+// ERROR: expected the name of a file, got '3
+// ERROR AT: main.axis:5
+mode compile
+
+import 3d
+
+func main() -> i32:
+    return 0

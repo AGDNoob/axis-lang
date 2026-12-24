@@ -1,0 +1,8 @@
+// ERROR: only functions, fields and enums can be exported
+// ERROR AT: limits.axis:4
+mode compile
+
+import limits
+
+func main() -> i32:
+    return 0

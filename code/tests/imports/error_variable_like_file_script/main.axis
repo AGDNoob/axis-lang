@@ -1,0 +1,8 @@
+// ERROR: 'geometry' is already the name of an imported file
+// ERROR AT: main.axis:7
+mode script
+
+import geometry
+
+geometry: i32 = 5
+writeln(geometry)

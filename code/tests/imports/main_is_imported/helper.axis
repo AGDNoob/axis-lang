@@ -1,0 +1,9 @@
+// a circle with the file that is started
+import main
+import Settings from main
+
+export func run(n: i32) -> i32:
+    return main.twice(n)
+
+export func show(s: Settings):
+    writeln(s.size)

@@ -1,0 +1,18 @@
+export Game: field:
+    home: field:
+        name: str = ""
+        score: i32 = 0
+        players: (field; 3): [
+            name: str = "nobody"
+            number: i32 = 0
+        ]
+    const rules: field:
+        minutes: i32 = 90
+
+export func show(g: Game):
+    write(g.home.name + " ")
+    writeln(g.home.score)
+
+export func show_player(g: Game, i: i32):
+    write(g.home.players[i].name + " ")
+    writeln(g.home.players[i].number)

@@ -1,0 +1,10 @@
+export Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+export Axis: enum:
+    X
+    Y
+
+export func length2(v: Vec2) -> i32:
+    return v.x * v.x + v.y * v.y

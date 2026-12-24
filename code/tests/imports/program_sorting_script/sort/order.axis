@@ -1,0 +1,8 @@
+export Order: enum:
+    Up
+    Down
+
+export func in_order(a: i32, b: i32, order: Order) -> bool:
+    when order == Order.Up:
+        return a <= b
+    return a >= b

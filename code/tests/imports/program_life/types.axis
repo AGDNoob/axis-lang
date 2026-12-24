@@ -1,0 +1,7 @@
+export Cell: enum u8:
+    Dead
+    Alive
+
+export Point: field:
+    x: i32
+    y: i32

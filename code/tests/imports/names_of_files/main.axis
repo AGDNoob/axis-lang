@@ -1,0 +1,27 @@
+// OUTPUT: 3
+// OUTPUT: 5
+// OUTPUT: geometry
+// OUTPUT: 4
+mode compile
+
+import geometry
+import helper
+
+// members and enum values may have the name of an imported file
+Item: field:
+    geometry: i32 = 3
+    helper: geometry.Size
+
+Topic: enum:
+    helper
+    geometry
+
+func main() -> i32:
+    i: Item
+    writeln(i.geometry)
+    i.helper.geometry = 5
+    writeln(i.helper.geometry)
+    when Topic.geometry != Topic.helper:
+        writeln("geometry")
+    writeln(helper.run())
+    return 0

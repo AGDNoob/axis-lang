@@ -1,0 +1,9 @@
+// ERROR: 'State' is private in 'things.axis', write 'export' in front of it to use it here
+// ERROR AT: main.axis:8
+mode compile
+
+import things
+
+func main() -> i32:
+    writeln(things.State.On)
+    return 0

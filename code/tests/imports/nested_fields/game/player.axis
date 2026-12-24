@@ -1,0 +1,9 @@
+import vector
+
+export Player: field:
+    name: str = ""
+    position: vector.Vec2
+    path: (vector.Vec2; 3)
+
+export Team: field:
+    players: (Player; 2)

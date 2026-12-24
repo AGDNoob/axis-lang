@@ -1,0 +1,13 @@
+export Status: enum u8:
+    Ok = 200
+    NotFound = 204
+    Error = 255
+
+export Big: enum i64:
+    Tiny = 1
+    Huge = 2_000_000_000
+
+export func text(s: Status) -> str:
+    when s == Status.Ok:
+        return "ok"
+    return "not ok"

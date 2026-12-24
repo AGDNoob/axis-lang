@@ -1,0 +1,9 @@
+// ERROR: Arg 1 to 'shapes/circle.area': expected shapes/circle.Circle, got str
+// ERROR AT: main.axis:8
+mode compile
+
+import area from shapes/circle
+
+func main() -> i32:
+    writeln(area("big"))
+    return 0

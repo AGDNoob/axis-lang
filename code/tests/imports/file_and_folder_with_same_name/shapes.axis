@@ -1,0 +1,2 @@
+export func count() -> i32:
+    return 2

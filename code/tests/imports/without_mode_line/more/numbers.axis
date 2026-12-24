@@ -1,0 +1,2 @@
+export func two() -> i32:
+    return 2

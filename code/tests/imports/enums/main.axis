@@ -1,0 +1,47 @@
+// OUTPUT: green
+// OUTPUT: blue
+// OUTPUT: 200
+// OUTPUT: 3
+// OUTPUT: big
+// OUTPUT: not found
+// OUTPUT: ok
+// OUTPUT: false
+mode compile
+
+import colors
+import colors/status as status
+
+Light: field:
+    color: colors.Color = colors.Color.Green
+    state: status.Status
+
+func print_color(c: colors.Color):
+    match c:
+        colors.Color.Red:
+            writeln("red")
+        colors.Color::Green:
+            writeln("green")
+        colors.Color.Blue:
+            writeln("blue")
+
+func main() -> i32:
+    l: Light
+    print_color(l.color)
+    l.color = colors.next(l.color)
+    print_color(l.color)
+    writeln(status.Status.Ok)
+    writeln(colors.count(colors.Color.Blue))
+    b: status.Big = status.Big.Huge
+    when b != status.Big.Tiny and b > status.Big.Tiny:
+        writeln("big")
+    l.state = status.Status.NotFound
+    match l.state:
+        status.Status.Ok:
+            writeln("ok")
+        status.Status.NotFound:
+            writeln("not found")
+        _:
+            writeln("other")
+    writeln(status.text(status.Status::Ok))
+    writeln(l.state == status.Status.Ok)
+    return 0

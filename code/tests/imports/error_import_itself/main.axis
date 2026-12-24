@@ -1,0 +1,8 @@
+// ERROR: a file cannot import itself
+// ERROR AT: main.axis:5
+mode compile
+
+import main
+
+func main() -> i32:
+    return 0

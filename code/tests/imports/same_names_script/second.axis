@@ -1,0 +1,17 @@
+State: enum:
+    Off
+    On
+
+func step(n: i32) -> i32:
+    return n * 100
+
+export func run(n: i32) -> i32:
+    return step(n)
+
+export func number() -> i32:
+    s: State = State.On
+    match s:
+        State.Off:
+            return 0
+        _:
+            return 1

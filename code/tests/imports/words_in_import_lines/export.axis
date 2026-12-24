@@ -1,0 +1,4 @@
+import import from from
+
+export func number() -> i32:
+    return import() + 3

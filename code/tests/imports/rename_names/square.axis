@@ -1,0 +1,10 @@
+export Vec2: field:
+    x: i32
+    y: i32
+
+export Color: enum:
+    Red
+    Green
+
+export func area(side: i32) -> i32:
+    return side * side

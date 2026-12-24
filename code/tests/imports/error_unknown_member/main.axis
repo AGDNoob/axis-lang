@@ -1,0 +1,8 @@
+// ERROR: Field 'geometry.Vec2' has no member 'z'
+// ERROR AT: main.axis:8
+mode script
+
+import geometry
+
+v: geometry.Vec2
+writeln(v.z)

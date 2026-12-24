@@ -1,0 +1,9 @@
+// ERROR: 'limits.axis' cannot be imported, it has code outside of functions (line 4)
+// ERROR AT: main.axis:5
+mode compile
+
+import limits
+
+func main() -> i32:
+    writeln(limits.highest())
+    return 0

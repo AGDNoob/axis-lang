@@ -1,0 +1,11 @@
+// ERROR: 'geometry' is already the name of an imported file
+// ERROR AT: main.axis:9
+mode compile
+
+import geometry
+
+func main() -> i32:
+    when True:
+        geometry: i32 = 5
+        writeln(geometry)
+    return 0

@@ -1,0 +1,10 @@
+// ERROR: 'length2' is not defined here, write 'geometry.length2' or import the name
+// ERROR AT: main.axis:9
+mode compile
+
+import geometry
+
+func main() -> i32:
+    v: geometry.Vec2
+    writeln(length2(v))
+    return 0

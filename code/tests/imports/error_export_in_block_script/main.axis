@@ -1,0 +1,7 @@
+// ERROR: 'export' is only allowed at the top level of a file
+// ERROR AT: main.axis:6
+mode script
+
+when True:
+    export Vec2: field:
+        x: i32

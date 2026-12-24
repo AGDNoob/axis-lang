@@ -1,0 +1,10 @@
+import base
+import Pair from left
+
+export func total() -> i32:
+    v: base.Vec2 = base.Vec2(3, 6)
+    return base.sum(v)
+
+export func total_of_left() -> i32:
+    p: Pair
+    return base.sum(p.first) + base.sum(p.second)

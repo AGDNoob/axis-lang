@@ -1,0 +1,9 @@
+State: enum:
+    Alive
+    Dead
+
+export Player: field:
+    name: str
+    lives: (field; 3): [
+        states: (State; 2)
+    ]

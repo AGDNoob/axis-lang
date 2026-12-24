@@ -1,0 +1,11 @@
+// WARNING: unused import 'numbers'
+// WARNING AT: shapes.axis:1
+// WARNING: unused variable 'old'
+// WARNING AT: shapes.axis:4
+mode compile
+
+import shapes
+
+func main() -> i32:
+    writeln(shapes.area(2))
+    return 0

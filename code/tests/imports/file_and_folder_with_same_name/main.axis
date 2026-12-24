@@ -1,0 +1,14 @@
+// OUTPUT: 2
+// OUTPUT: circle
+// OUTPUT: shapes
+mode compile
+
+import shapes
+import shapes/circle
+import shapes/shapes as inner
+
+func main() -> i32:
+    writeln(shapes.count())
+    writeln(circle.circle())
+    writeln(inner.shapes())
+    return 0

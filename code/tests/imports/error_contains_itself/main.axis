@@ -1,0 +1,8 @@
+// ERROR: contains itself
+// ERROR AT: first.axis
+mode compile
+
+import first
+
+func main() -> i32:
+    return 0

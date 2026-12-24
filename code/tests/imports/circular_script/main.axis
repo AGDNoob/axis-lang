@@ -1,0 +1,12 @@
+// OUTPUT: 7
+// OUTPUT: closed
+mode script
+
+import room
+import door
+
+r: room.Room
+r.doors[1].number = 7
+writeln(room.last_number(r))
+when r.doors[0].state == door.State.Closed:
+    writeln("closed")

@@ -1,0 +1,8 @@
+// ERROR: expected '/' and the name of a file after '..'
+// ERROR AT: main.axis:5
+mode compile
+
+import ..
+
+func main() -> i32:
+    return 0

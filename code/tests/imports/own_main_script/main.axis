@@ -1,0 +1,9 @@
+// OUTPUT: 10
+// OUTPUT: 7
+mode script
+
+import tool
+import main from other
+
+writeln(tool.main(5))
+writeln(main())

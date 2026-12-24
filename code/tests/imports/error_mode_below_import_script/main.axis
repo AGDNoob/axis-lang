@@ -1,0 +1,7 @@
+// ERROR: 'mode' has to be the first line of the file
+// ERROR AT: main.axis:4
+import geometry
+mode script
+
+v: geometry.Vec2
+writeln(v.x)

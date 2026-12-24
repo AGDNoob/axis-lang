@@ -1,0 +1,20 @@
+// OUTPUT: 25
+// OUTPUT: 9
+// OUTPUT: 25
+// OUTPUT: 7
+mode compile
+
+import geometry as g
+import shapes/square as sq
+import geometry as again
+
+func main() -> i32:
+    v: g.Vec2 = g.Vec2(3, 4)
+    writeln(g.length2(v))
+    writeln(sq.area(3))
+    // both names are the same file
+    writeln(again.length2(v))
+    // the old name is free
+    geometry: i32 = 7
+    writeln(geometry)
+    return 0

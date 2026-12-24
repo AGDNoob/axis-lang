@@ -1,0 +1,47 @@
+import Item, Kind from item
+import ../output/table
+
+Entry: field:
+    index: i32
+    count: i32
+
+export Cart: field:
+    entries: (field; 8): [
+        index: i32
+        count: i32
+    ]
+    used: i32
+
+export func add(update c: Cart, update stock: (Item; 3), index: i32, count: i32) -> bool:
+    when stock[index].count < count:
+        return False
+    stock[index].count -= count
+    c.entries[c.used].index = index
+    c.entries[c.used].count = count
+    c.used += 1
+    return True
+
+func price(e: Entry, stock: (Item; 3)) -> i32:
+    return stock[e.index].price * e.count
+
+func price_of(c: Cart, i: i32, stock: (Item; 3)) -> i32:
+    return price(Entry(c.entries[i].index, c.entries[i].count), stock)
+
+export func total(c: Cart, stock: (Item; 3)) -> i32:
+    sum: i32 = 0
+    for i in range(0, c.used):
+        sum += price_of(c, i, stock)
+    return sum
+
+// 10 percent off when there is a book in the cart
+export func discount(c: Cart, stock: (Item; 3)) -> i32:
+    for i in range(0, c.used):
+        when stock[c.entries[i].index].kind == Kind.Book:
+            return total(c, stock) / 10
+    return 0
+
+export func show(c: Cart, stock: (Item; 3)):
+    for i in range(0, c.used):
+        write(c.entries[i].count)
+        write(" x ")
+        table.label(stock[c.entries[i].index].name, price_of(c, i, stock))

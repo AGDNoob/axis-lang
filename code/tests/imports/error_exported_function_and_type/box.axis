@@ -1,0 +1,5 @@
+export Box: field:
+    n: i32
+
+export func Box(n: i32) -> i32:
+    return n

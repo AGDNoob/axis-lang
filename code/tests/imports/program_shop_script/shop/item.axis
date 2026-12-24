@@ -1,0 +1,10 @@
+export Kind: enum:
+    Other
+    Food
+    Book
+
+export Item: field:
+    name: str
+    price: i32
+    count: i32
+    kind: Kind = Kind.Other

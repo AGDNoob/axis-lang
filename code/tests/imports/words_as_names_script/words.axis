@@ -1,0 +1,2 @@
+export func import():
+    export: i32 = 1

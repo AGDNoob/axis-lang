@@ -1,0 +1,9 @@
+// ERROR: 'Secret' is private in 'things.axis', write 'export' in front of it to use it here
+// ERROR AT: main.axis:8
+mode compile
+
+import things
+
+func main() -> i32:
+    s: things.Secret
+    return 0

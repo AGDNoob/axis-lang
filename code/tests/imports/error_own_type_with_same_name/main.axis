@@ -1,0 +1,12 @@
+// ERROR: Type mismatch in 'w': expected geometry.Vec2, got Vec2
+// ERROR AT: main.axis:12
+mode script
+
+import geometry
+
+Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+v: Vec2
+w: geometry.Vec2 = v

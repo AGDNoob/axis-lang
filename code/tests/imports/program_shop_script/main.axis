@@ -1,0 +1,32 @@
+// OUTPUT: 3 x tea: 750
+// OUTPUT: 1 x cup: 1200
+// OUTPUT: 2 x book: 3000
+// OUTPUT: ------
+// OUTPUT: total: 4950
+// OUTPUT: discount: 495
+// OUTPUT: to pay: 4455
+// OUTPUT: book is sold out
+// OUTPUT: empty cart: 0
+mode script
+
+import shop/cart
+import shop/item
+import Kind, Item from shop/item
+import line, label from output/table
+
+stock: (Item; 3) = [Item("tea", 250, 10, Kind.Food), item.Item("cup", 1200, 5), Item("book", 1500, 2, item.Kind.Book)]
+c: cart.Cart
+cart.add(c, stock, 0, 3)
+cart.add(c, stock, 1, 1)
+cart.add(c, stock, 2, 2)
+cart.show(c, stock)
+writeln(line(6))
+total: i32 = cart.total(c, stock)
+label("total", total)
+const discount: i32 = cart.discount(c, stock)
+label("discount", discount)
+label("to pay", total - discount)
+when not cart.add(c, stock, 2, 1):
+    writeln(stock[2].name + " is sold out")
+empty: cart.Cart
+label("empty cart", cart.total(empty, stock))

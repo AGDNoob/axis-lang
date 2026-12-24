@@ -1,0 +1,10 @@
+// ERROR: 'geometry' is a file, not a value
+// ERROR AT: main.axis:8
+mode compile
+
+import geometry
+
+func main() -> i32:
+    x: i32 = geometry
+    writeln(x)
+    return 0

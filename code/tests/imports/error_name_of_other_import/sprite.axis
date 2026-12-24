@@ -1,0 +1,4 @@
+import Vec2 from geometry
+
+export Sprite: field:
+    position: Vec2

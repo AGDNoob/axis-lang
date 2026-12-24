@@ -1,0 +1,10 @@
+// ERROR: Enum 'light.Color' has no variant 'Blue'
+// ERROR AT: main.axis:8
+mode compile
+
+import light
+
+func main() -> i32:
+    c: light.Color = light.Color.Blue
+    writeln(c)
+    return 0

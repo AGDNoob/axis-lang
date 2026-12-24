@@ -1,0 +1,8 @@
+// ERROR: 'import' has to be at the top of the file, before all other code
+// ERROR AT: main.axis:8
+mode compile
+
+func main() -> i32:
+    return 0
+
+import geometry

@@ -1,0 +1,5 @@
+import Room from room
+
+export func rooms() -> i32:
+    r: Room
+    return r.width - 2

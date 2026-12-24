@@ -1,0 +1,22 @@
+// OUTPUT: Hello Bob!
+// OUTPUT: <<Bob>>
+// OUTPUT: same
+// OUTPUT: a, b, c
+// OUTPUT: true
+// OUTPUT: =====
+mode compile
+
+import text
+import join from text
+
+func main() -> i32:
+    name: str = "Bob"
+    writeln(text.greet(name))
+    writeln(text.quote(text.quote(name)))
+    when text.quote("x") == "<x>":
+        writeln("same")
+    parts: (str; 3) = ["a", "b", "c"]
+    writeln(join(parts, ", "))
+    writeln(text.is_empty("") and not text.is_empty(name))
+    writeln(text.line(5))
+    return 0

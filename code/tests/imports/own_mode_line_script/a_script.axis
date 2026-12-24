@@ -1,0 +1,4 @@
+mode script
+
+export func show():
+    writeln("script")

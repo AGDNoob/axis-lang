@@ -1,0 +1,21 @@
+import grid
+import Grid from grid
+
+func neighbours(g: Grid, x: i32, y: i32) -> i32:
+    count: i32 = 0
+    for dy in range(-1, 2):
+        for dx in range(-1, 2):
+            when dx == 0 and dy == 0:
+                skip
+            when grid.get(g, x + dx, y + dy):
+                count += 1
+    return count
+
+export func step(update g: Grid):
+    next: Grid
+    for y in range(0, grid.size()):
+        for x in range(0, grid.size()):
+            n: i32 = neighbours(g, x, y)
+            when n == 3 or n == 2 and grid.get(g, x, y):
+                grid.set(next, x, y)
+    g = next

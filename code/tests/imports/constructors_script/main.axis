@@ -1,0 +1,16 @@
+// OUTPUT: 3
+// OUTPUT: 10
+// OUTPUT: 26
+// OUTPUT: 10
+mode script
+
+import geometry
+import Vec2 as Point from geometry
+
+a: geometry.Vec2 = geometry.Vec2(1, 2)
+writeln(geometry.sum(a))
+l: geometry.Line = geometry.Line(Point(1, 2), geometry.Vec2(3, 4))
+writeln(geometry.sum(l.start) + geometry.sum(l.end))
+writeln(geometry.sum(Point(12, 14)))
+d: geometry.Line
+writeln(geometry.sum(d.end))

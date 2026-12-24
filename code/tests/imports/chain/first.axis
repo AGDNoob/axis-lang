@@ -1,0 +1,7 @@
+import second
+
+export func run(n: i32) -> i32:
+    return second.run(n * 2) + 100
+
+export func depth() -> i32:
+    return 1

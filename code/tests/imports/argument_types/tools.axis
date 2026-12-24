@@ -1,0 +1,19 @@
+export func add64(a: i64, b: i64) -> i64:
+    return a + b
+
+export func add8(a: u8, b: u8) -> u8:
+    return a + b
+
+export func sum9(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32, i: i32) -> i32:
+    return a + b + c + d + e + f + g + h + i
+
+export func negate(n: i16) -> i16:
+    return -n
+
+export func is_big(n: u32) -> bool:
+    return n > 255
+
+export func pick(first: bool, a: i32, b: i32) -> i32:
+    when first:
+        return a
+    return b

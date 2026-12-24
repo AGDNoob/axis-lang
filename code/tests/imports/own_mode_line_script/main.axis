@@ -1,0 +1,9 @@
+// OUTPUT: script
+// OUTPUT: compile
+mode script
+
+import a_script
+import a_program
+
+a_script.show()
+a_program.show()

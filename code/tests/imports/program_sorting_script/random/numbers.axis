@@ -1,0 +1,8 @@
+export Random: field:
+    seed: i64
+
+export func next(update r: Random, limit: i32) -> i32:
+    r.seed = (r.seed * 1_103_515_245 + 12_345) % 2_147_483_648
+    n: i64 = r.seed / 65_536 % 100
+    small: i32 = copy n as i32
+    return small % limit

@@ -1,0 +1,6 @@
+// ERROR: 'import' has to be at the top of the file, before all other code
+// ERROR AT: main.axis:6
+mode script
+
+writeln("start")
+import length2 from geometry

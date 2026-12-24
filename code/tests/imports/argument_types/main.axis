@@ -1,0 +1,19 @@
+// OUTPUT: 3000000005
+// OUTPUT: 250
+// OUTPUT: 45
+// OUTPUT: -7
+// OUTPUT: true
+// OUTPUT: 10
+mode compile
+
+import tools
+
+func main() -> i32:
+    // number literals get the type of the parameter, also in another file
+    writeln(tools.add64(3_000_000_000, 5))
+    writeln(tools.add8(200, 50))
+    writeln(tools.sum9(1, 2, 3, 4, 5, 6, 7, 8, 9))
+    writeln(tools.negate(7))
+    writeln(tools.is_big(300))
+    writeln(tools.pick(True, 10, 20))
+    return 0

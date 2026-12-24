@@ -1,0 +1,6 @@
+export Color: enum:
+    Red
+    Green
+
+export func now() -> Color:
+    return Color.Green

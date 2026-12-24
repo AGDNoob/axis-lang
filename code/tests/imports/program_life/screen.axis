@@ -1,0 +1,16 @@
+import grid
+
+export func show(g: grid.Grid):
+    alive: i32 = 0
+    for y in range(0, grid.size()):
+        for x in range(0, grid.size()):
+            when x > 0:
+                write(" ")
+            when grid.get(g, x, y):
+                alive += 1
+                write("#")
+            else:
+                write(".")
+        writeln("")
+    write("alive: ")
+    writeln(alive)

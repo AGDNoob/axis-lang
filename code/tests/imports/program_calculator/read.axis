@@ -1,0 +1,6 @@
+export func number() -> i64:
+    n: i64 = input()
+    while n_input_failed():
+        writeln("not a number")
+        n = input()
+    return n

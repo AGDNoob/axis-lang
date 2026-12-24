@@ -1,0 +1,9 @@
+export Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+export func length2(v: Vec2) -> i32:
+    return square(v.x) + square(v.y)
+
+func square(n: i32) -> i32:
+    return n * n

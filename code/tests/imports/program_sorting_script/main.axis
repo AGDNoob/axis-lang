@@ -1,0 +1,36 @@
+// OUTPUT: 81 33 69 61 56 93
+// OUTPUT: 33 56 61 69 81 93
+// OUTPUT: 93 81 69 61 56 33
+// OUTPUT: 33 56 61 69 81 93
+// OUTPUT: bubble: 7
+// OUTPUT: quick: 3
+mode script
+
+import list
+import random/numbers as random
+import sort/bubble
+import sort/quick
+import sort as sort_quick from sort/quick
+import Order from sort/order
+
+r: random.Random = random.Random(42)
+numbers: (i32; 6)
+for i in range(0, 6):
+    numbers[i] = random.next(r, 100)
+list.show(numbers)
+
+a: (i32; 6) = copy numbers
+moves: i32 = bubble.sort(a, Order.Up)
+list.show(a)
+
+b: (i32; 6) = copy numbers
+sort_quick(b, Order.Down)
+list.show(b)
+b = copy numbers
+quick_moves: i32 = quick.sort(b, Order.Up)
+list.show(b)
+
+write("bubble: ")
+writeln(moves)
+write("quick: ")
+writeln(quick_moves)

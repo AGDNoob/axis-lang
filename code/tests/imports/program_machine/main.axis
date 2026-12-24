@@ -1,0 +1,38 @@
+// OUTPUT: 120
+// OUTPUT: 15
+// OUTPUT: stack is empty
+// OUTPUT: steps: 123
+mode compile
+
+import machine/code
+import machine/code as c
+import run, Result from machine/run
+import programs
+
+// A small stack machine. The program is a list of commands.
+func execute(p: code.Program, first: i64, update steps: i32):
+    r: Result
+    run(p, first, r)
+    steps += r.steps
+    match r.state:
+        c.State.Done:
+            writeln(r.value)
+        c.State.Empty:
+            writeln("stack is empty")
+        _:
+            writeln("too many steps")
+
+func main() -> i32:
+    steps: i32 = 0
+    p: code.Program
+    programs.factorial(p)
+    execute(p, 5, steps)
+    sum: code.Program
+    programs.sum(sum)
+    execute(sum, 5, steps)
+    broken: code.Program
+    c.add(broken, c.Op.Add, 0)
+    execute(broken, 1, steps)
+    write("steps: ")
+    writeln(steps)
+    return 0

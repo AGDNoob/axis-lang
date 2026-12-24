@@ -1,0 +1,14 @@
+// OUTPUT: 6
+// OUTPUT: 9
+// OUTPUT: 9
+mode compile
+
+import left
+import right
+
+func main() -> i32:
+    // left and right use the type of base.axis, main does not need to know it
+    writeln(left.total())
+    writeln(right.total())
+    writeln(right.total_of_left())
+    return 0

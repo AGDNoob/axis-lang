@@ -1,0 +1,19 @@
+// OUTPUT: start
+// OUTPUT: 42
+// OUTPUT: 8
+mode compile
+
+import helper
+
+export Settings: field:
+    size: i32 = 8
+
+export func twice(n: i32) -> i32:
+    return n * 2
+
+func main() -> i32:
+    writeln("start")
+    writeln(helper.run(21))
+    s: Settings
+    helper.show(s)
+    return 0

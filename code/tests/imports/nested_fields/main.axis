@@ -1,0 +1,44 @@
+// OUTPUT: Alice
+// OUTPUT: 50 100
+// OUTPUT: 3 4 5
+// OUTPUT: 11
+// OUTPUT: 60
+mode compile
+
+import Player, Team from game/player
+import Vec2 from game/vector
+import game/vector
+
+Match: field:
+    home: Team
+    center: vector.Vec2
+
+func print_point(v: Vec2):
+    write(v.x)
+    write(" ")
+    writeln(v.y)
+
+func main() -> i32:
+    p: Player
+    p.name = "Alice"
+    p.position.x = 50
+    p.position.y = 100
+    writeln(p.name)
+    print_point(p.position)
+
+    m: Match
+    m.home.players[1].position.x = 3
+    m.home.players[1].path[2].y = 4
+    center: Vec2 = Vec2(5, 6)
+    m.center = center
+    write(m.home.players[1].position.x)
+    write(" ")
+    write(m.home.players[1].path[2].y)
+    write(" ")
+    writeln(m.center.x)
+    writeln(vector.sum(m.center))
+
+    m.home.players[0] = p
+    m.home.players[0].position.x += 10
+    writeln(m.home.players[0].position.x)
+    return 0

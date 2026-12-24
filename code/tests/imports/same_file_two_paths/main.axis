@@ -1,0 +1,17 @@
+// OUTPUT: 5
+// OUTPUT: 7
+// OUTPUT: 7
+mode compile
+
+import geometry
+import tools/first
+import tools/second
+
+func main() -> i32:
+    // All files import geometry.axis through another path, but there is only one type Vec2
+    v: geometry.Vec2 = geometry.Vec2(2, 3)
+    writeln(first.sum(v))
+    second.move(v)
+    writeln(first.sum(v))
+    writeln(second.sum(v))
+    return 0

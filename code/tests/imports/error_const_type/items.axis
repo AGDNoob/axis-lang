@@ -1,0 +1,6 @@
+export Item: field:
+    const id: i32 = 4
+    count: i32
+
+export const Fixed: field:
+    x: i32 = 9

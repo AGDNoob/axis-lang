@@ -1,0 +1,10 @@
+// OUTPUT: 12
+// OUTPUT: 27
+mode script
+
+import shapes/circle as c
+import area as square_area, Vec2 as Point from shapes/square
+
+p: Point = Point(3, 4)
+writeln(c.area(2))
+writeln(square_area(p.x) * 3)

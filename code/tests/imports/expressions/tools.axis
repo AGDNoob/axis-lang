@@ -1,0 +1,17 @@
+export func add(a: i32, b: i32) -> i32:
+    return a + b
+
+export func twice(n: i32) -> i32:
+    return add(n, n)
+
+export func five() -> i32:
+    return 5
+
+export func zero() -> i32:
+    return 0
+
+export func is_even(n: i32) -> bool:
+    return n % 2 == 0
+
+export func say(s: str):
+    writeln(s)

@@ -1,0 +1,4 @@
+import First from first
+
+export Second: field:
+    first: First

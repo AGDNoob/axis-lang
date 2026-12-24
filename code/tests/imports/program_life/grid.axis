@@ -1,0 +1,30 @@
+import Cell, Point as P from types
+
+// other files can write grid.Point, because this is a type of its own
+export Point: field:
+    x: i32 = 0
+    y: i32 = 0
+
+export Grid: field:
+    cells: (Cell; 36)
+
+export func size() -> i32:
+    return 6
+
+func index(p: P) -> i32:
+    // the grid has no border, the other side is next to it
+    return (p.y + size()) % size() * size() + (p.x + size()) % size()
+
+export func get(g: Grid, x: i32, y: i32) -> bool:
+    return g.cells[index(P(x, y))] == Cell.Alive
+
+export func set(update g: Grid, x: i32, y: i32):
+    g.cells[index(P(x, y))] = Cell.Alive
+
+export func first(g: Grid, update found: Point):
+    @search for y in range(0, size()):
+        for x in range(0, size()):
+            when get(g, x, y):
+                found.x = x
+                found.y = y
+                stop @search

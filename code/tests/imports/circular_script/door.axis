@@ -1,0 +1,10 @@
+import DoorCount from room
+
+export State: enum:
+    Open
+    Closed
+
+export Door: field:
+    number: i32
+    state: State = State.Closed
+    count: DoorCount = DoorCount.Two

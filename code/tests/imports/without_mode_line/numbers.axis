@@ -1,0 +1,5 @@
+# a comment above the imports
+
+import two from more/numbers
+export func double(n: i32) -> i32:
+    return n * two()

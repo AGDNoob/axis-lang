@@ -1,0 +1,10 @@
+import Door from door
+
+export DoorCount: enum:
+    Two = 2
+
+export Room: field:
+    doors: (Door; 2)
+
+export func last_number(r: Room) -> i32:
+    return r.doors[1].number

@@ -1,0 +1,11 @@
+// ERROR: 'length2' is already defined in line 7
+// ERROR AT: main.axis
+mode compile
+
+import length2 from geometry
+
+func length2(n: i32) -> i32:
+    return n
+
+func main() -> i32:
+    return 0

@@ -1,0 +1,6 @@
+import odd
+
+export func is_even(n: i32) -> bool:
+    when n == 0:
+        return True
+    return odd.is_odd(n - 1)

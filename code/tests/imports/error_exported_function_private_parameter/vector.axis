@@ -1,0 +1,5 @@
+Vec2: field:
+    x: i32
+
+export func sum(first: i32, points: (Vec2; 3)) -> i32:
+    return first + points[0].x

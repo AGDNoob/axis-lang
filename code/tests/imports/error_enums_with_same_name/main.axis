@@ -1,0 +1,12 @@
+// ERROR: Type mismatch in binary operation: 'paint.Color' vs 'light.Color'
+// ERROR AT: main.axis:10
+mode compile
+
+import paint
+import light
+
+func main() -> i32:
+    c: paint.Color = paint.Color.Red
+    when c == light.Color.Red:
+        writeln(c)
+    return 0

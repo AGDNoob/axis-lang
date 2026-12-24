@@ -1,0 +1,28 @@
+export Op: enum u8:
+    Stop
+    Push
+    Add
+    Mul
+    Load
+    Store
+    Jump
+    JumpIfZero
+
+export State: enum:
+    Running
+    Done
+    Empty
+    TooLong
+
+export Command: field:
+    op: Op = Op.Stop
+    value: i64
+
+export Program: field:
+    commands: (Command; 20)
+    count: i32
+
+export func add(update p: Program, op: Op, value: i64):
+    p.commands[p.count].op = op
+    p.commands[p.count].value = value
+    p.count += 1

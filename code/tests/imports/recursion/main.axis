@@ -1,0 +1,18 @@
+// OUTPUT: 3628800
+// OUTPUT: 55
+// OUTPUT: true
+// OUTPUT: false
+// OUTPUT: 100
+mode compile
+
+import numbers
+import is_even from even
+
+func main() -> i32:
+    writeln(numbers.factorial(10))
+    writeln(numbers.fib(10))
+    writeln(is_even(100))
+    writeln(is_even(7))
+    // deep enough that it needs a real stack
+    writeln(numbers.count(100))
+    return 0

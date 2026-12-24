@@ -1,0 +1,7 @@
+// ERROR: Return type mismatch: expected i32, got str
+// ERROR AT: common/numbers.axis:2
+mode script
+
+import shapes/circle
+
+writeln(circle.area(2))

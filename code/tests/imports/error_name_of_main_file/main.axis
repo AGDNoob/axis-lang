@@ -1,0 +1,12 @@
+// ERROR: Undefined function: twice
+// ERROR AT: helper.axis:3
+mode compile
+
+import helper
+
+export func twice(n: i32) -> i32:
+    return n * 2
+
+func main() -> i32:
+    writeln(helper.run(2) + twice(1))
+    return 0

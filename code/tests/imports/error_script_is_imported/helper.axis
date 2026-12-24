@@ -1,0 +1,4 @@
+import main
+
+export func run(n: i32) -> i32:
+    return main.twice(n)

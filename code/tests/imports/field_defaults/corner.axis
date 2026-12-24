@@ -1,0 +1,3 @@
+export Corner: field:
+    x: i32 = 7
+    y: i64 = -3

@@ -1,0 +1,7 @@
+// ERROR: Arg 1 to 'geometry.length2': expected geometry.Vec2, got i32
+// ERROR AT: main.axis:7
+mode script
+
+import length2 from geometry
+
+writeln(length2(5))

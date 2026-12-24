@@ -1,0 +1,16 @@
+import DoorCount from room
+import rooms from house
+
+export State: enum:
+    Open
+    Closed
+
+export Door: field:
+    number: i32
+    state: State = State.Closed
+    count: DoorCount = DoorCount.Two
+
+export func passage(n: i32) -> i32:
+    when rooms() == 3:
+        return n
+    return 0

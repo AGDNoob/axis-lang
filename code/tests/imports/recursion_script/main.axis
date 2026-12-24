@@ -1,0 +1,11 @@
+// OUTPUT: 3628800
+// OUTPUT: true
+// OUTPUT: false
+mode script
+
+import factorial from numbers
+import even
+
+writeln(factorial(10))
+writeln(even.is_even(100))
+writeln(even.is_even(7))

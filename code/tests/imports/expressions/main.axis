@@ -1,0 +1,46 @@
+// OUTPUT: 14
+// OUTPUT: 1
+// OUTPUT: 2
+// OUTPUT: 9
+// OUTPUT: -5
+// OUTPUT: yes
+// OUTPUT: 30
+// OUTPUT: 16
+// OUTPUT: hello
+// OUTPUT: 0 2 4
+// OUTPUT: 3
+mode compile
+
+import tools
+import five from tools
+
+func main() -> i32:
+    // calls of imported functions at every place where a value can be
+    writeln(tools.add(tools.add(2, 3), tools.twice(2)) + five())
+    writeln(tools.twice(3) % five())
+    n: i32 = tools.twice(1)
+    writeln(n)
+    n = five() + tools.twice(n)
+    writeln(n)
+    writeln(-tools.five())
+    when tools.is_even(4) and not tools.is_even(5) or False:
+        writeln("yes")
+    list: (i32; 3) = [10, five() * 4, tools.add(10, 20)]
+    writeln(list[tools.twice(1)])
+    n -= five() - tools.add(1, 1)
+    list[tools.five() - 5] += n
+    writeln(list[0])
+    tools.say("hello")
+    for i in range(tools.zero(), five(), tools.twice(1)):
+        when i > 0:
+            write(" ")
+        write(i)
+    writeln("")
+    match tools.twice(3):
+        6:
+            writeln(3)
+        _:
+            writeln(4)
+    // the result is not needed
+    tools.add(1, 2)
+    return 0

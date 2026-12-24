@@ -1,0 +1,44 @@
+// OUTPUT: 6
+// OUTPUT: 20
+// OUTPUT: 3 4
+// OUTPUT: 9
+// OUTPUT: 7
+// OUTPUT: second
+mode compile
+
+import words
+
+// import, export and from are only special at the start of a file or definition
+from: field:
+    import: i32 = 3
+    export: i32 = 4
+
+Kind: enum:
+    import
+    export
+
+func export(import: i32, from: i32) -> i32:
+    export: i32 = import * from
+    return export
+
+func main() -> i32:
+    import: i32 = 5
+    import += 1
+    writeln(import)
+    from: i32 = 4
+    from = from + 1
+    writeln(export(from, 4))
+    range_of: from
+    write(range_of.import)
+    write(" ")
+    writeln(range_of.export)
+    writeln(words.from(8))
+    w: words.export = words.export(7)
+    writeln(w.from)
+    kind: Kind = Kind.export
+    match kind:
+        Kind.import:
+            writeln("first")
+        Kind.export:
+            writeln("second")
+    return 0

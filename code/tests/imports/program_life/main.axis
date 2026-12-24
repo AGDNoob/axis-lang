@@ -1,0 +1,43 @@
+// OUTPUT: . # . . . .
+// OUTPUT: . . # . . .
+// OUTPUT: # # # . . .
+// OUTPUT: . . . . . .
+// OUTPUT: . . . . . .
+// OUTPUT: . . . . . .
+// OUTPUT: alive: 5
+// OUTPUT: . . . . . .
+// OUTPUT: . . # . . .
+// OUTPUT: . . . # . .
+// OUTPUT: . # # # . .
+// OUTPUT: . . . . . .
+// OUTPUT: . . . . . .
+// OUTPUT: alive: 5
+// OUTPUT: moved by 1 and 1
+mode compile
+
+import grid
+import rules
+import screen as output
+
+// Game of life: after four steps a glider has moved one cell down and right
+func main() -> i32:
+    g: grid.Grid
+    grid.set(g, 1, 0)
+    grid.set(g, 2, 1)
+    for x in range(0, 3):
+        grid.set(g, x, 2)
+    output.show(g)
+
+    start: grid.Point
+    grid.first(g, start)
+    for i in range(0, 4):
+        rules.step(g)
+    output.show(g)
+
+    now: grid.Point
+    grid.first(g, now)
+    write("moved by ")
+    write(now.x - start.x)
+    write(" and ")
+    writeln(now.y - start.y)
+    return 0

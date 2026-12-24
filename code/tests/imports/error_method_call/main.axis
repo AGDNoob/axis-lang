@@ -1,0 +1,8 @@
+// ERROR: 'p' is not an imported file
+// ERROR AT: main.axis:8
+mode script
+
+import move, Vec2 from vector
+
+p: Vec2
+p.move(1, 2)

@@ -1,0 +1,8 @@
+// ERROR: unexpected '-' after the import (file names can only have letters, digits and '_')
+// ERROR AT: main.axis:5
+mode compile
+
+import my-file
+
+func main() -> i32:
+    return 0

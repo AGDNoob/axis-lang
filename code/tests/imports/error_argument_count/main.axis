@@ -1,0 +1,10 @@
+// ERROR: 'geometry.length2' expects 1 args, got 2
+// ERROR AT: main.axis:9
+mode compile
+
+import geometry
+
+func main() -> i32:
+    v: geometry.Vec2
+    writeln(geometry.length2(v, v))
+    return 0

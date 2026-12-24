@@ -1,0 +1,9 @@
+import Vec2, sum from base
+
+export Pair: field:
+    first: Vec2
+    second: Vec2 = Vec2(4, 5)
+
+export func total() -> i32:
+    v: Vec2 = Vec2(2, 4)
+    return sum(v)

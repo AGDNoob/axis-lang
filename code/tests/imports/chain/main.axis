@@ -1,0 +1,10 @@
+// OUTPUT: 124
+// OUTPUT: 1
+mode compile
+
+import first
+
+func main() -> i32:
+    writeln(first.run(1))
+    writeln(first.depth())
+    return 0

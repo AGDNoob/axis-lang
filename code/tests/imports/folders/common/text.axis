@@ -1,0 +1,2 @@
+export func tag(s: str) -> str:
+    return "<" + s + ">"

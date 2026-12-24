@@ -1,0 +1,14 @@
+// WARNING: unused import 'numbers'
+// WARNING AT: main.axis:8
+// WARNING: unused import 'square'
+// WARNING AT: main.axis:9
+mode compile
+
+import geometry
+import numbers
+import area, square from shapes
+
+func main() -> i32:
+    v: geometry.Vec2
+    writeln(v.x + area(2))
+    return 0

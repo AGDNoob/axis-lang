@@ -1,0 +1,4 @@
+export func factorial(n: i32) -> i32:
+    when n <= 1:
+        return 1
+    return n * factorial(n - 1)

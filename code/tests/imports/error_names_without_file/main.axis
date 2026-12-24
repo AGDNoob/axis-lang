@@ -1,0 +1,8 @@
+// ERROR: expected 'from' and a file after the names: import a, b from file
+// ERROR AT: main.axis:5
+mode compile
+
+import circle, square
+
+func main() -> i32:
+    return 0

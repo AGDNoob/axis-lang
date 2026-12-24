@@ -1,0 +1,4 @@
+import numbers
+
+export func area(r: i32) -> i32:
+    return 3 * numbers.square(r)

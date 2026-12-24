@@ -1,0 +1,11 @@
+// ERROR: Arg 1 to 'geometry.length2': expected geometry.Vec2, got vector.Vec2
+// ERROR AT: main.axis:10
+mode compile
+
+import geometry
+import vector
+
+func main() -> i32:
+    v: vector.Vec2
+    writeln(geometry.length2(v))
+    return 0

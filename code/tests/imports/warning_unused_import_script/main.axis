@@ -1,0 +1,9 @@
+// WARNING: unused import 'g'
+// WARNING AT: main.axis:6
+mode script
+
+import length2, Vec2 from geometry
+import geometry as g
+
+v: Vec2
+writeln(length2(v))

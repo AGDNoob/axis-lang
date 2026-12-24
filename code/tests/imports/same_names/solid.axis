@@ -1,0 +1,16 @@
+export Vec: field:
+    x: i64
+    y: i64
+    z: i64
+
+export func size(v: Vec) -> i64:
+    return help(v.x, v.y, v.z)
+
+export func show():
+    writeln(title())
+
+func help(a: i64, b: i64, c: i64) -> i64:
+    return a * b * c
+
+func title() -> str:
+    return "solid"

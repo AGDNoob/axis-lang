@@ -1,0 +1,13 @@
+// INPUT: x
+// INPUT: 12
+// INPUT: Bob
+// OUTPUT: again
+// OUTPUT: 13
+// OUTPUT: Hello Bob
+mode script
+
+import ask
+
+n: i32 = ask.number()
+writeln(n + 1)
+writeln("Hello " + ask.line())

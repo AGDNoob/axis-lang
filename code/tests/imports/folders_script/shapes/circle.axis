@@ -1,0 +1,8 @@
+import ../common/text
+import square from helpers/numbers
+
+export func area(radius: i32) -> i32:
+    return 3 * square(radius)
+
+export func name() -> str:
+    return text.tag("circle")

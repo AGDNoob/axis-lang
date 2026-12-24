@@ -1,0 +1,9 @@
+// ERROR: 'Vec2' is already imported in line 5
+// ERROR AT: main.axis:6
+mode compile
+
+import Vec2 from geometry
+import Vec2 from vector
+
+func main() -> i32:
+    return 0

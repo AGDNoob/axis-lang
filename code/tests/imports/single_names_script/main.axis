@@ -1,0 +1,19 @@
+// OUTPUT: 25
+// OUTPUT: y
+// OUTPUT: 8
+mode script
+
+import Vec2, length2, Axis from geometry
+import double from numbers
+
+func longest(v: Vec2) -> Axis:
+    when v.x > v.y:
+        return Axis.X
+    return Axis::Y
+
+v: Vec2 = Vec2(3, 4)
+writeln(length2(v))
+when longest(v) == Axis.Y:
+    writeln("y")
+v.y = double(v.y)
+writeln(v.y)

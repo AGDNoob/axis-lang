@@ -1,0 +1,34 @@
+export Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+export func move(update v: Vec2, dx: i32, dy: i32):
+    v.x += dx
+    v.y += dy
+
+export func moved_x(copy v: Vec2) -> i32:
+    v.x += 100
+    return v.x
+
+export func reset(update v: Vec2):
+    zero: Vec2
+    v = zero
+
+export func double(update n: i32):
+    n = n * 2
+
+export func halved(copy n: i32) -> i32:
+    n = n / 2
+    return n
+
+export func swap(update a: i32, update b: i32):
+    temp: i32 = a
+    a = b
+    b = temp
+
+export func double_all(update list: (i32; 3)):
+    for i in range(0, 3):
+        double_at(list, i)
+
+func double_at(update list: (i32; 3), i: i32):
+    list[i] *= 2

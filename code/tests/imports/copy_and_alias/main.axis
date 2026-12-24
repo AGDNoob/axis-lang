@@ -1,0 +1,24 @@
+// OUTPUT: 1
+// OUTPUT: 99
+// OUTPUT: 99
+// OUTPUT: 5
+// OUTPUT: 1
+mode compile
+
+import geometry
+
+func main() -> i32:
+    a: geometry.Vec2 = geometry.Vec2(1, 2)
+    b: geometry.Vec2 = copy a
+    b.x = 99
+    writeln(a.x)
+    same: geometry.Vec2 = alias b
+    writeln(same.x)
+    c: geometry.Vec2
+    c = b
+    b.x = 5
+    writeln(c.x)
+    writeln(same.x)
+    axis: geometry.Axis = copy geometry.Axis.Y
+    writeln(axis)
+    return 0

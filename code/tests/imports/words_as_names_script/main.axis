@@ -1,0 +1,27 @@
+// OUTPUT: 6
+// OUTPUT: 7
+// OUTPUT: a file
+// OUTPUT: 12
+// OUTPUT: 0
+// OUTPUT: 1
+mode script
+
+import words
+
+import: i32 = 5
+import += 1
+writeln(import)
+export: i32 = 0
+export = import + 1
+writeln(export)
+from: str = "a file"
+writeln(from)
+
+func from(n: i32) -> i32:
+    return n * 2
+
+from(1)
+writeln(from(import))
+for import in range(0, 2):
+    writeln(import)
+words.import()

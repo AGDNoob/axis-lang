@@ -1,0 +1,5 @@
+import numbers
+
+export func area(side: i32) -> i32:
+    old: i32 = side
+    return side * side

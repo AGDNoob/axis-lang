@@ -1,0 +1,8 @@
+// ERROR: 'text' is already imported in line 5
+// ERROR AT: main.axis:6
+mode script
+
+import menu/text
+import game/text
+
+writeln(text.title())

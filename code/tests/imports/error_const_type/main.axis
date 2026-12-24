@@ -1,0 +1,8 @@
+// ERROR: Cannot assign to const member 'x' of 'items.Fixed'
+// ERROR AT: main.axis:8
+mode script
+
+import Fixed from items
+
+f: Fixed
+f.x += 1

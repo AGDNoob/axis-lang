@@ -1,0 +1,7 @@
+// ERROR: 'geometry.Vec2' is not a value
+// ERROR AT: main.axis:7
+mode script
+
+import geometry
+
+writeln(geometry.Vec2)

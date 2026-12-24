@@ -1,0 +1,16 @@
+// OUTPUT: Alice
+// OUTPUT: 50
+// OUTPUT: 9
+// OUTPUT: 100
+mode script
+
+import player
+
+p: player.Player
+p.name = "Alice"
+p.position.x = 50
+p.path[1].y = 9
+writeln(p.name)
+writeln(p.position.x)
+writeln(p.path[1].y)
+writeln(p.hp)

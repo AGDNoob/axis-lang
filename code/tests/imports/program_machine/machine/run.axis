@@ -1,0 +1,48 @@
+import code
+import State, Op from code
+import stack
+import ../machine/stack as st
+
+export Result: field:
+    state: State = State.Running
+    value: i64
+    steps: i32
+
+export func run(p: code.Program, first: i64, update r: Result):
+    s: stack.Stack
+    memory: (i64; 4) = [first, 0, 0, 0]
+    state: State = State.Running
+    at: i32 = 0
+    while state == State.Running and r.steps < 1000:
+        r.steps += 1
+        value: i64 = copy p.commands[at].value
+        op: Op = p.commands[at].op
+        at += 1
+        match op:
+            Op.Stop:
+                r.value = stack.pop(s, state)
+                state = State.Done
+            Op.Push:
+                stack.push(s, value)
+            Op.Add:
+                a: i64 = stack.pop(s, state)
+                b: i64 = st.pop(s, state)
+                stack.push(s, a + b)
+            Op.Mul:
+                a: i64 = stack.pop(s, state)
+                b: i64 = st.pop(s, state)
+                stack.push(s, a * b)
+            Op.Load:
+                stack.push(s, memory[value])
+            Op.Store:
+                memory[value] = stack.pop(s, state)
+            Op.Jump:
+                at = small(value)
+            Op.JumpIfZero:
+                when stack.pop(s, state) == 0:
+                    at = small(value)
+    r.state = state
+
+func small(n: i64) -> i32:
+    result: i32 = copy n as i32
+    return result

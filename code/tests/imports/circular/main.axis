@@ -1,0 +1,16 @@
+// OUTPUT: 7
+// OUTPUT: closed
+// OUTPUT: 15
+mode compile
+
+import room
+import State from door
+
+func main() -> i32:
+    r: room.Room
+    r.doors[1].number = 7
+    writeln(room.last_number(r))
+    when r.doors[0].state == State.Closed:
+        writeln("closed")
+    writeln(room.size(r))
+    return 0

@@ -1,0 +1,14 @@
+export func greet(name: str) -> str:
+    return "Hello " + name + "!"
+
+export func quote(s: str) -> str:
+    return "<" + s + ">"
+
+export func join(parts: (str; 3), between: str) -> str:
+    return parts[0] + between + parts[1] + between + parts[2]
+
+export func line(n: i32) -> str:
+    s: str = ""
+    for i in range(0, n):
+        s = s + "="
+    return s

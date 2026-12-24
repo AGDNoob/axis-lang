@@ -1,0 +1,16 @@
+// The files import each other and use the types of each other
+import Door, passage from door
+import house
+
+export const DoorCount: enum:
+    Two = 2
+
+export Room: field:
+    doors: (Door; 2)
+    width: i32 = 5
+
+export func last_number(r: Room) -> i32:
+    return r.doors[1].number
+
+export func size(r: Room) -> i32:
+    return passage(r.width) * house.rooms()

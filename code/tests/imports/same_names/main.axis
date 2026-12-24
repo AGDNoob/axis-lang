@@ -1,0 +1,34 @@
+// OUTPUT: 3
+// OUTPUT: 60
+// OUTPUT: 1000
+// OUTPUT: 7
+// OUTPUT: flat
+// OUTPUT: solid
+// OUTPUT: main
+mode compile
+
+import flat
+import solid
+
+// All three files have a type Vec, and functions size and help
+Vec: field:
+    n: i32 = 7
+
+func size(v: Vec) -> i32:
+    return help() + v.n - 1000
+
+func help() -> i32:
+    return 1000
+
+func main() -> i32:
+    a: flat.Vec = flat.Vec(1, 2)
+    b: solid.Vec = solid.Vec(3, 4, 5)
+    c: Vec
+    writeln(flat.size(a))
+    writeln(solid.size(b))
+    writeln(help())
+    writeln(size(c))
+    flat.show()
+    solid.show()
+    writeln("main")
+    return 0

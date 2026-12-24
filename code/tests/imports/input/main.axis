@@ -1,0 +1,15 @@
+// INPUT: x
+// INPUT: 12
+// INPUT: Bob
+// OUTPUT: again
+// OUTPUT: 13
+// OUTPUT: Hello Bob
+mode compile
+
+import ask
+
+func main() -> i32:
+    n: i32 = ask.number()
+    writeln(n + 1)
+    writeln("Hello " + ask.line())
+    return 0

@@ -1,0 +1,16 @@
+import State from code
+
+export Stack: field:
+    values: (i64; 16)
+    count: i32
+
+export func push(update s: Stack, value: i64):
+    s.values[s.count] = value
+    s.count += 1
+
+export func pop(update s: Stack, update state: State) -> i64:
+    when s.count == 0:
+        state = State.Empty
+        return 0
+    s.count -= 1
+    return s.values[s.count]

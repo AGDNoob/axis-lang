@@ -1,0 +1,4 @@
+export func name() -> str:
+    return "limits"
+
+export const limit: i32 = 10

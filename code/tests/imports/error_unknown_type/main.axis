@@ -1,0 +1,11 @@
+// ERROR: there is no 'Vec3' in 'geometry.axis'
+// ERROR AT: main.axis:7
+mode compile
+
+import geometry
+
+func show(v: geometry.Vec3):
+    writeln(v.x)
+
+func main() -> i32:
+    return 0

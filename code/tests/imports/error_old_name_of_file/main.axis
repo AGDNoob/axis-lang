@@ -1,0 +1,8 @@
+// ERROR: 'geometry' is not an imported file
+// ERROR AT: main.axis:8
+mode script
+
+import geometry as g
+
+v: g.Vec2
+writeln(geometry.length2(v))

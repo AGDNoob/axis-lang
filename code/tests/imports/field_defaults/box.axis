@@ -1,0 +1,19 @@
+import Corner from corner
+
+export Depth: enum:
+    Flat
+    Deep
+
+export Box: field:
+    name: str = "box"
+    corner: Corner
+    open: bool = True
+    depth: Depth = Depth.Deep
+    depth_is_deep: bool = True
+    sizes: (i32; 2) = [1, 2]
+    big: i64 = 9_000_000_009
+
+export func show_corner(c: Corner):
+    write(c.x)
+    write(" ")
+    writeln(c.y)

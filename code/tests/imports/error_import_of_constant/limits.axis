@@ -1,0 +1,4 @@
+export func highest() -> i32:
+    return 10
+
+const limit: i32 = 10

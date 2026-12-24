@@ -1,0 +1,10 @@
+// ERROR: 'main.axis' cannot be imported, it has code outside of functions (line 10)
+// ERROR AT: helper.axis:1
+mode script
+
+import helper
+
+export func twice(n: i32) -> i32:
+    return n * 2
+
+writeln(helper.run(2))

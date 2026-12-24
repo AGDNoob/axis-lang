@@ -1,0 +1,11 @@
+// ERROR: 'geometry' is already defined in line 7
+// ERROR AT: main.axis
+mode compile
+
+import geometry
+
+func geometry() -> i32:
+    return 1
+
+func main() -> i32:
+    return 0

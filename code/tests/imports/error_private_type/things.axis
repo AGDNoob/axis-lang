@@ -1,0 +1,6 @@
+Secret: field:
+    n: i32
+
+export func number() -> i32:
+    s: Secret
+    return s.n

@@ -1,0 +1,7 @@
+// ERROR: unterminated string literal
+// ERROR AT: text.axis:2
+mode script
+
+import text
+
+writeln(text.title())

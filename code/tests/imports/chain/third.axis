@@ -1,0 +1,5 @@
+export func run(n: i32) -> i32:
+    return n * 5 + 1
+
+export func depth() -> i32:
+    return 3

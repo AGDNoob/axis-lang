@@ -1,0 +1,10 @@
+// ERROR: 'geometry' is not an imported file, add 'import geometry' to use 'geometry.length2'
+// ERROR AT: main.axis:9
+mode compile
+
+import Vec2 from geometry
+
+func main() -> i32:
+    v: Vec2
+    writeln(geometry.length2(v))
+    return 0

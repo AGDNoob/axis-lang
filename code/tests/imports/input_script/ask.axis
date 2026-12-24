@@ -1,0 +1,12 @@
+export func number() -> i32:
+    n: i32 = 0
+    repeat:
+        n = input()
+        when not n_input_failed():
+            stop
+        writeln("again")
+    return n
+
+export func line() -> str:
+    s: str = input()
+    return s

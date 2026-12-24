@@ -1,0 +1,19 @@
+// OUTPUT: 1 2
+// OUTPUT: 3 4
+// OUTPUT: 16
+// OUTPUT: b
+mode script
+
+import geometry
+
+points: (geometry.Vec2; 2) = [geometry.Vec2(1, 2), geometry.Vec2(3, 4)]
+for p in points:
+    write(p.x)
+    write(" ")
+    writeln(p.y)
+geometry.move_all(points, 1)
+points[0].y += 2
+writeln(geometry.sum(points))
+
+names: (str; 3) = ["a", "b", "c"]
+writeln(geometry.second(names))

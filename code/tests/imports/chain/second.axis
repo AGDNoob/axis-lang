@@ -1,0 +1,4 @@
+import run as next_run, depth from third
+
+export func run(n: i32) -> i32:
+    return next_run(n * 2) + depth()

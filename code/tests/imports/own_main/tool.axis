@@ -1,0 +1,5 @@
+// In an imported file main is a normal function, with parameters and any result
+export func main(n: i32) -> str:
+    when n == 5:
+        return "tool 5"
+    return "tool"

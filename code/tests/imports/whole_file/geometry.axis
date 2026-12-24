@@ -1,0 +1,20 @@
+// This file is only imported, so it does not need a "mode" line
+export Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+export const Axis: enum:
+    X
+    Y
+
+export func length2(v: Vec2) -> i32:
+    return square(v.x) + square(v.y)
+
+export func other(a: Axis) -> Axis:
+    when a == Axis.X:
+        return Axis.Y
+    return Axis.X
+
+// not exported, only this file can use it
+func square(n: i32) -> i32:
+    return n * n

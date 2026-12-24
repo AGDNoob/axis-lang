@@ -1,0 +1,7 @@
+// this file does not import geometry.axis, so the name is free
+export func run() -> i32:
+    geometry: i32 = 3
+    return geometry + helper()
+
+func helper() -> i32:
+    return 1

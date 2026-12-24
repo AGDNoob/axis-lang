@@ -1,0 +1,8 @@
+// ERROR: 'sum' is exported, but uses the private type 'Vec2'. Export 'Vec2' too
+// ERROR AT: vector.axis
+mode compile
+
+import vector
+
+func main() -> i32:
+    return 0

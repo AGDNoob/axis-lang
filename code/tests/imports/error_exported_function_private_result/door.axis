@@ -1,0 +1,6 @@
+State: enum:
+    Open
+    Closed
+
+export func state() -> State:
+    return State.Closed

@@ -1,0 +1,10 @@
+// ERROR: 'Player' is exported, but uses the private type 'State'. Export 'State' too
+// ERROR AT: player.axis
+mode compile
+
+import player
+
+func main() -> i32:
+    p: player.Player
+    writeln(p.name)
+    return 0

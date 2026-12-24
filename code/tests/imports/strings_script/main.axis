@@ -1,0 +1,15 @@
+// OUTPUT: Hello Bob!
+// OUTPUT: <<Bob>>
+// OUTPUT: a, b, c
+// OUTPUT: =====
+mode script
+
+import text
+import join from text
+
+name: str = "Bob"
+writeln(text.greet(name))
+writeln(text.quote(text.quote(name)))
+parts: (str; 3) = ["a", "b", "c"]
+writeln(join(parts, ", "))
+writeln(text.line(5))

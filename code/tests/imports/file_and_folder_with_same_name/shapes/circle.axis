@@ -1,0 +1,3 @@
+// a function may be called like its file
+export func circle() -> str:
+    return "circle"

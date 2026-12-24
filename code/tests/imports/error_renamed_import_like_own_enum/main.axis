@@ -1,0 +1,12 @@
+// ERROR: 'Axis' is already defined in line 7
+// ERROR AT: main.axis
+mode compile
+
+import Vec2 as Axis from geometry
+
+Axis: enum:
+    X
+    Y
+
+func main() -> i32:
+    return 0

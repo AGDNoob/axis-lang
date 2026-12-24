@@ -1,0 +1,24 @@
+// OUTPUT: 11
+// OUTPUT: 111
+// OUTPUT: 11
+// OUTPUT: 10
+// OUTPUT: 2 1
+mode script
+
+import tools
+import move from tools
+
+v: tools.Vec2 = tools.Vec2(1, 2)
+move(v, 10, 0)
+writeln(v.x)
+writeln(tools.moved_x(v))
+writeln(v.x)
+n: i32 = 5
+tools.double(n)
+writeln(n)
+a: i32 = 1
+b: i32 = 2
+tools.swap(a, b)
+write(a)
+write(" ")
+writeln(b)

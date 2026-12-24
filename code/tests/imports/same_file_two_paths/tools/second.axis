@@ -1,0 +1,9 @@
+import ../geometry
+import ../tools/first as f
+
+export func move(update v: geometry.Vec2):
+    v.x += 1
+    v.y += 1
+
+export func sum(v: geometry.Vec2) -> i32:
+    return f.sum(v)

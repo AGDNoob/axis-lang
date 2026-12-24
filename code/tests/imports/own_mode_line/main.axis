@@ -1,0 +1,11 @@
+// OUTPUT: script
+// OUTPUT: compile
+mode compile
+
+import a_script
+import a_program
+
+func main() -> i32:
+    a_script.show()
+    a_program.show()
+    return 0

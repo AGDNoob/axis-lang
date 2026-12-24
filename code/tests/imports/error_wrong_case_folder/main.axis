@@ -1,0 +1,9 @@
+// ERROR: cannot find 'Shapes/circle.axis', did you mean 'shapes/circle.axis'? Upper and lower case have to match
+// ERROR AT: main.axis:5
+mode compile
+
+import area from Shapes/circle
+
+func main() -> i32:
+    writeln(area(2))
+    return 0

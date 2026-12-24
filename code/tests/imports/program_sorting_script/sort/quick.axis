@@ -1,0 +1,26 @@
+import order
+
+export func sort(update list: (i32; 6), direction: order.Order) -> i32:
+    moves: i32 = 0
+    sort_part(list, 0, 5, direction, moves)
+    return moves
+
+func sort_part(update list: (i32; 6), low: i32, high: i32, direction: order.Order, update moves: i32):
+    when low >= high:
+        return
+    middle: i32 = low
+    for i in range(low, high):
+        when order.in_order(list[i], list[high], direction):
+            swap(list, i, middle, moves)
+            middle += 1
+    swap(list, middle, high, moves)
+    sort_part(list, low, middle - 1, direction, moves)
+    sort_part(list, middle + 1, high, direction, moves)
+
+func swap(update list: (i32; 6), i: i32, j: i32, update moves: i32):
+    when i == j:
+        return
+    temp: i32 = copy list[i]
+    list[i] = copy list[j]
+    list[j] = temp
+    moves += 1

@@ -1,0 +1,19 @@
+export Vec2: field:
+    x: i32 = 0
+    y: i32 = 0
+
+export func move(update v: Vec2, dx: i32, dy: i32):
+    v.x += dx
+    v.y += dy
+
+export func moved_x(copy v: Vec2) -> i32:
+    v.x += 100
+    return v.x
+
+export func double(update n: i32):
+    n = n * 2
+
+export func swap(update a: i32, update b: i32):
+    temp: i32 = a
+    a = b
+    b = temp

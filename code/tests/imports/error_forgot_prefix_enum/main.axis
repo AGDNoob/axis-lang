@@ -1,0 +1,11 @@
+// ERROR: 'Axis' is not defined here, write 'axes.Axis' or import the name
+// ERROR AT: main.axis:9
+mode compile
+
+import axes
+
+func main() -> i32:
+    a: axes.Axis = axes.Axis.Y
+    when a == Axis.X:
+        writeln(a)
+    return 0
