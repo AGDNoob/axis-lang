@@ -501,6 +501,7 @@ static void reassoc_func(IRFunc *fn)
         use->src1 = non_imm1;
         use->src2.kind = OPER_IMM;
         use->src2.imm = combined;
+        if (def->extra != IR_IN_RANGE) use->extra = 0;
 
         /* Dead-code the def */
         def->op = IR_NOP;
