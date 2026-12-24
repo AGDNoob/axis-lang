@@ -2291,26 +2291,16 @@ void ssa_optimize(IRProgram *ir, OptLevel level, Arena *arena, bool verbose)
     opt_fwdprop(ir);
     opt_strength_reduce(ir);
     opt_peephole(ir);
-    opt_sra(ir);
     opt_loadstore_elim(ir);
     opt_copyprop(ir);
 
-    opt_switch_lower(ir);
     opt_jump_thread(ir);
     opt_simplify_cfg(ir);
-    opt_tail_merge(ir);
     opt_if_convert(ir);
-    opt_minmaxabs(ir);
     opt_dce(ir);
     opt_vrp(ir);
-    opt_licm(ir);
-    if (level >= OPT_O1 && level != OPT_Os) opt_unroll(ir);
-    opt_regpromote(ir);
     opt_loadstore_elim(ir);
     opt_copyprop(ir);
-
-    opt_ivsr(ir);
-    opt_ive(ir);
 
     opt_loop_invert(ir);
     opt_loadstore_elim(ir);
