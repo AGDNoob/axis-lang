@@ -1,0 +1,12 @@
+// OUTPUT: 3
+mode compile
+
+// The count of the shift is also part of the other operand
+func main() -> i32:
+    count: i8
+    count += 1
+    x: i8
+    x = ((1 << count) ^ (x + count))
+    writeln(x)
+    rest: (u64; 40)
+    return 0

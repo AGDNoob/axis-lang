@@ -708,27 +708,46 @@ static double busy_density(const RegAlloc *ra, int reg, int c, double limit)
     return max;
 }
 
+/* Make room for n ranges at index k */
+static void busy_open(BusyList *bl, int k, int n)
+{
+    busy_reserve(bl, n);
+    memmove(&bl->items[k + n], &bl->items[k],
+            (size_t)(bl->count - k) * sizeof(Busy));
+    bl->count += n;
+}
+
 static void busy_insert(RegAlloc *ra, int reg, int c)
 {
-    BusyList *bl = &ra->busy[reg];
-    int n = 0;
-    for (LiveRange *r = ra->classes[c].ranges; r; r = r->next) n++;
-    busy_reserve(bl, n);
-
-    /* Ranges that lie together only move the others once */
-    LiveRange *r = ra->classes[c].ranges;
+    BusyList  *bl   = &ra->busy[reg];
+    LiveRange *r    = ra->classes[c].ranges;
+    int        from = r ? r->from : 0;
     while (r) {
-        int k = busy_find(bl, r->from);
+        int k = busy_find(bl, from);
         int limit = k < bl->count ? bl->items[k].from : INT32_MAX;
+        if (r->to > limit) {
+            /* A shift by this value.  The list must stay free of overlaps, so
+             * the range continues after the shift's own entry. */
+            int next = bl->items[k].to;
+            if (from < limit) {
+                busy_open(bl, k, 1);
+                bl->items[k] = (Busy){ from, limit, c, -2 };
+            }
+            from = next;
+            if (from >= r->to) {
+                r    = r->next;
+                from = r ? r->from : 0;
+            }
+            continue;
+        }
+        /* Ranges that lie together only move the others once */
         int run = 0;
-        for (LiveRange *q = r; q && (run == 0 || q->to <= limit); q = q->next)
-            run++;
-        memmove(&bl->items[k + run], &bl->items[k],
-                (size_t)(bl->count - k) * sizeof(Busy));
-        bl->count += run;
-        for (; run > 0; run--, k++, r = r->next) {
-            Busy b = { r->from, r->to, c, -2 };
-            bl->items[k] = b;
+        for (LiveRange *q = r; q && q->to <= limit; q = q->next) run++;
+        busy_open(bl, k, run);
+        for (; run > 0; run--, k++) {
+            bl->items[k] = (Busy){ from, r->to, c, -2 };
+            r    = r->next;
+            from = r ? r->from : 0;
         }
     }
 }

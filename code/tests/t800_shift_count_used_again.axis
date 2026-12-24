@@ -1,0 +1,18 @@
+// OUTPUT: 0
+// OUTPUT: 0
+mode compile
+
+// The count of the shift is still needed after it
+Item: field:
+    c: (i8; 4)
+
+func main() -> i32:
+    count: u64
+    small: i8
+    none: bool = ((1 >> count) == 0)
+    one: i8 = 1
+    small = (one * 17)
+    items: (Item; 1)
+    writeln(count)
+    writeln(items[0].c[1])
+    return 0
