@@ -34,7 +34,7 @@ The `const` keyword goes before the variable name. An initialiser is required fo
 // Scalars
 const MAX: i32 = 100
 const LIMIT: u64 = 999
-const ACTIVE: bool = true
+const ACTIVE: bool = True
 const GREETING: str = "hello"
 
 // Expressions
@@ -234,6 +234,7 @@ Direct use in expressions still works without `copy`:
 ```axis
 writeln(arr[0])            // OK — no variable binding
 when arr[1] > 10:          // OK — used in expression
+    writeln("big")
 arr[0] = 99                // OK — writing to array element
 ```
 
