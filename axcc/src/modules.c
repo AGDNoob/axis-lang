@@ -23,6 +23,7 @@ struct Binding {
     Module     *file;           /* import geometry: the file */
     const char *target;         /* import Vec2 from geometry: unique name */
     bool        is_enum;
+    bool        is_used;
     SrcLoc      loc;
     Binding    *next;
 };
@@ -378,10 +379,10 @@ static void add_binding(Modules *ms, Module *m, Binding binding)
         module_error(ms, m, binding.loc, "'%s' is already defined in line %d",
                      binding.local, own.loc.line);
 
-    Binding *b = ARENA_NEW(ms->arena, Binding);
-    *b = binding;
-    b->next     = m->bindings;
-    m->bindings = b;
+    Binding **end = &m->bindings;
+    while (*end) end = &(*end)->next;
+    *end  = ARENA_NEW(ms->arena, Binding);
+    **end = binding;
 }
 
 static void bind_imports(Modules *ms, Module *m)
@@ -493,7 +494,10 @@ static const char *resolve_name(Resolver *r, const char *name, DefKind kind,
                                 SrcLoc loc)
 {
     Binding *b = find_binding(r->m, name);
-    if (b && b->target) return b->target;
+    if (b && b->target) {
+        b->is_used = true;
+        return b->target;
+    }
     /* Defined in this file, or the semantic pass will not find it.  A call
      * can also create a field. */
     forgot_file(r, name, kind == DEF_FUNC ? DEF_ANY : kind, loc);
@@ -506,6 +510,7 @@ static const char *resolve_in_file(Resolver *r, const char *file,
 {
     Binding *b = find_file(r->m, file);
     if (b) {
+        b->is_used = true;
         Def def;
         return find_export(r->ms, r->m, b->file, name, kind, loc, &def);
     }
@@ -782,6 +787,14 @@ static void resolve_module(Modules *ms, Module *m)
     resolve_block(&r, ast->statements, ast->stmt_count);
 }
 
+static void warn_unused_imports(const Module *m)
+{
+    for (const Binding *b = m->bindings; b; b = b->next)
+        if (!b->is_used)
+            diag_report(DIAG_WARNING, m->file.path, m->file.text, b->loc.line,
+                        b->loc.col, "unused import '%s'", b->local);
+}
+
 /* ═════════════════════════════════════════════════════════════
  * One program
  * ═════════════════════════════════════════════════════════════ */
@@ -869,5 +882,8 @@ ASTProgram *modules_load(Modules *ms, const char *path)
         bind_imports(ms, m);
     }
     for (Module *m = ms->first; m; m = m->next) resolve_module(ms, m);
-    return ms->failed ? NULL : merge(ms);
+    if (ms->failed) return NULL;
+    if (ms->check_unused)
+        for (Module *m = ms->first; m; m = m->next) warn_unused_imports(m);
+    return merge(ms);
 }

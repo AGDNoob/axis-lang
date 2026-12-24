@@ -110,7 +110,7 @@ static void print_usage(const char *prog) {
         "  -h, --help      Show this help\n"
         "\n"
         "Check flags:\n"
-        "  --unused        Warn about unused variables\n"
+        "  --unused        Warn about unused variables and imports\n"
         "  --dead          Warn about dead code\n"
         "  --all           Enable all check warnings\n"
         "\n"
@@ -631,9 +631,10 @@ static int check_file(const char *input_path, const Options *opts) {
     /* ── Lexer, parser and imports ──────────────────────── */
     Modules modules;
     modules_init(&modules, &arena);
-    modules.check_mode  = true;
-    modules.dump_tokens = opts->dump_tokens;
-    modules.dump_ast    = opts->dump_ast;
+    modules.check_mode   = true;
+    modules.check_unused = opts->check_unused || opts->check_all;
+    modules.dump_tokens  = opts->dump_tokens;
+    modules.dump_ast     = opts->dump_ast;
 
     ASTProgram *ast = modules_load(&modules, input_path);
     if (!modules.first) {
