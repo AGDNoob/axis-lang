@@ -1,0 +1,153 @@
+// INPUT: 7
+// INPUT: 250
+// OUTPUT: 1
+// OUTPUT: 2
+// OUTPUT: 7
+// OUTPUT: 7
+// OUTPUT: 7
+// OUTPUT: -1
+// OUTPUT: -7000000000
+// OUTPUT: 9000000000
+// OUTPUT: 7
+// OUTPUT: 8
+// OUTPUT: 250
+// OUTPUT: 7
+// OUTPUT: 257
+// OUTPUT: 8
+// OUTPUT: 7
+// OUTPUT: 250
+// OUTPUT: 7
+// OUTPUT: 77
+// OUTPUT: 78
+// OUTPUT: 243
+// OUTPUT: 4
+// OUTPUT: 250
+// OUTPUT: false
+// OUTPUT: true
+// OUTPUT: 7
+// OUTPUT: false
+// OUTPUT: 3
+// OUTPUT: 7
+// OUTPUT: 8
+// OUTPUT: 14
+// OUTPUT: -510800077
+// OUTPUT: 250
+// OUTPUT: 250
+mode compile
+
+// Functions that return before they do anything, with all kinds of conditions
+func small(x: u8, y: i8) -> i32:
+    when x > 200:
+        return 1
+    when y < 0:
+        return 2
+    writeln(x)
+    writeln(y)
+    r: i32 = copy y as i32
+    return r
+
+func wide(x: i64, y: i32) -> i64:
+    when x < -5000000000:
+        return x
+    when x > 5000000000:
+        return -1
+    when y == 3:
+        return 9000000000
+    writeln(x)
+    return x + 1
+
+func fifth(a: i32, b: i32, c: i32, d: i32, e: i32) -> i32:
+    when a == b:
+        return e
+    when c == d:
+        return c
+    writeln(a + e)
+    return b
+
+func three(a: i32, b: i32, c: i32) -> i32:
+    when a < b:
+        return b
+    when b < c:
+        return c
+    when c < 0:
+        return a
+    when a == b:
+        return 77
+    when b == c:
+        return 78
+    writeln(a - b)
+    writeln(b - c)
+    return a
+
+func truth(ok: bool, x: i32) -> bool:
+    when not ok:
+        return ok
+    when x > 100:
+        return True
+    writeln(x)
+    return False
+
+
+func last(x: i32) -> i32:
+    when x > 3:
+        writeln(x)
+        writeln(x + 1)
+        return x * 2
+    return x
+
+// So many values are needed after the calls that the parameters get no register
+func crowded(n: i32, x: i32) -> i32:
+    when n <= 0:
+        return x
+    a: i32 = n * 3
+    b: i32 = n ^ x
+    c: i32 = n + 5
+    d: i32 = x - 9
+    e: i32 = x * n
+    f: i32 = x | n
+    g: i32 = n - 100
+    h: i32 = x & 77
+    k: i32 = x + a
+    l: i32 = crowded(n - 1, x + 1)
+    m: i32 = crowded(n - 2, x + l)
+    return a + b * c + d * e + f * g + h * k + l + m * n + x
+
+func nothing(x: i32):
+    when x == 7:
+        return
+    writeln(x)
+    writeln(x)
+
+func main() -> i32:
+    n: i32 = input()
+    m: i32 = input()
+    a: u8 = copy m as u8
+    b: i8 = copy m as i8
+    writeln(small(a, b))
+    c: u8 = copy n as u8
+    d: i8 = copy n as i8
+    writeln(small(c, b))
+    writeln(small(c, d))
+    big: i64 = copy n as i64
+    writeln(wide(big * 1000000000, n))
+    writeln(wide(big * -1000000000, n))
+    writeln(wide(big, n - 4))
+    writeln(wide(big, n))
+    writeln(fifth(n, 7, 1, 2, m))
+    writeln(fifth(n, 8, n, 7, m))
+    writeln(fifth(n, 8, n, 9, m))
+    writeln(three(1, n, m))
+    writeln(three(n, n, m))
+    writeln(three(n, n, -1))
+    writeln(three(n, n, 1))
+    writeln(three(n, 2, 2))
+    writeln(three(m, n, 3))
+    writeln(truth(n == 8, 1))
+    writeln(truth(n == 7, m))
+    writeln(truth(n == 7, n))
+    writeln(last(3))
+    writeln(last(n))
+    writeln(crowded(n, m))
+    nothing(n)
+    nothing(m)
+    return 0

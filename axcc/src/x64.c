@@ -1844,6 +1844,125 @@ static void layout_frame(Gen *g)
     if (g->makes_calls && (incoming_args(g) & 15)) g->frame_size += 8;
 }
 
+/* Bring parameters in registers to the width that their temps have */
+static void extend_params(Gen *g)
+{
+    for (int i = 0; i < g->entry_count; i++) {
+        const EntryTemp *e = &g->entry[i];
+        bool wide = g->ra.wide[e->temp];
+        if (e->index < 4 && (e->size < 4 || (e->size == 4 && wide)))
+            asm_extend(g->cb, arg_regs[e->index], rm_reg(arg_regs[e->index]), e->size,
+                       !e->is_unsigned, wide);
+    }
+}
+
+/* Can the operand be used without a prologue? */
+static bool is_early_value(const Gen *g, const IROper *op)
+{
+    if (op->kind == OPER_IMM) return op->imm == (int32_t)op->imm;
+    for (int i = 0; op->kind == OPER_TEMP && i < g->entry_count; i++)
+        if (g->entry[i].temp == op->temp_id) return g->entry[i].index < 4;
+    return false;
+}
+
+static bool is_early_return(const Gen *g, int i)
+{
+    if (i >= g->fn->instr_count) return false;
+    const IRInstr *ins = &g->fn->instrs[i];
+    return ins->op == IR_RET_VOID ||
+           (ins->op == IR_RET && is_early_value(g, &ins->src1));
+}
+
+/* Is there a label between two instructions that more than 'known' jumps use? */
+static bool is_entered(const Gen *g, int from, int to, int known)
+{
+    for (int l = from; l < to; l++) {
+        if (g->fn->instrs[l].op != IR_LABEL) continue;
+        int jumps = 0;
+        for (int i = 0; i < g->fn->instr_count; i++) {
+            const IRInstr *ins = &g->fn->instrs[i];
+            if (ins->op == IR_JMP || ins->op == IR_JZ || ins->op == IR_JNZ)
+                jumps += ins->dest.label_id == g->fn->instrs[l].dest.label_id;
+        }
+        if (jumps > known) return true;
+    }
+    return false;
+}
+
+/* If the code from 'start' on is "if (condition) return value;" with nothing
+ * but parameters and constants, write it.  Returns where the rest starts, or
+ * 'start' if it is something else. */
+static int emit_early_return(Gen *g, int start)
+{
+    const IRFunc *fn = g->fn;
+    int compare = next_code(g, start);
+    if (compare >= fn->instr_count || is_entered(g, start, compare, start > 0))
+        return start;
+    const IRInstr *cmp = &fn->instrs[compare];
+    int i = compare;
+    if (is_compare(cmp->op)) {
+        i = next_code(g, compare + 1);
+        if (i >= fn->instr_count || !(g->info[compare].drop & DROP_DEST) ||
+            !(g->info[i].drop & DROP_SRC1) || g->info[compare].part >= 0 ||
+            (cmp->src1.kind == OPER_IMM && cmp->src2.kind == OPER_IMM) ||
+            !is_early_value(g, &cmp->src1) || !is_early_value(g, &cmp->src2))
+            return start;
+    } else if (cmp->src1.kind == OPER_IMM || !is_early_value(g, &cmp->src1)) {
+        return start;
+    }
+    const IRInstr *branch = &fn->instrs[i];
+    if ((branch->op != IR_JZ && branch->op != IR_JNZ) || g->info[i].part >= 0 ||
+        is_entered(g, compare, i, 0))
+        return start;
+
+    /* The return comes right after the jump, or the jump leads to it */
+    int  ret = next_code(g, i + 1), rest;
+    bool if_jump = false;
+    if (is_early_return(g, ret) && !is_entered(g, i + 1, ret, 0) &&
+        falls_into(g, ret, branch->dest.label_id)) {
+        rest = ret + 1;
+    } else {
+        ret     = next_code(g, g->label_at[branch->dest.label_id]);
+        rest    = i + 1;
+        if_jump = true;
+        if (!is_early_return(g, ret) || g->ctx->opt_level > 3) return start;
+    }
+
+    /* The parameters are still where the caller has put them */
+    int *reg   = arena_alloc(g->arena, ((size_t)g->entry_count + 1) * sizeof(int));
+    int *slot  = arena_alloc(g->arena, ((size_t)g->entry_count + 1) * sizeof(int));
+    int  saved = g->saved_count, frame = g->frame_size;
+    for (int e = 0; e < g->entry_count; e++) {
+        int t = g->entry[e].temp;
+        reg[e]  = g->ra.reg[t];
+        slot[e] = g->ra.slot[t];
+        if (g->entry[e].index >= 4) continue;
+        g->ra.reg[t]  = arg_regs[g->entry[e].index];
+        g->ra.slot[t] = -1;
+    }
+    g->saved_count = g->frame_size = 0;
+
+    g->taken = 0;
+    g->cur   = compare;
+    if (compare != i) emit_compare(g, compare);
+    g->cur = i;
+    int      label = g->end_label++;
+    CondCode cc    = emit_condition(g, &branch->src1, DROP_SRC1);
+    emit_branch(g, (branch->op == IR_JZ) != if_jump ? cc ^ 1 : cc, label);
+    g->cur = ret;
+    if (fn->instrs[ret].op == IR_RET) load_into(g, RAX, &fn->instrs[ret].src1);
+    emit_epilogue(g);
+    set_label(g->ctx, label, g->cb->len);
+
+    g->saved_count = saved;
+    g->frame_size  = frame;
+    for (int e = 0; e < g->entry_count; e++) {
+        g->ra.reg[g->entry[e].temp]  = reg[e];
+        g->ra.slot[g->entry[e].temp] = slot[e];
+    }
+    return rest;
+}
+
 static void emit_prologue(Gen *g)
 {
     CodeBuf      *cb = g->cb;
@@ -1875,8 +1994,6 @@ static void emit_prologue(Gen *g)
         if (e->index >= 4)
             asm_extend(cb, r, incoming_arg(g, e->index), e->size, !e->is_unsigned,
                        wide);
-        else if (e->size < 4 || (e->size == 4 && wide))
-            asm_extend(cb, r, rm_reg(r), e->size, !e->is_unsigned, wide);
         if (reg == NO_REG) {
             asm_store(cb, slot_mem(g, e->temp), r, wide ? 8 : 4);
         } else {
@@ -1930,9 +2047,19 @@ static void emit_body(Gen *g, const bool *loop_head)
     g->retry          = false;
     g->div_zero_label = -1;
     g->skip           = -1;
+    extend_params(g);
+
+    /* Calls that return at once do not need to save registers */
+    int start = 0;
+    if (g->ctx->opt_level > 0 && (g->saved_count > 0 || g->frame_size > 0)) {
+        for (int round = 0, next; round < 4; round++, start = next) {
+            next = emit_early_return(g, start);
+            if (next == start) break;
+        }
+    }
     emit_prologue(g);
 
-    for (int i = 0; i < fn->instr_count; i++) {
+    for (int i = start; i < fn->instr_count; i++) {
         const IRInstr *ins = &fn->instrs[i];
         if (g->info[i].at != i) continue;
         if (g->ctx->opt_level >= 2 && ins->op == IR_LABEL &&
