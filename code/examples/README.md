@@ -89,6 +89,6 @@ echo $?
 - **Const**: `const name: type = value` for immutable bindings
 - **Labels**: `@flag` on loops for multi-level `stop`/`skip`
 - **Alias**: `name: type = alias other` for a second name of the same variable
-- **Multiple files**: `export` for functions, fields and enums, `import file`, `import name from file`, `as`
+- **Multiple files**: `export` for functions, fields and enums, `import file.axis`, `import name from file.axis`, `as`
 - **Operators**: arithmetic, comparison, logical (`and`/`or`/`not`), bitwise
 - **Modes**: `mode script` (top-level execution) / `mode compile` (requires `main() -> i32`)

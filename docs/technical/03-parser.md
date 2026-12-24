@@ -74,7 +74,7 @@ From lowest to highest:
 
 ### Imports and Exports
 
-- **Imports** (`ASTImport`): Path as written, the name used in this file, and for `import a, b from file` a list of names (`ASTImportName`)
+- **Imports** (`ASTImport`): Path without the ending `.axis`, the name used in this file, and for `import a, b from file.axis` a list of names (`ASTImportName`)
 
 `import` lines stand after `mode` and before all other code. The parser only stores them and does not open any file. This is the job of the module loader (see [Architecture](01-architecture.md#programs-with-several-files)).
 

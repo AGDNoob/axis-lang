@@ -109,7 +109,7 @@ export func square(n: i32) -> i32:
 // main.axis, in the same folder
 mode script
 
-import square from numbers
+import square from numbers.axis
 
 writeln(square(5))
 ```

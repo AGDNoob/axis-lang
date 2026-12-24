@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Programs with several files. `export` in front of a function, field or enum makes it available to other files; `import geometry` uses it as `geometry.length2`, `import length2 from geometry` as `length2`. `as` gives a file or a name another name. Everything without `export` is private to its file
-- Imports are paths that start at the folder of the importing file: `import shapes/circle`, `import ../common/text`. Files can import each other
+- Programs with several files. `export` in front of a function, field or enum makes it available to other files; `import geometry.axis` uses it as `geometry.length2`, `import length2 from geometry.axis` as `length2`. `as` gives a file or a name another name. Everything without `export` is private to its file
+- Imports are paths that start at the folder of the importing file: `import shapes/circle.axis`, `import ../common/text.axis`. Files can import each other
 - `axis check` checks all imported files too, and shows the file name for every error. A file that is only imported can be checked without a `main()` function
 - `axis check --unused` warns about unused imports
 - `axis check --stdin path/file.axis` reads the text of the file from standard input, for editors with unsaved text

@@ -21,7 +21,7 @@ func square(n: i32) -> i32:
 ```axis
 mode script
 
-import geometry
+import geometry.axis
 
 v: geometry.Vec2 = geometry.Vec2(3, 4)
 writeln(geometry.length2(v))    # 25
@@ -37,12 +37,12 @@ The compiler finds the other files through the `import` lines and builds one pro
 
 ## Importing
 
-`import geometry` loads the file `geometry.axis`. Everything it exports can be used with the name of the file in front, as above.
+`import geometry.axis` loads this file. Everything it exports can be used with the name of the file in front, as above. The ending `.axis` only belongs in the import line, in the code it is just `geometry`.
 
 To use names without the file in front, list them:
 
 ```axis
-import Vec2, length2 from geometry
+import Vec2, length2 from geometry.axis
 
 v: Vec2 = Vec2(3, 4)
 writeln(length2(v))    # 25
@@ -53,8 +53,8 @@ This only makes the listed names available, `geometry.length2` does not work her
 `as` gives a file or a name another name in this file:
 
 ```axis
-import geometry as geo
-import length2 as squared_length from geometry
+import geometry.axis as geo
+import length2 as squared_length from geometry.axis
 
 v: geo.Vec2 = geo.Vec2(3, 4)
 writeln(squared_length(v))    # 25
@@ -64,19 +64,19 @@ writeln(squared_length(v))    # 25
 
 ## Folders
 
-`/` stands between folders, `..` is the folder above. The last part of the path is the name you use in the code:
+`/` stands between folders, `..` is the folder above. The name of the file, without `.axis`, is the name you use in the code:
 
 ```text
 project/
-    main.axis              import shapes/circle       → circle.area
+    main.axis              import shapes/circle.axis       → circle.area
     common/
         text.axis
     shapes/
-        circle.axis        import ../common/text      → text.headline
+        circle.axis        import ../common/text.axis      → text.headline
 ```
 
 - A path starts at the folder of the file with the `import` line. It does not matter in which folder you run `axis`.
-- Write paths with `/` on Windows too, without quotes, without `.axis` and without `./` in front.
+- Write the path with the ending `.axis`, and with `/` on Windows too. It has no quotes and no `./` in front.
 - The names of files and folders can have letters, digits and `_`. They cannot start with a digit and cannot be a keyword, such as `match`.
 - Upper and lower case have to match, on Windows too. Otherwise a program could work on Windows and fail on Linux.
 
@@ -144,6 +144,24 @@ geometry.axis: OK
 
 ## Common Mistakes
 
+The ending of the file is missing:
+
+```text
+  File "main.axis", line 3
+    import geometry
+           ^
+  Error: write 'import geometry.axis', with the ending of the file
+```
+
+The ending is also in the code:
+
+```text
+  File "main.axis", line 6
+    writeln(geometry.axis.length2(v))
+                     ^
+  Error: write 'geometry' without '.axis' here, the ending only belongs in the import line
+```
+
 The name is private:
 
 ```text
@@ -166,7 +184,7 @@ The file is in another folder:
 
 ```text
   File "main.axis", line 3
-    import circle
+    import circle.axis
            ^
   Error: cannot find 'circle.axis' (imports are relative to the folder of this file)
 ```
@@ -175,7 +193,7 @@ The imported file is a script with code outside of functions:
 
 ```text
   File "main.axis", line 3
-    import double from tool
+    import double from tool.axis
                        ^
   Error: 'tool.axis' cannot be imported, it has code outside of functions (line 6)
 ```
@@ -183,7 +201,7 @@ The imported file is a script with code outside of functions:
 ## Not Supported
 
 - Exporting variables and constants
-- Importing everything without a prefix (`import * from geometry`)
+- Importing everything without a prefix (`import * from geometry.axis`)
 - Passing on imported names to other files
 - Search paths and packages: an import is always the path of a file
 - Compiling files separately: the compiler always builds the whole program
