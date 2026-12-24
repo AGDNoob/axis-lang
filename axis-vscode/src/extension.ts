@@ -12,7 +12,10 @@ export function activate(context: vscode.ExtensionContext): void {
 
     context.subscriptions.push(
         vscode.workspace.onDidOpenTextDocument(doc => linter?.lint(doc)),
-        vscode.workspace.onDidSaveTextDocument(doc => linter?.lint(doc)),
+        vscode.workspace.onDidSaveTextDocument(doc => {
+            linter?.lint(doc);
+            linter?.lintImporters(doc);
+        }),
         vscode.workspace.onDidCloseTextDocument(doc => diagnostics.delete(doc.uri)),
     );
 
