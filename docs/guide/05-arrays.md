@@ -28,7 +28,7 @@ Indexing is zero-based.
 
 ### Reading Elements Requires `copy`
 
-Reading an array element into a variable requires the `copy` keyword. This makes it explicit that you are extracting a value, not creating an alias:
+Reading an array element into a variable requires the `copy` keyword. This makes it explicit that you get a copy, and that changing `x` does not change the array:
 
 ```axis
 arr: (i32; 3) = [10, 20, 30]
@@ -51,7 +51,7 @@ writeln(arr[0])            # OK — no variable binding
 if arr[1] > 10:            # OK — used in expression
 ```
 
-> **Why?** In AXIS, a plain assignment like `x = y` creates an alias (shared storage). Array elements cannot be aliased — they can only be copied. The `copy` keyword makes this distinction explicit.
+> **Why?** An array element cannot have an [alias](02-variables-and-types.md#assignment-and-aliasing), it can only be copied. The `copy` keyword makes this explicit.
 
 ## Supported Element Types
 
@@ -82,7 +82,7 @@ for x in arr:
 
 ## Copying Arrays
 
-To copy an array, you must use the `copy` keyword. This prevents accidental aliasing:
+To copy an array, you must use the `copy` keyword. It shows that all elements are duplicated:
 
 ```axis
 original: (i32; 3) = [1, 2, 3]
@@ -93,6 +93,14 @@ writeln(original[0])    # still 1
 ```
 
 Without `copy`, the compiler will give an error. This is intentional — AXIS wants you to be explicit about when data is duplicated.
+
+To use the same array under a second name without copying it, write `alias`:
+
+```axis
+same: (i32; 3) = alias original
+same[0] = 99
+writeln(original[0])    # 99
+```
 
 ### Copy Modes
 

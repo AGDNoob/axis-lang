@@ -19,31 +19,36 @@ active: bool     # False
 
 ## Assignment and Aliasing
 
-Variable assignment creates an alias — both names share the same storage:
+Assigning a variable copies its value. Both variables are independent afterwards:
 
 ```axis
 x: i32 = 10
-y: i32 = x       # alias — y and x share storage
+y: i32 = x       # copy
 x = 20
-writeln(y)       # 20
+writeln(y)       # 10
 ```
 
-To create an independent copy, use `copy`:
+`y: i32 = copy x` does the same. You only need to write `copy` for arrays and array elements, see [Arrays](05-arrays.md).
+
+To give the same variable a second name, use `alias`:
 
 ```axis
-z: i32 = copy x  # independent copy — changing x does not affect z
+x: i32 = 10
+y: i32 = alias x # y and x share storage
+x = 20
+writeln(y)       # 20
+y = 30
+writeln(x)       # 30
 ```
 
 ![Alias vs Copy — shared storage vs independent copy](img/alias-vs-copy.svg)
 
-Array elements cannot be aliased. Accessing an array element in a declaration requires `copy`:
+Rules for `alias`:
 
-```axis
-arr: (i32; 3) = [10, 20, 30]
-a: i32 = copy arr[0]    # required — arr[0] cannot be aliased
-```
-
-Aliases inherit the constness of their source: a `const` alias of a mutable variable is a compile error.
+- It only works in a declaration, and only with the name of a variable. This can also be an array or a field instance, but not a single element or member.
+- Both types must be the same.
+- An alias of a `const` variable is `const` too. A `const` alias of a mutable variable is a compile error.
+- `update x as type` is a compile error while `x` has an alias, because it changes the type of the variable.
 
 ## Integer Types
 
@@ -59,6 +64,12 @@ AXIS has signed and unsigned integers in 8, 16, 32, and 64-bit widths:
 | `u16` | 16-bit | 0 to 65,535 |
 | `u32` | 32-bit | 0 to 4,294,967,295 |
 | `u64` | 64-bit | 0 to 18.4×10¹⁸ |
+
+The compiler warns if a number does not fit into the type of its variable:
+
+```axis
+x: i8 = 300      # Warning: number does not fit into 'i8' and is cut off
+```
 
 ## Other Types
 
