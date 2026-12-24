@@ -1141,8 +1141,76 @@ static void rewrite(Arith *a, SSAFunc *sf, void (*visit)(Arith *a, IRInstr *ins)
     ssa_defs_free(&a->defs);
 }
 
+/* ═════════════════════════════════════════════════════════════
+ * Indices
+ *
+ * A constant that is part of an index goes into the address, where it costs
+ * nothing: a[i + 1] is the element after a[i].
+ *
+ * The parts without the constant must not be negative, and they are not: either
+ * the instruction says so (IR_IN_RANGE), or their range does.  If x + c wraps
+ * around for such an x, the index was not valid anyway.
+ * ═════════════════════════════════════════════════════════════ */
+
+#define MAX_OFFSET (1 << 20)
+
+/* The operand without the constants in it, *c is what they add to it */
+static IROper split_offset(Arith *a, IROper op, int64_t *c, int depth)
+{
+    IRInstr def = def_of(a, &op);
+    if (depth == 0 || op.size != 4 || def.dest.size != 4) return op;
+
+    if (def.op == IR_ADD && is_imm(&def.src2)) {
+        IROper x = def.src1;
+        if (x.kind != OPER_TEMP || x.size != 4 || def.src2.imm > MAX_OFFSET ||
+            def.src2.imm < -MAX_OFFSET)
+            return op;
+        if (def.extra != IR_IN_RANGE && range_of(a, &x).lo < 0) return op;
+        /* Both values would be needed at the same time, instead of one */
+        if (!only_use(a, &op) && a->uses[x.temp_id] == 1) return op;
+        *c = def.src2.imm;
+        int64_t more = 0;
+        x = split_offset(a, x, &more, depth - 1);
+        *c += more;
+        return x;
+    }
+    if (def.extra != IR_IN_RANGE) return op;
+
+    int64_t c1 = 0, c2 = 0;
+    if (def.op == IR_ADD && def.src2.kind == OPER_TEMP) {
+        IROper x = split_offset(a, def.src1, &c1, depth - 1);
+        IROper y = split_offset(a, def.src2, &c2, depth - 1);
+        if (c1 == 0 && c2 == 0) return op;
+        *c = c1 + c2;
+        return emit(a, IR_ADD, 4, x, y, IR_IN_RANGE);
+    }
+    if ((def.op == IR_MUL || def.op == IR_SHL) && is_imm(&def.src2)) {
+        int64_t factor = def.op == IR_MUL ? def.src2.imm : (int64_t)1 << def.src2.imm;
+        IROper  x = split_offset(a, def.src1, &c1, depth - 1);
+        if (c1 == 0 || factor <= 0 || factor > MAX_OFFSET) return op;
+        *c = c1 * factor;
+        return emit(a, def.op, 4, x, def.src2, IR_IN_RANGE);
+    }
+    return op;
+}
+
+static void simplify_access(Arith *a, IRInstr *ins)
+{
+    IROper *index = ins->op == IR_INDEX_LOAD  ? &ins->src2
+                  : ins->op == IR_INDEX_STORE ? &ins->src1 : NULL;
+    if (!index || index->kind != OPER_TEMP) return;
+    int     scale = ins->scale ? ins->scale : ins->extra & 0xFF;
+    int64_t c = 0;
+    IROper  rest = split_offset(a, *index, &c, 4);
+    int64_t disp = ins->disp + c * scale;
+    if (scale == 0 || c == 0 || disp != (int32_t)disp) return;
+    *index    = rest;
+    ins->disp = (int)disp;
+}
+
 static void visit_arith(Arith *a, IRInstr *ins)
 {
+    simplify_access(a, ins);
     simplify(a, ins);
     place(a, ins);
 }
