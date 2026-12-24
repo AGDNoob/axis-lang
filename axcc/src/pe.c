@@ -935,9 +935,12 @@ static int gen_entry_stub(StubBuf *sb, const X64Ctx *x64,
     /* entry_stub_off = absolute .text offset where entry begins */
     int entry_stub_off = x64->code.len + sb->len;
 
-    /* sub rsp, 48 (shadow space + 16-byte alignment) */
+    /* sub rsp, 40 (32 shadow space + 8 alignment).
+     * The loader CALLs the entry point, so RSP is 8 mod 16 here and must be
+     * moved by an odd multiple of 8 to be 16-byte aligned at our own calls.
+     * Anything else makes msvcrt/ntdll fault on aligned SSE stores. */
     sb_emit8(sb, 0x48); sb_emit8(sb, 0x83);
-    sb_emit8(sb, 0xEC); sb_emit8(sb, 0x30);         /* 4 bytes */
+    sb_emit8(sb, 0xEC); sb_emit8(sb, 0x28);         /* 4 bytes */
     /* call rel32 → top-level */
     sb_emit8(sb, 0xE8);                            /* 1 byte  */
     int patch_pos = sb->len;
