@@ -56,7 +56,9 @@ Functions can be defined anywhere and called from top-level code. They can also 
 
 ## Performance
 
-Script mode produces native code like compile mode, but does not run the optimizer, so the `-O` flags have no effect. The first run also includes the compilation (typically under 50ms).
+A script becomes native code, like a program in compile mode. The first run includes the compilation: a few milliseconds for a usual script, about a tenth of a second for one with 10,000 lines on Windows and half of that on Linux. After that, the script starts from the cache, until you change it.
+
+Scripts are optimized in a way that takes no noticeable time: every function on its own. The `-O` flags have no effect. Compile mode looks at the whole program, for example it puts small functions into the place where they are called. So a program that calculates a lot is still faster there. A script with more than about 6,000 lines is not optimized at all, so that it starts at once.
 
 See [Benchmarks](../Benchmarks.md) for measurements.
 
