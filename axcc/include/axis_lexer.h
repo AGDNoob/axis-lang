@@ -39,6 +39,7 @@ typedef struct {
     /* Check mode: collect errors instead of aborting */
     bool check_mode;
     int  error_count;
+    int  backslash_line;      /* an error is only reported once per import */
 } Lexer;
 
 void   lexer_init(Lexer *lex, const char *src, size_t len,

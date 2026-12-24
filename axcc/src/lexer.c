@@ -616,9 +616,10 @@ Token lexer_next(Lexer *lex)
 
         const char *line = c == '\\' ? line_start(lex) : "";
         if (strncmp(line, "import", 6) == 0 && (line[6] == ' ' || line[6] == '\t')) {
-            if (!memchr(line, '\\', (size_t)(sp - line)))    /* only once */
+            if (lex->backslash_line != lex->line)
                 lex_error(lex, lex->line, lex->col, "unexpected character: '\\' "
                           "(folders are separated by '/': import shapes/circle.axis)");
+            lex->backslash_line = lex->line;
             adv(lex);
             return mktok(TOK_SLASH, sl, sc, sp, 1);
         }

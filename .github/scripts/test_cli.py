@@ -364,6 +364,10 @@ def test_check_import_lines(f):
         f.write("main.axis", f"mode script\n{line}\nwriteln(circle.number())\n")
         f.axis("check", "main.axis").expect(1, "", "folders are separated by '/': import shapes/circle.axis",
                                             "1 error found")
+    # a variable called import, this is not a division
+    f.write("main.axis", 'mode script\nfunc f(s: str) -> i32:\n    return 9\nimport: i32 = 1\n'
+            'import = f("a\\n") \\ 2\nwriteln(import)\n')
+    f.axis("check", "main.axis").expect(1, "", "line 5\n", "unexpected character: ", "1 error found")
     # a wrong line does not make the imports below it wrong
     f.write("main.axis", "mode script\nimport .geometry.axis\nimport {number} from geometry.axis\n"
             "import shapes/circle.axis\nwriteln(circle.number())\n")
