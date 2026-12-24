@@ -1,0 +1,48 @@
+// OUTPUT: 45
+// OUTPUT: 66666
+// OUTPUT: 0
+// OUTPUT: 189
+// OUTPUT: 21
+mode compile
+
+Small: field:
+    a: (i8; 3)
+    c: i8 = 9
+
+Mixed: field:
+    a: u32 = 6
+    b: (bool; 3)
+
+Large: field:
+    a: (i16; 7)
+    b: i8 = 3
+    c: (Small; 2)
+
+func main() -> i32:
+    small: (Small; 5)
+    sum: i32 = 0
+    for s in small:
+        sum += s.c
+        sum += s.a[0] + s.a[1] + s.a[2]
+    writeln(sum)
+
+    mixed: (Mixed; 5)
+    for m in mixed:
+        write(m.a)
+    writeln("")
+    other: i32 = 0
+    for m in mixed:
+        when m.b[0] or m.b[1] or m.b[2]:
+            other += 1
+    writeln(other)
+
+    large: (Large; 7)
+    sum = 0
+    threes: i32 = 0
+    for l in large:
+        threes += l.b
+        sum += l.a[0] + l.a[6]
+        sum += l.b + l.c[0].c + l.c[1].c + l.c[1].a[2]
+    writeln(sum + 42)
+    writeln(threes)
+    return 0

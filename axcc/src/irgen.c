@@ -597,10 +597,12 @@ static void gen_default(IRGen *g, Place dst, ASTTypeNode *type, SrcLoc loc)
         int esz = type_node_size(&g->types, elem);
         int n   = type->array.size;
         if (count_scalars(g, type) > MAX_UNROLLED && n > 1) {
-            /* Initialise the first element, then let an overlapping copy
-             * repeat it: bytes are copied one by one in ascending order. */
+            /* Initialise the first element, then copy all finished elements
+             * behind themselves until the array is full. */
             gen_default(g, dst, elem, loc);
-            emit_copy(g, place_at(dst, esz), dst, (n - 1) * esz, false, loc);
+            for (int done = 1; done < n; done *= 2)
+                emit_copy(g, place_at(dst, done * esz), dst,
+                          AXIS_MIN(done, n - done) * esz, false, loc);
             return;
         }
         for (int i = 0; i < n; i++)
