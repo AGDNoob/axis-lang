@@ -186,13 +186,11 @@ typedef struct {
  * ═════════════════════════════════════════════════════════════ */
 
 void      ir_program_init(IRProgram *p, Arena *arena);
-void      ir_generate(IRProgram *p, ASTProgram *ast, const char *filename,
-                      const char *source);
+void      ir_generate(IRProgram *p, ASTProgram *ast);
 
 /* Same lowering for script mode, which skips the optimizer: constants and
  * variables are used as direct operands instead of being loaded into temps. */
-void      script_ir_generate(IRProgram *p, ASTProgram *ast, const char *filename,
-                             const char *source);
+void      script_ir_generate(IRProgram *p, ASTProgram *ast);
 
 /* Debug: dump IR to FILE* in text form */
 void      ir_dump(const IRProgram *p, FILE *out);

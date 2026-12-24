@@ -57,8 +57,7 @@ struct Scope {
 
 typedef struct {
     Arena       *arena;
-    const char  *filename;
-    const char  *source;         /* original source text (for diagnostics) */
+    const SourceFile *file;      /* file of the current definition (for diagnostics) */
 
     Scope       *global_scope;
     Scope       *current_scope;
@@ -90,8 +89,7 @@ typedef struct {
 
 /* ── Public API ─────────────────────────────────────────────── */
 
-void semantic_init(Semantic *s, Arena *arena, const char *filename,
-                   const char *source);
+void semantic_init(Semantic *s, Arena *arena);
 
 /* Returns 0 on success, non-zero on first error (printed to stderr). */
 int  semantic_analyze(Semantic *s, ASTProgram *prog);

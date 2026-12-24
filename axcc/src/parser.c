@@ -32,7 +32,7 @@ static void parse_error(Parser *p, const char *fmt, ...)
     va_start(ap, fmt);
     int line = p->cur ? p->cur->loc.line : 0;
     int col  = p->cur ? p->cur->loc.col  : 0;
-    diag_reportv(DIAG_ERROR, p->filename, p->source, line, col, fmt, ap);
+    diag_reportv(DIAG_ERROR, p->file->path, p->file->text, line, col, fmt, ap);
     va_end(ap);
     p->error_count++;
     if (p->check_mode) {
@@ -1134,7 +1134,8 @@ static ASTFunction parse_function(Parser *p)
 {
     ASTFunction fn;
     memset(&fn, 0, sizeof(fn));
-    fn.loc = loc(p);
+    fn.loc  = loc(p);
+    fn.file = p->file;
 
     expect(p, TOK_FUNC);
     fn.name = expect(p, TOK_IDENT)->str_val;
@@ -1280,7 +1281,8 @@ static ASTFieldDef parse_field_def(Parser *p)
 {
     ASTFieldDef def;
     memset(&def, 0, sizeof(def));
-    def.loc = loc(p);
+    def.loc  = loc(p);
+    def.file = p->file;
     def.name = expect(p, TOK_IDENT)->str_val;
     expect(p, TOK_COLON);
     expect(p, TOK_FIELD);
@@ -1296,7 +1298,8 @@ static ASTEnumDef parse_enum_def(Parser *p)
 {
     ASTEnumDef def;
     memset(&def, 0, sizeof(def));
-    def.loc = loc(p);
+    def.loc  = loc(p);
+    def.file = p->file;
     def.name = expect(p, TOK_IDENT)->str_val;
     expect(p, TOK_COLON);
     expect(p, TOK_ENUM);
@@ -1369,7 +1372,7 @@ static ASTEnumDef parse_enum_def(Parser *p)
  * ═════════════════════════════════════════════════════════════ */
 
 void parser_init(Parser *p, Token *tokens, int token_count,
-                 Arena *arena, const char *filename, const char *source)
+                 Arena *arena, const SourceFile *file)
 {
     memset(p, 0, sizeof(*p));
     p->tokens      = tokens;
@@ -1377,8 +1380,7 @@ void parser_init(Parser *p, Token *tokens, int token_count,
     p->pos         = 0;
     p->cur         = (token_count > 0) ? &tokens[0] : NULL;
     p->arena       = arena;
-    p->filename    = filename;
-    p->source      = source;
+    p->file        = file;
 }
 
 ASTProgram *parser_parse(Parser *p)
@@ -1388,6 +1390,7 @@ ASTProgram *parser_parse(Parser *p)
     ASTProgram *prog = ARENA_NEW(p->arena, ASTProgram);
     prog->mode = MODE_COMPILE;
     prog->loc  = loc(p);
+    prog->file = p->file;
 
     /* Optional mode declaration */
     if (match(p, TOK_MODE)) {

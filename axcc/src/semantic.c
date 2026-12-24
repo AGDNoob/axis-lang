@@ -36,7 +36,7 @@ static void sem_error(Semantic *s, SrcLoc loc,
 {
     va_list ap;
     va_start(ap, fmt);
-    diag_reportv(DIAG_ERROR, s->filename, s->source, loc.line, loc.col,
+    diag_reportv(DIAG_ERROR, s->file->path, s->file->text, loc.line, loc.col,
                  fmt, ap);
     va_end(ap);
     s->error_count++;
@@ -54,7 +54,7 @@ static void sem_warning(Semantic *s, SrcLoc loc, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    diag_reportv(DIAG_WARNING, s->filename, s->source, loc.line, loc.col,
+    diag_reportv(DIAG_WARNING, s->file->path, s->file->text, loc.line, loc.col,
                  fmt, ap);
     va_end(ap);
 }
@@ -1590,6 +1590,7 @@ static void analyze_stmt(Semantic *s, ASTStmt *st)
 static void analyze_function(Semantic *s, ASTFunction *func)
 {
     s->current_func  = func;
+    s->file          = func->file;
     s->stack_offset  = 0;
     enter_scope(s);
 
@@ -1646,13 +1647,10 @@ static void analyze_function(Semantic *s, ASTFunction *func)
  * Public API
  * ═════════════════════════════════════════════════════════════ */
 
-void semantic_init(Semantic *s, Arena *arena, const char *filename,
-                   const char *source)
+void semantic_init(Semantic *s, Arena *arena)
 {
     memset(s, 0, sizeof(*s));
-    s->arena    = arena;
-    s->filename = filename;
-    s->source   = source;
+    s->arena = arena;
 }
 
 /* Back to file level after an error unwound out of nested scopes */
@@ -1701,7 +1699,7 @@ static void name_inline_fields(Semantic *s, FieldDefVec *out, ASTFieldDef def)
         node->simple.name = name;
 
         ASTFieldDef sub = { name, m->inline_members, m->inline_count,
-                            def.is_const || m->is_const, m->loc };
+                            def.is_const || m->is_const, m->loc, def.file };
         name_inline_fields(s, out, sub);
     }
     push_field_def(s, out, def);
@@ -1733,6 +1731,7 @@ static void collect_definitions(Semantic *s, ASTProgram *prog)
                           prog->enum_defs, prog->enum_count };
 
     for (int i = 0; i < prog->field_count; i++) {
+        s->file = prog->field_defs[i].file;
         for (int j = 0; j < i; j++) {
             if (strcmp(prog->field_defs[i].name,
                        prog->field_defs[j].name) == 0)
@@ -1743,6 +1742,7 @@ static void collect_definitions(Semantic *s, ASTProgram *prog)
 
     /* Pass 0b – enum definitions */
     for (int i = 0; i < prog->enum_count; i++) {
+        s->file = prog->enum_defs[i].file;
         for (int j = 0; j < i; j++) {
             if (strcmp(prog->enum_defs[i].name,
                        prog->enum_defs[j].name) == 0)
@@ -1763,11 +1763,13 @@ static void collect_definitions(Semantic *s, ASTProgram *prog)
     /* Member types and defaults may refer to any field or enum */
     for (int i = 0; i < prog->field_count; i++) {
         ASTFieldDef *fd = &prog->field_defs[i];
+        s->file = fd->file;
         for (int m = 0; m < fd->member_count; m++)
             check_type_node(s, fd->members[m].type_node, fd->members[m].loc);
     }
     for (int i = 0; i < prog->field_count; i++) {
         ASTFieldDef *fd = &prog->field_defs[i];
+        s->file = fd->file;
         check_field_cycle(s, fd, 0, fd);
         for (int m = 0; m < fd->member_count; m++) {
             ASTFieldMember *mem = &fd->members[m];
@@ -1794,6 +1796,7 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
     /* Pass 1 – collect function signatures */
     for (int i = 0; i < prog->func_count; i++) {
         ASTFunction *fn = &prog->functions[i];
+        s->file = fn->file;
         if (find_func_sig(s, fn->name))
             sem_error(s, fn->loc, "Duplicate function: %s", fn->name);
 
@@ -1837,6 +1840,7 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
     /* Pass 3 – top-level statements */
     if (prog->stmt_count > 0) {
         s->current_func = NULL;
+        s->file         = prog->file;
         s->stack_offset = 0;
         for (volatile int i = 0; i < prog->stmt_count; i++) {
             if (s->check_mode && setjmp(s->err_jmp)) {

@@ -17,6 +17,13 @@ typedef struct ASTTypeNode   ASTTypeNode;
 typedef struct ASTMatchArm   ASTMatchArm;
 typedef struct ASTFieldMember ASTFieldMember;
 
+/* ── Source file ──────────────────────────────────────────── */
+
+typedef struct {
+    const char *path;           /* as shown in messages */
+    const char *text;
+} SourceFile;
+
 /* ═════════════════════════════════════════════════════════════
  * Type Nodes
  * ═════════════════════════════════════════════════════════════ */
@@ -315,6 +322,7 @@ typedef struct {
     int           body_count;
     int           stack_size;   /* filled by semantic pass */
     SrcLoc        loc;
+    const SourceFile *file;     /* where loc and all locations below are */
 } ASTFunction;
 
 struct ASTFieldMember {
@@ -333,6 +341,7 @@ typedef struct {
     int             member_count;
     bool            is_const;   /* no member can be changed */
     SrcLoc          loc;
+    const SourceFile *file;
 } ASTFieldDef;
 
 typedef struct {
@@ -348,6 +357,7 @@ typedef struct {
     ASTEnumVariant *variants;         /* arena-allocated array */
     int             variant_count;
     SrcLoc          loc;
+    const SourceFile *file;
 } ASTEnumDef;
 
 /* ═════════════════════════════════════════════════════════════
@@ -371,6 +381,7 @@ typedef struct {
     ASTEnumDef    *enum_defs;   /* arena-allocated array */
     int            enum_count;
     SrcLoc         loc;
+    const SourceFile *file;     /* the file with the top-level statements */
 } ASTProgram;
 
 /* ═════════════════════════════════════════════════════════════

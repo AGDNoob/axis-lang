@@ -18,8 +18,7 @@ typedef struct {
     int         pos;
     Token      *cur;            /* points to tokens[pos] */
     Arena      *arena;
-    const char *filename;
-    const char *source;         /* original source text (for error context) */
+    const SourceFile *file;     /* for error messages */
 
     /* Check mode: collect errors and recover instead of aborting */
     bool        check_mode;
@@ -28,7 +27,7 @@ typedef struct {
 } Parser;
 
 void        parser_init(Parser *p, Token *tokens, int token_count,
-                         Arena *arena, const char *filename, const char *source);
+                         Arena *arena, const SourceFile *file);
 ASTProgram *parser_parse(Parser *p);
 
 #endif /* AXIS_PARSER_H */

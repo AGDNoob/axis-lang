@@ -489,8 +489,9 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     /* ── Parser ─────────────────────────────────────────── */
     if (opts->verbose) fprintf(stderr, "[axis] parsing...\n");
 
+    SourceFile file = { input_path, source };
     Parser parser;
-    parser_init(&parser, tokens, token_count, &arena, input_path, source);
+    parser_init(&parser, tokens, token_count, &arena, &file);
 
     ASTProgram *ast = parser_parse(&parser);
     if (!ast) {
@@ -530,7 +531,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     if (opts->verbose) fprintf(stderr, "[axis] analyzing...\n");
 
     Semantic sem;
-    semantic_init(&sem, &arena, input_path, source);
+    semantic_init(&sem, &arena);
 
     int sem_result = semantic_analyze(&sem, ast);
     if (sem_result != 0) {
@@ -548,9 +549,9 @@ static int compile_to_exe(const char *input_path, const char *output_path,
     IRProgram ir;
     ir_program_init(&ir, &arena);
     if (ast->mode == MODE_SCRIPT)
-        script_ir_generate(&ir, ast, input_path, source);
+        script_ir_generate(&ir, ast);
     else
-        ir_generate(&ir, ast, input_path, source);
+        ir_generate(&ir, ast);
 
     /* ── Optimization passes (compile mode only) ──────── */
     if (ast->mode == MODE_COMPILE) {
@@ -760,8 +761,9 @@ static int check_file(const char *input_path, const Options *opts) {
     }
 
     /* ── Parse ────────────────────────────────────────── */
+    SourceFile file = { input_path, source };
     Parser parser;
-    parser_init(&parser, tokens, token_count, &arena, input_path, source);
+    parser_init(&parser, tokens, token_count, &arena, &file);
     parser.check_mode = true;
 
     ASTProgram *ast = parser_parse(&parser);
@@ -770,7 +772,7 @@ static int check_file(const char *input_path, const Options *opts) {
     /* ── Semantic ─────────────────────────────────────── */
     if (ast && parser.error_count == 0) {
         Semantic sem;
-        semantic_init(&sem, &arena, input_path, source);
+        semantic_init(&sem, &arena);
         sem.check_mode   = true;
         sem.check_unused = opts->check_unused || opts->check_all;
         sem.check_dead   = opts->check_dead   || opts->check_all;

@@ -20,8 +20,7 @@ typedef struct {
     IRProgram    *prog;
     IRFunc       *cur;          /* function currently being lowered */
     Arena        *arena;
-    const char   *filename;
-    const char   *source;
+    const SourceFile *file;     /* of the current function (for diagnostics) */
 
     /* For resolving types → sizes we keep the semantic data around. */
     TypeEnv       types;
@@ -52,7 +51,7 @@ static _Noreturn void ir_error(IRGen *g, SrcLoc loc,
 {
     va_list ap;
     va_start(ap, fmt);
-    diag_reportv(DIAG_ERROR, g->filename, g->source, loc.line, loc.col,
+    diag_reportv(DIAG_ERROR, g->file->path, g->file->text, loc.line, loc.col,
                  fmt, ap);
     va_end(ap);
     exit(1);
@@ -1573,15 +1572,12 @@ void ir_program_init(IRProgram *p, Arena *arena)
     p->arena = arena;
 }
 
-static void generate(IRProgram *p, ASTProgram *ast, const char *filename,
-                     const char *source, bool direct)
+static void generate(IRProgram *p, ASTProgram *ast, bool direct)
 {
     IRGen g;
     memset(&g, 0, sizeof(g));
     g.prog     = p;
     g.arena    = p->arena;
-    g.filename = filename;
-    g.source   = source;
     g.direct   = direct;
     g.types    = (TypeEnv){ ast->field_defs, ast->field_count,
                             ast->enum_defs, ast->enum_count };
@@ -1595,6 +1591,7 @@ static void generate(IRProgram *p, ASTProgram *ast, const char *filename,
         p->funcs = arena_alloc(g.arena, (size_t)ast->func_count * sizeof(IRFunc));
         p->func_cap = ast->func_count;
         for (int i = 0; i < ast->func_count; i++) {
+            g.file = ast->functions[i].file;
             gen_function(&g, &ast->functions[i], &p->funcs[p->func_count]);
             p->func_count++;
         }
@@ -1605,7 +1602,8 @@ static void generate(IRProgram *p, ASTProgram *ast, const char *filename,
         memset(&p->top_level, 0, sizeof(IRFunc));
         p->top_level.name       = "__top_level__";
         p->top_level.stack_size = ast->top_stack_size;
-        g.cur = &p->top_level;
+        g.cur  = &p->top_level;
+        g.file = ast->file;
 
         gen_block(&g, ast->statements, ast->stmt_count);
 
@@ -1615,16 +1613,14 @@ static void generate(IRProgram *p, ASTProgram *ast, const char *filename,
     }
 }
 
-void ir_generate(IRProgram *p, ASTProgram *ast, const char *filename,
-                 const char *source)
+void ir_generate(IRProgram *p, ASTProgram *ast)
 {
-    generate(p, ast, filename, source, false);
+    generate(p, ast, false);
 }
 
-void script_ir_generate(IRProgram *p, ASTProgram *ast, const char *filename,
-                        const char *source)
+void script_ir_generate(IRProgram *p, ASTProgram *ast)
 {
-    generate(p, ast, filename, source, true);
+    generate(p, ast, true);
 }
 
 /* ═════════════════════════════════════════════════════════════
