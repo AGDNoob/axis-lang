@@ -1454,6 +1454,8 @@ static const char *parse_import_as(Parser *p, const char *name)
 {
     if (!match(p, TOK_AS)) return name;
     advance(p);
+    if (!match(p, TOK_IDENT))
+        parse_error(p, "expected a name after 'as', got %s", cur_text(p));
     return expect(p, TOK_IDENT)->str_val;
 }
 

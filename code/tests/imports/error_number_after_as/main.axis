@@ -1,0 +1,8 @@
+// ERROR: expected a name after 'as', got '3'
+// ERROR AT: main.axis:5
+mode compile
+
+import geometry as 3
+
+func main() -> i32:
+    return 0
