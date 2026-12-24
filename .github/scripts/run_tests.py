@@ -9,6 +9,7 @@ system it is started on.  What a test expects is in the comments at the top:
     // EXPECT: 7         exit code (0 if missing)
     // INPUT: some text  one line of standard input, can be repeated
     // OUTPUT: 42        one line of standard output, can be repeated
+    // ERROR: some text  the program must not compile, with this in the message
 
 The output is only checked if there is at least one OUTPUT line.  Programs
 with "mode script" are started with "axis run", all others are built first.
@@ -31,7 +32,7 @@ class Test:
     def __init__(self, path):
         self.path = path
         self.name = os.path.splitext(os.path.relpath(path, TESTS))[0].replace(os.sep, "/")
-        self.exit_code, self.script = None, False
+        self.exit_code, self.error, self.script = None, None, False
         stdin, self.output = [], []
         with open(path, encoding="utf-8") as f:
             for line in f.read().split("\n"):
@@ -43,12 +44,14 @@ class Test:
                     stdin.append(value + "\n")
                 elif key == "// OUTPUT":
                     self.output.append(value)
+                elif key == "// ERROR":
+                    self.error = value.strip()
                 elif line.strip() == "mode script":
                     self.script = True
         self.stdin = "".join(stdin).encode()
 
     def checks_something(self):
-        return self.exit_code is not None or bool(self.output)
+        return self.exit_code is not None or self.error is not None or bool(self.output)
 
 
 def run(cmd, stdin=b""):
@@ -69,6 +72,10 @@ def run_test(axis, work, test, level):
         cmd = [axis, "run", base + ".axis", "-" + level]
     else:
         code, _, err = run([axis, "build", test.path, "-o", base + EXE, "-" + level])
+        if test.error is not None:
+            if code == 1 and test.error in err:
+                return None
+            return f"expected the error '{test.error}', got ({code}): {err.strip()[:300]}"
         if code != 0:
             return "compiler hangs" if code is None else f"compiler failed ({code}): {err.strip()[:300]}"
         cmd = [base + EXE]
