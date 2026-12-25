@@ -1,0 +1,63 @@
+// Benchmark 30: Fannkuch
+// Tests: permutations and swaps in small arrays, many short loops
+// All permutations of 9 numbers
+// Width: 32 bit
+mode compile
+func main() -> i32:
+    p: (i32; 9)
+    q: (i32; 9)
+    count: (i32; 9)
+    i: i32 = 0
+    while i < 9:
+        p[i] = i
+        i = i + 1
+    most: i32 = 0
+    checksum: i32 = 0
+    number: i32 = 0
+    r: i32 = 9
+    while True:
+        while r != 1:
+            count[r - 1] = r
+            r = r - 1
+        i = 0
+        while i < 9:
+            q[i] = p[i]
+            i = i + 1
+        flips: i32 = 0
+        first: i32 = copy q[0]
+        while first != 0:
+            lo: i32 = 0
+            hi: i32 = first
+            while lo < hi:
+                t: i32 = copy q[lo]
+                q[lo] = q[hi]
+                q[hi] = t
+                lo = lo + 1
+                hi = hi - 1
+            flips = flips + 1
+            first = copy q[0]
+        when flips > most:
+            most = flips
+        when number % 2 == 0:
+            checksum = checksum + flips
+        else:
+            checksum = checksum - flips
+        ready: bool = False
+        while not ready:
+            when r == 9:
+                writeln(checksum)
+                writeln(most)
+                return 0
+            front: i32 = copy p[0]
+            i = 0
+            while i < r:
+                p[i] = p[i + 1]
+                i = i + 1
+            p[r] = front
+            count[r] = count[r] - 1
+            when count[r] > 0:
+                ready = True
+            else:
+                r = r + 1
+        number = number + 1
+    return 0
