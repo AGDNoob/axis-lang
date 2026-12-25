@@ -1,0 +1,50 @@
+// Benchmark 22: Edit Distance
+// Tests: comparing u8 texts, the minimum of three numbers, a value that depends on the one before
+// 3 times the Levenshtein distance of two texts with 3000 characters
+// Width: 8 bit
+mode compile
+func main() -> i32:
+    s: (u8; 3000)
+    t: (u8; 3000)
+    row: (i32; 3001)
+    x: u32 = 99
+    total: i32 = 0
+    round: i32 = 0
+    while round < 3:
+        i: i32 = 0
+        while i < 3000:
+            x = x * 1664525 + 1013904223
+            p: u32 = x >> 30
+            q: u8 = copy p as u8
+            s[i] = q
+            x = x * 1664525 + 1013904223
+            p = x >> 30
+            q2: u8 = copy p as u8
+            t[i] = q2
+            i = i + 1
+        j: i32 = 0
+        while j <= 3000:
+            row[j] = j
+            j = j + 1
+        i = 1
+        while i <= 3000:
+            diagonal: i32 = copy row[0]
+            row[0] = i
+            c: u8 = copy s[i - 1]
+            j = 1
+            while j <= 3000:
+                best: i32 = diagonal
+                when t[j - 1] != c:
+                    best = best + 1
+                diagonal = copy row[j]
+                when diagonal + 1 < best:
+                    best = diagonal + 1
+                when row[j - 1] + 1 < best:
+                    best = row[j - 1] + 1
+                row[j] = best
+                j = j + 1
+            i = i + 1
+        total = total * 31 + row[3000]
+        round = round + 1
+    writeln(total)
+    return 0

@@ -1,0 +1,40 @@
+// Benchmark 20: CRC-32
+// Tests: table lookups, shifts and xor with u8 data and a u32 table
+// 400 times the checksum of 64 KiB
+// Width: 8 bit
+mode compile
+func main() -> i32:
+    table: (u32; 256)
+    data: (u8; 65536)
+    n: u32 = 0
+    while n < 256:
+        c: u32 = n
+        k: i32 = 0
+        while k < 8:
+            when (c & 1) == 1:
+                c = (c >> 1) ^ 3988292384
+            else:
+                c = c >> 1
+            k = k + 1
+        table[n] = c
+        n = n + 1
+    x: u32 = 1
+    i: i32 = 0
+    while i < 65536:
+        x = x * 1664525 + 1013904223
+        y: u32 = x >> 24
+        b: u8 = copy y as u8
+        data[i] = b
+        i = i + 1
+    crc: u32 = 4294967295
+    round: i32 = 0
+    while round < 400:
+        i = 0
+        while i < 65536:
+            d: u8 = copy data[i]
+            w: u32 = copy d as u32
+            crc = table[(crc ^ w) & 255] ^ (crc >> 8)
+            i = i + 1
+        round = round + 1
+    writeln(crc ^ 4294967295)
+    return 0

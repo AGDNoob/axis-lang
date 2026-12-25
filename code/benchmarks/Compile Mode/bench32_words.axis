@@ -1,0 +1,58 @@
+// Benchmark 32: Counting Words
+// Tests: comparing u8 characters, a small function with and/or, counters in an array
+// 250 times a text with 100000 characters
+// Width: 8 bit
+mode compile
+func is_letter(c: u8) -> bool:
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90)
+func main() -> i32:
+    text: (u8; 100000)
+    letters: (i32; 26)
+    x: u32 = 17
+    i: i32 = 0
+    while i < 100000:
+        x = x * 1664525 + 1013904223
+        r: u32 = (x >> 16) % 70
+        y: u8 = 32
+        when r < 26:
+            r = r + 65
+            z: u8 = copy r as u8
+            y = z
+        else:
+            when r < 52:
+                r = r + 71
+                z2: u8 = copy r as u8
+                y = z2
+            when r == 69:
+                y = 10
+        text[i] = y
+        i = i + 1
+    words: i32 = 0
+    lines: i32 = 0
+    round: i32 = 0
+    while round < 250:
+        inside: bool = False
+        i = 0
+        while i < 100000:
+            c: u8 = copy text[i]
+            when is_letter(c):
+                when not inside:
+                    words = words + 1
+                inside = True
+                l: u8 = (c | 32) - 97
+                letters[l] = letters[l] + 1
+            else:
+                inside = False
+                when c == 10:
+                    lines = lines + 1
+            i = i + 1
+        round = round + 1
+    check: i32 = words * 3 + lines
+    i = 0
+    while i < 26:
+        check = check * 31 + letters[i]
+        i = i + 1
+    writeln(words)
+    writeln(lines)
+    writeln(check)
+    return 0

@@ -1,0 +1,46 @@
+// Benchmark 21: Game of Life
+// Tests: u8 cells, eight neighbours, conditions that are hard to predict
+// 700 generations on a torus of 128 x 128 cells
+// Width: 8 bit
+mode compile
+func main() -> i32:
+    a: (u8; 16384)
+    b: (u8; 16384)
+    x: u32 = 7
+    i: i32 = 0
+    while i < 16384:
+        x = x * 1664525 + 1013904223
+        when (x >> 30) == 0:
+            a[i] = 1
+        i = i + 1
+    g: i32 = 0
+    while g < 700:
+        r: i32 = 0
+        while r < 128:
+            up: i32 = ((r + 127) & 127) * 128
+            here: i32 = r * 128
+            down: i32 = ((r + 1) & 127) * 128
+            c: i32 = 0
+            while c < 128:
+                left: i32 = (c + 127) & 127
+                right: i32 = (c + 1) & 127
+                n: u8 = a[up + left] + a[up + c] + a[up + right] + a[here + left] + a[here + right] + a[down + left] + a[down + c] + a[down + right]
+                when n == 3 or (n == 2 and a[here + c] == 1):
+                    b[here + c] = 1
+                else:
+                    b[here + c] = 0
+                c = c + 1
+            r = r + 1
+        i = 0
+        while i < 16384:
+            a[i] = b[i]
+            i = i + 1
+        g = g + 1
+    alive: i32 = 0
+    i = 0
+    while i < 16384:
+        when a[i] == 1:
+            alive = alive * 3 + i
+        i = i + 1
+    writeln(alive)
+    return 0
