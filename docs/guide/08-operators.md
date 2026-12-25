@@ -123,6 +123,29 @@ update y as i8               # narrows y in place — truncated; compiler warns
 
 Widening (`copy ... as`) sign-extends signed types and zero-extends unsigned types. Narrowing (`update ... as`) truncates the value and emits a compiler warning.
 
+`update x as type` changes the type of `x` for all code below it. If the cast is in a branch, nobody knows before the program runs if it happens. So below the branch, `x` has the larger one of the two types, and keeps its value in both cases:
+
+```axis
+n: i32 = input()
+x: i32 = 5
+when n > 3:
+    update x as i64
+    x *= 1000000000
+writeln(x)                   # an i64: 5 or 5000000000
+
+y: i32 = 1000
+when n > 3:
+    update y as i8           # an i8 until the end of this block
+writeln(y)                   # an i32 again: 1000 or -24
+```
+
+- The larger type is the one that can hold all values of the other one. There is none for `i32` and `u32`, so such a cast is a compile error. Use a new variable instead: `z: u32 = copy x as u32`.
+- A branch that ends with `return`, `stop` or `skip` does not count, because the code below it does not run then.
+- In a loop, `x` has its largest type from the first round on, because the start of the loop also runs after the cast.
+- An `update` parameter can be cast too. The variable of the caller keeps its type, so the value is converted back when the function returns.
+
+An optimized program needs a single instruction for each conversion, and no memory if the variable is in a register.
+
 Casts between equal-size types are no-ops and are eliminated by the compiler. Casting between `bool` and any integer type is a compile error.
 
 ## Next

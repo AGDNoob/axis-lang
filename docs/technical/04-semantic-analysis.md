@@ -59,6 +59,14 @@ Per symbol, the table tracks:
 
 Loop depth is tracked to validate that `stop` and `skip` only appear inside loops.
 
+### Type Changes
+
+`update x as type` gives a symbol another type, and a new stack slot if the type is larger. The analyzer keeps a list of all changes, so it can undo them: every path of a `when` or `match` starts with the same types. After the last path, `join_paths()` finds for each changed variable the type that can hold the values of all paths. Paths that end with `return`, `stop` or `skip` do not count.
+
+The start of a loop is also reached from its end, so its types have to be known before the body is analyzed. `enter_loop_types()` collects all casts in the body first, and gives each variable its largest type.
+
+The results are the `joins` of the statement: name, type and stack slot. The IR generator converts the variables to them at the end of every path, before a loop, and at every `stop` and `skip`.
+
 ## Stack Layout
 
 During analysis, each local variable is assigned a stack offset. Offsets grow downward from RBP:
