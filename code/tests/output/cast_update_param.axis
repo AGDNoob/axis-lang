@@ -1,0 +1,95 @@
+// INPUT: 1
+// OUTPUT: 6
+// OUTPUT: -7
+// OUTPUT: -24
+// OUTPUT: 127
+// OUTPUT: 65441
+// OUTPUT: 44
+// OUTPUT: 9
+// OUTPUT: 4294967295
+// OUTPUT: 1705032704
+// OUTPUT: 30
+// OUTPUT: 5
+// OUTPUT: 6
+// The variable of the caller gets the value that an 'update' parameter has at
+// the end, also if the function has changed the type of the parameter.
+mode compile
+
+func wider(update p: i32, early: i32):
+    when early == 1:
+        p = -7
+        return
+    update p as i64
+    p += 1
+
+func narrower(update p: i32):
+    update p as i8
+
+func narrower_and_set(update p: i32):
+    update p as i8
+    p = 127
+
+func chain(update p: u16):
+    update p as i32
+    p -= 100
+    update p as i64
+    p += 5
+
+func small(update p: u8):
+    update p as i64
+    p += 300
+
+func sign(update p: i64):
+    update p as i32
+    update p as u32
+    p -= 10
+
+func large(update p: i32):
+    update p as i64
+    p *= 1000000000
+
+func both(update a: i32, b: i32, update c: i16) -> i32:
+    update a as i64
+    a += b
+    when a > 100:
+        c = 1
+        return 0
+    update c as i32
+    c += 1
+    return 5
+
+func main() -> i32:
+    one: i32 = input()
+    a: i32 = 4 + one
+    wider(a, 0)
+    writeln(a)
+    wider(a, one)
+    writeln(a)
+    b: i32 = 999 + one
+    narrower(b)
+    writeln(b)
+    b = 1000
+    narrower_and_set(b)
+    writeln(b)
+    c: u16 = 0
+    chain(c)
+    writeln(c)
+    d: u8 = 0
+    small(d)
+    writeln(d)
+    e: i64 = 19
+    sign(e)
+    writeln(e)
+    e = 9
+    sign(e)
+    writeln(e)
+    f: i32 = 6
+    large(f)
+    writeln(f)
+    g: i32 = 10
+    h: i16 = 5
+    sum: i32 = both(g, 20, h)
+    writeln(g)
+    writeln(sum)
+    writeln(h)
+    return 0

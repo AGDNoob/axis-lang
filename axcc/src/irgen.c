@@ -16,10 +16,13 @@
  * Internal generator state
  * ═════════════════════════════════════════════════════════════ */
 
+typedef struct IRLocal IRLocal;
+
 typedef struct {
     IRProgram    *prog;
     IRFunc       *cur;          /* function currently being lowered */
     const ASTFunction *cur_ast;
+    IRLocal     **params;       /* where its parameters are now */
     Arena        *arena;
     const SourceFile *file;     /* of the current function (for diagnostics) */
 
@@ -172,11 +175,11 @@ static IRInstr *emit(IRGen *g, IROpcode op, IROper dest, IROper src1,
  * ═════════════════════════════════════════════════════════════ */
 
 typedef struct IRScope IRScope;
-typedef struct IRLocal IRLocal;
 
 struct IRLocal {
     const char *name;
     int         stack_off;
+    const char *cast_to;    /* type after 'update name as type', or NULL */
     IRLocal    *next;
 };
 
@@ -203,13 +206,15 @@ static void irgen_scope_pop(IRGen *g)
     s_scope = s_scope->parent;
 }
 
-static void irgen_scope_add(IRGen *g, const char *name, int stack_off)
+static IRLocal *irgen_scope_add(IRGen *g, const char *name, int stack_off)
 {
     IRLocal *l = ARENA_NEW(g->arena, IRLocal);
     l->name      = name;
     l->stack_off = stack_off;
+    l->cast_to   = NULL;
     l->next      = s_scope->locals;
     s_scope->locals = l;
+    return l;
 }
 
 static int irgen_name_lookup(IRGen *g, const char *name, SrcLoc loc)
@@ -1169,7 +1174,14 @@ static void emit_update_writeback(IRGen *g, SrcLoc loc)
             Place dst = { .base = addr };
             emit_copy(g, dst, stack_place(p->stack_offset), size, false, loc);
         } else {
-            IROper v = load_slot(g, p->stack_offset, size, is_unsigned(g, type), loc);
+            /* After 'update p as type', p is somewhere else and has another
+             * type, but the variable of the caller has not */
+            const IRLocal *l     = g->params[i];
+            const char    *from  = l->cast_to ? l->cast_to : type;
+            int            fsize = type_size_of(&g->types, from);
+            IROper v = load_slot(g, l->stack_off, fsize, is_unsigned(g, from), loc);
+            v = convert(g, v, fsize, is_unsigned(g, from),
+                        size, is_unsigned(g, type), loc);
             emit(g, IR_STORE_IND, addr, v, oper_none(), size, loc);
         }
     }
@@ -1477,7 +1489,10 @@ static void gen_update_cast(IRGen *g, ASTStmt *st)
          oper_none(), is_unsigned(g, to) ? IR_IS_UNSIGNED : IR_IS_SIGNED, st->loc);
 
     IRLocal *local = irgen_scope_lookup(g, st->update_cast.var_name);
-    if (local) local->stack_off = st->update_cast.new_offset;
+    if (local) {
+        local->stack_off = st->update_cast.new_offset;
+        local->cast_to   = to;
+    }
 }
 
 /* ── Statement dispatch ───────────────────────────────────── */
@@ -1566,6 +1581,9 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
         out->param_info = arena_alloc(g->arena,
             (size_t)out->param_count * sizeof(IRParamInfo));
 
+    g->params = arena_alloc(g->arena,
+                            (size_t)(fn->param_count + 1) * sizeof(IRLocal *));
+
     for (int i = 0, hidden = fn->param_count; i < fn->param_count; i++) {
         ASTParam    *p    = &fn->params[i];
         IRParamInfo *info = &out->param_info[i];
@@ -1590,7 +1608,7 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
                 (IRParamInfo){ .offset = p->wb_offset, .size = 8, .result_of = i };
             out->takes_addresses = true;
         }
-        irgen_scope_add(g, p->name, p->stack_offset);
+        g->params[i] = irgen_scope_add(g, p->name, p->stack_offset);
     }
 
     for (int i = 0; i < fn->body_count; i++)
