@@ -28,12 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Minimum, maximum, absolute value and similar choices need no jump
   - A long `match` jumps through a table
   - Recursive functions are inlined into themselves (`-O2`), and return early without saving registers
-- 15 more benchmarks, each in AXIS and C, in `code/benchmarks/`
+- 28 more benchmarks in `code/benchmarks/`, with 8, 16, 32 and 64 bit numbers. `bench.py` measures all of them, and `axis2c.py` translates them to C for a fair comparison with gcc
 
 ### Changed
 
-- Programs are much faster: on average 2.7 times as fast as with v1.3.1, for 19 benchmarks at `-O2`. [Benchmarks](Benchmarks.md) has all numbers, also in comparison with gcc
-- Programs are smaller: the machine code of these benchmarks has 62 % fewer bytes
+- Programs are much faster: on average 3.1 times as fast as with v1.3.1, for 32 benchmarks at `-O2`. [Benchmarks](Benchmarks.md) has all numbers, also in comparison with gcc
+- Programs are smaller: the machine code of these benchmarks has 61 % fewer bytes
 - New register allocator and code generator: values stay in registers across calls, there is no frame pointer, and functions only save the registers that they use
 - The optimization levels are different things now: `-O1` keeps the program small, `-O2` (default) is made for speed, `-O3` can make the program much larger, `-Os` makes it as small as possible
 - Scripts are optimized too, as far as it takes no noticeable time: every function on its own, and nothing in scripts with more than about 6,000 lines. The `-O` flags still have no effect on them
