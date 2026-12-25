@@ -1,6 +1,7 @@
 // Benchmark 14: Hashes and Pseudo Random Numbers
 // Tests: shifts, xor and multiplication with u32 and u64
 // 60 million rounds
+// Width: 64 bit
 mode compile
 func main() -> i32:
     // xorshift64* and a murmur-like mixer for 32 bits

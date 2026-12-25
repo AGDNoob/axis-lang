@@ -1,6 +1,7 @@
 // Benchmark 2: Prime Counting (trial division)
 // Tests: loops, modulo, comparison, branches
 // Counts primes up to 500000
+// Width: 32 bit
 mode compile
 func is_prime(n: i32) i32:
     when n < 2:

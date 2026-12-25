@@ -1,6 +1,7 @@
 // Benchmark 9: Collatz Sequences
 // Tests: i64 arithmetic, % 2 and / 2, unpredictable branches
 // The longest sequence of all start values below 1 million
+// Width: 64 bit
 mode compile
 func main() -> i32:
     best: i64 = 0

@@ -1,6 +1,7 @@
 // Benchmark 3: Nested Loop with Data-Dependent Computation
 // Tests: loop efficiency, multiply, XOR, data dependency chain
 // 100 million iterations (10000 x 10000)
+// Width: 32 bit
 mode compile
 func main() i32:
     sum: i32 = 0

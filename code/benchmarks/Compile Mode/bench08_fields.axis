@@ -1,6 +1,7 @@
 // Benchmark 8: Array of Fields
 // Tests: reading and writing members of fields in an array
 // 1.5 million steps for 64 bodies
+// Width: 32 bit
 mode compile
 Body: field:
     x: i32 = 0

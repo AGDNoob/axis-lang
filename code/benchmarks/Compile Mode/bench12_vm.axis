@@ -1,6 +1,7 @@
 // Benchmark 12: Virtual Machine
 // Tests: match with many dense cases in a loop, small arrays, unpredictable jumps
 // Runs a program of 17 instructions, 42 million steps
+// Width: 32 bit
 mode compile
 func main() -> i32:
     // r[0] counts, r[1] is the result, r[2] is a scratch register, r[3] is 3

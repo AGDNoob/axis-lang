@@ -1,6 +1,7 @@
 // Benchmark 7: Small Functions
 // Tests: calls of very small functions (inlining), % by a constant
 // 60 million iterations with two calls each
+// Width: 32 bit
 mode compile
 func clamp(n: i32, lo: i32, hi: i32) -> i32:
     when n < lo:

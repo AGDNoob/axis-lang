@@ -1,6 +1,7 @@
 // Benchmark 18: Particles
 // Tests: fields in fields in an array, reading and writing nested members
 // 200000 steps for 100 particles in a box
+// Width: 32 bit
 mode compile
 Vec3: field:
     x: i32 = 0

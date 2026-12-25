@@ -1,6 +1,7 @@
 // Benchmark 6: Bubble Sort
 // Tests: neighbouring array elements, compare and swap, unpredictable branches
 // 12 sorts of 3000 numbers
+// Width: 32 bit
 mode compile
 func main() -> i32:
     a: (i32; 3000)

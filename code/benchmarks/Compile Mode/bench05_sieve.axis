@@ -1,6 +1,7 @@
 // Benchmark 5: Sieve of Eratosthenes
 // Tests: array writes in simple loops, steps larger than 1
 // 1500 sieves of 20000 numbers
+// Width: 32 bit
 mode compile
 func main() -> i32:
     s: (i32; 20000)

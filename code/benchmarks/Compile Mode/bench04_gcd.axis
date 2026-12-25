@@ -1,6 +1,7 @@
 // Benchmark 4: GCD Stress (Euclidean Algorithm)
 // Tests: function calls, while loops, modulo
 // 2 million GCD computations
+// Width: 32 bit
 mode compile
 func gcd(x: i32, y: i32) i32:
     a: i32 = x

@@ -1,6 +1,7 @@
 // Benchmark 10: Matrix Multiplication
 // Tests: arrays in arrays, three nested loops, multiply and add
 // 40 products of 120 x 120 matrices
+// Width: 32 bit
 mode compile
 func main() -> i32:
     a: ((i32; 120); 120)

@@ -1,6 +1,7 @@
 // Benchmark 19: Many Live Values
 // Tests: a function with 16 variables in use at the same time (more than registers)
 // 300000 blocks of the ChaCha20 cipher
+// Width: 32 bit
 mode compile
 func block(counter: u32, key: u32) -> u32:
     x0: u32 = 1634760805

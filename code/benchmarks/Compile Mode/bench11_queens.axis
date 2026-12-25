@@ -1,6 +1,7 @@
 // Benchmark 11: N-Queens
 // Tests: recursion with small arrays as update parameters, array reads in conditions
 // All solutions for 11 x 11 and 12 x 12 boards
+// Width: 32 bit
 mode compile
 func place(row: i32, n: i32, update cols: (i32; 12), update up: (i32; 23), update down: (i32; 23)) -> i32:
     when row == n:

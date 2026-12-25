@@ -1,6 +1,7 @@
 // Benchmark 17: Fields as Parameters
 // Tests: functions with fields by value and with update parameters
 // 12 million iterations with three calls each
+// Width: 64 bit
 mode compile
 Account: field:
     balance: i64 = 0

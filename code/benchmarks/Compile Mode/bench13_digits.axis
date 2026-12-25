@@ -1,6 +1,7 @@
 // Benchmark 13: Digit Sums
 // Tests: % 10 and / 10 with i64 and u32
 // The digits of 3 million numbers of both types
+// Width: 64 bit
 mode compile
 func digit_sum_i64(n: i64) -> i64:
     rest: i64 = n

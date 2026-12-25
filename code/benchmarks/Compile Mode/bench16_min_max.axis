@@ -1,6 +1,7 @@
 // Benchmark 16: Minimum, Maximum and Clamp
 // Tests: small functions with comparisons in a loop over an array (conditional moves)
 // 10000 passes over 8000 numbers
+// Width: 32 bit
 mode compile
 func min(a: i32, b: i32) -> i32:
     when a < b:

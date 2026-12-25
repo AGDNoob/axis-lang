@@ -1,6 +1,7 @@
 // Benchmark 15: Heap Sort
 // Tests: jumping array accesses, conditions with array elements, loops with stop
 // 60 sorts of 20000 numbers
+// Width: 32 bit
 mode compile
 func main() -> i32:
     a: (i32; 20000)
