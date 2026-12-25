@@ -9,4 +9,5 @@ func fib(n: i32) i32:
     return fib(n - 1) + fib(n - 2)
 func main() i32:
     r: i32 = fib(38)
-    return r & 255
+    writeln(r)
+    return 0

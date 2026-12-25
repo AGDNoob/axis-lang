@@ -15,4 +15,5 @@ func main() i32:
             sum = t ^ (i + j)
             j = j + 1
         i = i + 1
-    return (sum >> 24) & 255
+    writeln(sum)
+    return 0

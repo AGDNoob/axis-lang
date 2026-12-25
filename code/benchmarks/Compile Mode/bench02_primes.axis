@@ -22,4 +22,5 @@ func main() i32:
     while n <= 500000:
         count = count + is_prime(n)
         n = n + 1
-    return count & 255
+    writeln(count)
+    return 0
