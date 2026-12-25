@@ -16,7 +16,23 @@
  * Internal generator state
  * ═════════════════════════════════════════════════════════════ */
 
+typedef struct IRScope IRScope;
 typedef struct IRLocal IRLocal;
+
+/* What a variable was before 'update name as type' */
+typedef struct {
+    IRLocal    *local;
+    const char *type;
+    int         stack_off;
+} IRMove;
+
+/* Where stop and skip go to */
+typedef struct {
+    const char     *flag;       /* NULL without @flag */
+    int             brk, cont;  /* label ids */
+    const CastJoin *joins;      /* types of all rounds of the loop */
+    IRScope        *scope;      /* the one around the loop */
+} IRLoop;
 
 typedef struct {
     IRProgram    *prog;
@@ -29,14 +45,13 @@ typedef struct {
     /* For resolving types → sizes we keep the semantic data around. */
     TypeEnv       types;
 
-    /* Break/continue targets (label ids) for innermost loop */
-    int           break_label;
-    int           continue_label;
+    /* The loops around the current statement, the innermost one last */
+    IRLoop       *loops;
+    int           loop_count, loop_cap;
 
-    /* Flagged loop label stack */
-    #define MAX_IR_FLAGS 16
-    struct { const char *name; int brk; int cont; } flag_labels[MAX_IR_FLAGS];
-    int           flag_label_count;
+    /* All type changes up to here, the oldest one first */
+    IRMove       *moves;
+    int           move_count, move_cap;
 } IRGen;
 
 /* ── Forward declarations ─────────────────────────────────── */
@@ -174,12 +189,10 @@ static IRInstr *emit(IRGen *g, IROpcode op, IROper dest, IROper src1,
  * Defined here so expression generators can call irgen_name_lookup.
  * ═════════════════════════════════════════════════════════════ */
 
-typedef struct IRScope IRScope;
-
 struct IRLocal {
     const char *name;
+    const char *type;
     int         stack_off;
-    const char *cast_to;    /* type after 'update name as type', or NULL */
     IRLocal    *next;
 };
 
@@ -206,12 +219,13 @@ static void irgen_scope_pop(IRGen *g)
     s_scope = s_scope->parent;
 }
 
-static IRLocal *irgen_scope_add(IRGen *g, const char *name, int stack_off)
+static IRLocal *irgen_scope_add(IRGen *g, const char *name, const char *type,
+                                int stack_off)
 {
     IRLocal *l = ARENA_NEW(g->arena, IRLocal);
     l->name      = name;
+    l->type      = type;
     l->stack_off = stack_off;
-    l->cast_to   = NULL;
     l->next      = s_scope->locals;
     s_scope->locals = l;
     return l;
@@ -226,14 +240,14 @@ static int irgen_name_lookup(IRGen *g, const char *name, SrcLoc loc)
     ir_error(g, loc, "Undefined variable '%s'", name);
 }
 
-/* Return the IRLocal entry for a variable (or NULL if not found). */
-static IRLocal *irgen_scope_lookup(IRGen *g, const char *name)
+/* The entry of a variable that is visible in this scope */
+static IRLocal *irgen_find_local(IRScope *sc, const char *name)
 {
-    AXIS_UNUSED(g);
-    for (IRScope *sc = s_scope; sc; sc = sc->parent)
+    for (; sc; sc = sc->parent)
         for (IRLocal *l = sc->locals; l; l = l->next)
             if (strcmp(l->name, name) == 0)
                 return l;
+    assert(!"the semantic pass has found this variable");
     return NULL;
 }
 
@@ -1090,7 +1104,8 @@ static void gen_vardecl(IRGen *g, ASTStmt *st)
     }
 
     /* Not visible in its own initialiser */
-    irgen_scope_add(g, st->var_decl.name, st->var_decl.stack_offset);
+    irgen_scope_add(g, st->var_decl.name, type_node_name(st->var_decl.type_node),
+                    st->var_decl.stack_offset);
 }
 
 static void gen_assign(IRGen *g, ASTStmt *st)
@@ -1157,6 +1172,78 @@ static void gen_write(IRGen *g, ASTStmt *st)
          v, oper_none(), kind, st->loc);
 }
 
+/* ── Type changes by 'update name as type' ────────────────── */
+
+/* The value of a variable, converted to another integer type */
+static IROper load_as(IRGen *g, const IRLocal *l, const char *type, SrcLoc loc)
+{
+    int    size = type_size_of(&g->types, l->type);
+    bool   uns  = is_unsigned(g, l->type);
+    IROper v    = load_slot(g, l->stack_off, size, uns, loc);
+    return convert(g, v, size, uns, type_size_of(&g->types, type),
+                   is_unsigned(g, type), loc);
+}
+
+/* From here on, the variable is somewhere else, until undo_moves() */
+static void move_local(IRGen *g, IRLocal *l, const char *type, int offset)
+{
+    if (g->move_count == g->move_cap) {
+        int     cap = g->move_cap ? g->move_cap * 2 : 16;
+        IRMove *m   = arena_alloc(g->arena, (size_t)cap * sizeof(IRMove));
+        if (g->move_count > 0)
+            memcpy(m, g->moves, (size_t)g->move_count * sizeof(IRMove));
+        g->moves    = m;
+        g->move_cap = cap;
+    }
+    g->moves[g->move_count++] = (IRMove){ l, l->type, l->stack_off };
+    l->type      = type;
+    l->stack_off = offset;
+}
+
+static void undo_moves(IRGen *g, int mark)
+{
+    while (g->move_count > mark) {
+        const IRMove *m = &g->moves[--g->move_count];
+        m->local->type      = m->type;
+        m->local->stack_off = m->stack_off;
+    }
+}
+
+static bool is_at(const IRLocal *l, const CastJoin *j)
+{
+    return l->stack_off == j->offset && strcmp(l->type, j->type) == 0;
+}
+
+static void emit_cast(IRGen *g, IRLocal *l, const char *type, int offset,
+                      SrcLoc loc)
+{
+    int    size = type_size_of(&g->types, type);
+    IROper v    = load_as(g, l, type, loc);
+    ir_add_object(g->cur, offset, size);
+    emit(g, IR_STORE_VAR, oper_stack(offset, size), v, oper_none(),
+         is_unsigned(g, type) ? IR_IS_UNSIGNED : IR_IS_SIGNED, loc);
+    move_local(g, l, type, offset);
+}
+
+/* Convert the variables to what the code below a branch, or the next round of
+ * a loop, expects.  'scope' is the one around the branch or loop. */
+static void emit_joins(IRGen *g, IRScope *scope, const CastJoin *j, SrcLoc loc)
+{
+    for (; j; j = j->next) {
+        IRLocal *l = irgen_find_local(scope, j->name);
+        if (!is_at(l, j)) emit_cast(g, l, j->type, j->offset, loc);
+    }
+}
+
+/* All paths have converted their values */
+static void move_to_joins(IRGen *g, IRScope *scope, const CastJoin *j)
+{
+    for (; j; j = j->next) {
+        IRLocal *l = irgen_find_local(scope, j->name);
+        if (!is_at(l, j)) move_local(g, l, j->type, j->offset);
+    }
+}
+
 /* Emit copy-back stores for every 'update' parameter before a return.
  * Loads the current value, loads the saved caller-address from the
  * hidden slot, then writes back through the pointer (IR_STORE_IND). */
@@ -1176,12 +1263,7 @@ static void emit_update_writeback(IRGen *g, SrcLoc loc)
         } else {
             /* After 'update p as type', p is somewhere else and has another
              * type, but the variable of the caller has not */
-            const IRLocal *l     = g->params[i];
-            const char    *from  = l->cast_to ? l->cast_to : type;
-            int            fsize = type_size_of(&g->types, from);
-            IROper v = load_slot(g, l->stack_off, fsize, is_unsigned(g, from), loc);
-            v = convert(g, v, fsize, is_unsigned(g, from),
-                        size, is_unsigned(g, type), loc);
+            IROper v = load_as(g, g->params[i], type, loc);
             emit(g, IR_STORE_IND, addr, v, oper_none(), size, loc);
         }
     }
@@ -1224,77 +1306,101 @@ static void gen_condition(IRGen *g, ASTExpr *e, bool when, int label)
     emit_branch(g, when ? IR_JNZ : IR_JZ, label, gen_expr(g, e), e->loc);
 }
 
+/* One way through a branch.  The next one starts with the old types again. */
+static void gen_path(IRGen *g, const ASTStmt *st, ASTStmt **body, int count)
+{
+    int mark = g->move_count;
+    gen_block(g, body, count);
+    emit_joins(g, s_scope, st->joins, st->loc);
+    undo_moves(g, mark);
+}
+
 static void gen_if(IRGen *g, ASTStmt *st)
 {
     int else_lbl = new_label(g);
     int end_lbl  = new_label(g);
 
-    gen_condition(g, st->if_stmt.condition, false,
-                  st->if_stmt.else_body ? else_lbl : end_lbl);
-    gen_block(g, st->if_stmt.body, st->if_stmt.body_count);
+    /* Without 'else' there may be something to convert */
+    bool has_else = st->if_stmt.else_body != NULL;
+    for (const CastJoin *j = st->joins; j; j = j->next)
+        if (!is_at(irgen_find_local(s_scope, j->name), j)) has_else = true;
 
-    if (st->if_stmt.else_body) {
+    gen_condition(g, st->if_stmt.condition, false, has_else ? else_lbl : end_lbl);
+    gen_path(g, st, st->if_stmt.body, st->if_stmt.body_count);
+
+    if (has_else) {
         emit_jump(g, end_lbl, st->loc);
         emit_label(g, else_lbl, st->loc);
-        gen_block(g, st->if_stmt.else_body, st->if_stmt.else_count);
+        gen_path(g, st, st->if_stmt.else_body, st->if_stmt.else_count);
     }
     emit_label(g, end_lbl, st->loc);
+    move_to_joins(g, s_scope, st->joins);
 }
 
 /* ── Loops ────────────────────────────────────────────────── */
 
-typedef struct { int brk, cont, flag_count; } LoopState;
-
-/* Make a loop the target of stop/skip; returns the enclosing loop's state */
-static LoopState enter_loop(IRGen *g, const char *flag, int brk, int cont)
+/* Make a loop the target of stop/skip */
+static void enter_loop(IRGen *g, const ASTStmt *st, const char *flag,
+                       int brk, int cont)
 {
-    LoopState outer = { g->break_label, g->continue_label, g->flag_label_count };
-    g->break_label    = brk;
-    g->continue_label = cont;
-    if (flag) {
-        assert(g->flag_label_count < MAX_IR_FLAGS);
-        g->flag_labels[g->flag_label_count].name = flag;
-        g->flag_labels[g->flag_label_count].brk  = brk;
-        g->flag_labels[g->flag_label_count].cont = cont;
-        g->flag_label_count++;
+    if (g->loop_count == g->loop_cap) {
+        int     cap = g->loop_cap ? g->loop_cap * 2 : 16;
+        IRLoop *l   = arena_alloc(g->arena, (size_t)cap * sizeof(IRLoop));
+        if (g->loop_count > 0)
+            memcpy(l, g->loops, (size_t)g->loop_count * sizeof(IRLoop));
+        g->loops    = l;
+        g->loop_cap = cap;
     }
-    return outer;
+    g->loops[g->loop_count++] = (IRLoop){ flag, brk, cont, st->joins, s_scope };
 }
 
-static void leave_loop(IRGen *g, LoopState outer)
+static void leave_loop(IRGen *g)
 {
-    g->break_label      = outer.brk;
-    g->continue_label   = outer.cont;
-    g->flag_label_count = outer.flag_count;
+    g->loop_count--;
+}
+
+/* stop or skip, optionally of an outer loop with a @flag */
+static void gen_loop_jump(IRGen *g, const char *flag, bool is_break, SrcLoc loc)
+{
+    int i = g->loop_count - 1;
+    while (flag && !(g->loops[i].flag && strcmp(g->loops[i].flag, flag) == 0)) i--;
+
+    const IRLoop *loop = &g->loops[i];
+    int           mark = g->move_count;
+    emit_joins(g, loop->scope, loop->joins, loc);
+    undo_moves(g, mark);
+    emit_jump(g, is_break ? loop->brk : loop->cont, loc);
 }
 
 static void gen_while(IRGen *g, ASTStmt *st)
 {
     int top_lbl = new_label(g);
     int end_lbl = new_label(g);
-    LoopState outer = enter_loop(g, st->while_loop.flag, end_lbl, top_lbl);
+    enter_loop(g, st, st->while_loop.flag, end_lbl, top_lbl);
 
+    emit_joins(g, s_scope, st->joins, st->loc);
     emit_label(g, top_lbl, st->loc);
     gen_condition(g, st->while_loop.condition, false, end_lbl);
-    gen_block(g, st->while_loop.body, st->while_loop.body_count);
+    gen_path(g, st, st->while_loop.body, st->while_loop.body_count);
     emit_jump(g, top_lbl, st->loc);
     emit_label(g, end_lbl, st->loc);
 
-    leave_loop(g, outer);
+    leave_loop(g);
 }
 
 static void gen_repeat(IRGen *g, ASTStmt *st)
 {
     int top_lbl = new_label(g);
     int end_lbl = new_label(g);
-    LoopState outer = enter_loop(g, st->repeat_loop.flag, end_lbl, top_lbl);
+    enter_loop(g, st, st->repeat_loop.flag, end_lbl, top_lbl);
 
+    emit_joins(g, s_scope, st->joins, st->loc);
     emit_label(g, top_lbl, st->loc);
-    gen_block(g, st->repeat_loop.body, st->repeat_loop.body_count);
+    gen_path(g, st, st->repeat_loop.body, st->repeat_loop.body_count);
     emit_jump(g, top_lbl, st->loc);
     emit_label(g, end_lbl, st->loc);
 
-    leave_loop(g, outer);
+    leave_loop(g);
 }
 
 static void gen_for_range(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
@@ -1340,6 +1446,7 @@ static void gen_for_range(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
 
     emit(g, IR_STORE_VAR, oper_stack(off, sz), start, oper_none(), 0, loc);
 
+    emit_joins(g, s_scope->parent, st->joins, loc);
     emit_label(g, top_lbl, loc);
     IROper cur = load_slot(g, off, sz, uns, loc);
     if (mixed) cur = convert(g, cur, sz, uns, 8, false, loc);
@@ -1362,8 +1469,8 @@ static void gen_for_range(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
         emit_label(g, body_lbl, loc);
     }
 
-    irgen_scope_add(g, st->for_loop.var_name, off);
-    gen_block(g, st->for_loop.body, st->for_loop.body_count);
+    irgen_scope_add(g, st->for_loop.var_name, type, off);
+    gen_path(g, st, st->for_loop.body, st->for_loop.body_count);
 
     emit_label(g, step_lbl, loc);
     IROper next = gen_arith(g, IR_ADD, load_slot(g, off, sz, uns, loc), step,
@@ -1391,6 +1498,7 @@ static void gen_for_each(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
     emit(g, IR_STORE_VAR, oper_stack(idx_off, 4), oper_imm(0, 4), oper_none(),
          0, loc);
 
+    emit_joins(g, s_scope->parent, st->joins, loc);
     emit_label(g, top_lbl, loc);
     IROper idx = load_slot(g, idx_off, 4, false, loc);
     emit_branch(g, IR_JNZ, end_lbl,
@@ -1407,8 +1515,8 @@ static void gen_for_each(IRGen *g, ASTStmt *st, int top_lbl, int step_lbl,
                      load_scalar(g, src, esz, is_unsigned(g, elem->simple.name), loc),
                      esz, loc);
 
-    irgen_scope_add(g, st->for_loop.var_name, off);
-    gen_block(g, st->for_loop.body, st->for_loop.body_count);
+    irgen_scope_add(g, st->for_loop.var_name, type_node_name(elem), off);
+    gen_path(g, st, st->for_loop.body, st->for_loop.body_count);
 
     emit_label(g, step_lbl, loc);
     IROper next = gen_binary_op(g, IR_ADD, load_slot(g, idx_off, 4, false, loc),
@@ -1422,7 +1530,7 @@ static void gen_for(IRGen *g, ASTStmt *st)
     int top_lbl  = new_label(g);
     int step_lbl = new_label(g);
     int end_lbl  = new_label(g);
-    LoopState outer = enter_loop(g, st->for_loop.flag, end_lbl, step_lbl);
+    enter_loop(g, st, st->for_loop.flag, end_lbl, step_lbl);
 
     irgen_scope_push(g);
     if (st->for_loop.iterable->kind == EXPR_RANGE)
@@ -1432,7 +1540,7 @@ static void gen_for(IRGen *g, ASTStmt *st)
     irgen_scope_pop(g);
 
     emit_label(g, end_lbl, st->loc);
-    leave_loop(g, outer);
+    leave_loop(g);
 }
 
 static void gen_match(IRGen *g, ASTStmt *st)
@@ -1454,12 +1562,14 @@ static void gen_match(IRGen *g, ASTStmt *st)
             emit_branch(g, IR_JNZ, next_lbl, ne, st->loc);
         }
 
-        gen_block(g, arm->body, arm->body_count);
+        gen_path(g, st, arm->body, arm->body_count);
         emit_jump(g, end_lbl, st->loc);
         emit_label(g, next_lbl, st->loc);
     }
 
+    gen_path(g, st, NULL, 0);
     emit_label(g, end_lbl, st->loc);
+    move_to_joins(g, s_scope, st->joins);
 }
 
 static void gen_syscall(IRGen *g, ASTStmt *st)
@@ -1477,35 +1587,12 @@ static void gen_syscall(IRGen *g, ASTStmt *st)
 
 static void gen_update_cast(IRGen *g, ASTStmt *st)
 {
-    const char *to      = type_node_name(st->update_cast.target_type);
-    int         old_sz  = st->update_cast.old_size;
-    int         new_sz  = st->update_cast.new_size;
-    bool        old_uns = !st->update_cast.is_signed_src;
-
-    IROper v = load_slot(g, st->update_cast.old_offset, old_sz, old_uns, st->loc);
-    v = convert(g, v, old_sz, old_uns, new_sz, is_unsigned(g, to), st->loc);
-    ir_add_object(g->cur, st->update_cast.new_offset, new_sz);
-    emit(g, IR_STORE_VAR, oper_stack(st->update_cast.new_offset, new_sz), v,
-         oper_none(), is_unsigned(g, to) ? IR_IS_UNSIGNED : IR_IS_SIGNED, st->loc);
-
-    IRLocal *local = irgen_scope_lookup(g, st->update_cast.var_name);
-    if (local) {
-        local->stack_off = st->update_cast.new_offset;
-        local->cast_to   = to;
-    }
+    emit_cast(g, irgen_find_local(s_scope, st->update_cast.var_name),
+              type_node_name(st->update_cast.target_type),
+              st->update_cast.new_offset, st->loc);
 }
 
 /* ── Statement dispatch ───────────────────────────────────── */
-
-/* Target of stop/skip, optionally of an outer loop with a @flag */
-static int loop_target(IRGen *g, const char *flag, bool is_break)
-{
-    if (flag)
-        for (int i = g->flag_label_count - 1; i >= 0; i--)
-            if (strcmp(g->flag_labels[i].name, flag) == 0)
-                return is_break ? g->flag_labels[i].brk : g->flag_labels[i].cont;
-    return is_break ? g->break_label : g->continue_label;
-}
 
 static void gen_stmt(IRGen *g, ASTStmt *st)
 {
@@ -1547,10 +1634,10 @@ static void gen_stmt(IRGen *g, ASTStmt *st)
         break;
     }
     case STMT_BREAK:
-        emit_jump(g, loop_target(g, st->break_stmt.flag, true), st->loc);
+        gen_loop_jump(g, st->break_stmt.flag, true, st->loc);
         break;
     case STMT_CONTINUE:
-        emit_jump(g, loop_target(g, st->continue_stmt.flag, false), st->loc);
+        gen_loop_jump(g, st->continue_stmt.flag, false, st->loc);
         break;
     }
 }
@@ -1573,6 +1660,7 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
     out->param_count = fn->param_count + update_count;
 
     IRFunc *prev = g->cur;
+    int     mark = g->move_count;
     g->cur     = out;
     g->cur_ast = fn;
     irgen_scope_push(g);
@@ -1608,7 +1696,7 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
                 (IRParamInfo){ .offset = p->wb_offset, .size = 8, .result_of = i };
             out->takes_addresses = true;
         }
-        g->params[i] = irgen_scope_add(g, p->name, p->stack_offset);
+        g->params[i] = irgen_scope_add(g, p->name, type, p->stack_offset);
     }
 
     for (int i = 0; i < fn->body_count; i++)
@@ -1627,8 +1715,9 @@ static void gen_function(IRGen *g, ASTFunction *fn, IRFunc *out)
     }
 
     irgen_scope_pop(g);
-    g->cur     = prev;
-    g->cur_ast = NULL;
+    g->cur        = prev;
+    g->cur_ast    = NULL;
+    g->move_count = mark;
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -1656,8 +1745,6 @@ void ir_generate(IRProgram *p, ASTProgram *ast)
     g.arena    = p->arena;
     g.types    = (TypeEnv){ ast->field_defs, ast->field_count,
                             ast->enum_defs, ast->enum_count };
-    g.break_label    = -1;
-    g.continue_label = -1;
 
     s_scope = NULL;   /* reset */
 

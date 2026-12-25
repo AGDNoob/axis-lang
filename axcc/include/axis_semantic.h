@@ -33,6 +33,8 @@ struct Symbol {
     bool          used;           /* set when variable is referenced */
     int          *input_flag_offset; /* AST slot holding the input flag's stack offset, 0 = no input() yet */
     SrcLoc        def_loc;        /* location of definition */
+    SrcLoc        cast_loc;       /* 'update name as type' that gave it its type */
+    bool          loop_type;      /* a loop has given it a larger type */
     Symbol       *next;           /* linked list within scope      */
 };
 
@@ -52,6 +54,16 @@ struct Scope {
     Scope  *parent;
     Symbol *symbols;              /* singly-linked list */
 };
+
+/* ── Type changes ───────────────────────────────────────────── */
+
+/* Type and place of a variable at some point of the program */
+typedef struct {
+    Symbol       *sym;
+    const char   *type;
+    int           offset;
+    SrcLoc        loc;            /* of the cast */
+} VarState;
 
 /* ── Analyser ───────────────────────────────────────────────── */
 
@@ -77,6 +89,10 @@ typedef struct {
     #define MAX_FLAG_DEPTH 16
     const char  *flag_stack[MAX_FLAG_DEPTH];
     int          flag_count;
+
+    /* What variables were before 'update name as type', oldest first */
+    VarState    *casts;
+    int          cast_count, cast_cap;
 
     /* Check mode: collect errors instead of aborting */
     bool         check_mode;

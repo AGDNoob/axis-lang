@@ -1,0 +1,9 @@
+// ERROR: cannot cast 'x' here: below this branch it could be 'u32' or 'i32'. Use a new variable with 'copy x as u32'
+mode compile
+
+func main() -> i32:
+    x: i32 = -5
+    when x == 4:
+        update x as u32
+    writeln(x)
+    return 0

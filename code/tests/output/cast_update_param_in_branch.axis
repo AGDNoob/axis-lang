@@ -1,0 +1,40 @@
+// INPUT: 1
+// OUTPUT: 4000000000
+// OUTPUT: -294967296
+// OUTPUT: 5
+// OUTPUT: -1
+// OUTPUT: 12
+// The variable of the caller keeps its type, wherever the function returns
+mode compile
+
+func f(update p: i32, c: i32) -> i32:
+    when c == 1:
+        update p as i64
+        p *= 1000000000
+        writeln(p)
+        return 0
+    when c == 2:
+        update p as i8
+        return 0
+    while c == 3:
+        p += 5
+        update p as i64
+        when p > 10:
+            return 0
+    return 0
+
+func main() -> i32:
+    one: i32 = input()
+    a: i32 = 4
+    r: i32 = f(a, one)
+    writeln(a)
+    a = 5
+    r = f(a, 0)
+    writeln(a)
+    a = 511
+    r = f(a, one + 1)
+    writeln(a)
+    a = 2
+    r = f(a, one + 2)
+    writeln(a)
+    return 0

@@ -1087,10 +1087,7 @@ static ASTStmt *parse_statement(Parser *p)
                 s->loc  = l;
                 s->update_cast.var_name    = name;
                 s->update_cast.target_type = target;
-                s->update_cast.old_offset   = 0;
-                s->update_cast.new_offset   = 0;
-                s->update_cast.old_size     = 0;
-                s->update_cast.new_size     = 0;
+                s->update_cast.new_offset  = 0;
                 return s;
             }
         }

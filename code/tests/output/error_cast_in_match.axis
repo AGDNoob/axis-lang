@@ -1,0 +1,14 @@
+// ERROR: cannot cast 'x' here: below this branch it could be
+mode compile
+
+func main() -> i32:
+    x: u8 = 5
+    match x:
+        1:
+            update x as i16
+        2:
+            writeln(x)
+        _:
+            update x as u16
+    writeln(x)
+    return 0

@@ -1,0 +1,10 @@
+// ERROR: cannot cast 'x' here: in this loop it would be both 'u16' and 'i16'. Use a new variable with 'copy x as i16'
+mode compile
+
+func main() -> i32:
+    x: u16 = 65000
+    for i in range(0, 3):
+        writeln(x)
+        update x as i16
+        writeln(x)
+    return 0

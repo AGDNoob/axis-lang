@@ -25,7 +25,7 @@ static void        analyze_function(Semantic *s, ASTFunction *func);
 static void        check_block_dead_code(Semantic *s, ASTStmt **stmts, int count);
 static void        analyze_init(Semantic *s, ASTExpr *v, ASTTypeNode *node,
                                 const char *what, SrcLoc loc);
-static bool        block_always_returns(ASTStmt **stmts, int count);
+static bool        block_always_leaves(ASTStmt **stmts, int count, bool jumps);
 
 /* ═════════════════════════════════════════════════════════════
  * Error reporting
@@ -184,6 +184,15 @@ static void scope_define(Semantic *s, Symbol *sym, SrcLoc loc)
     }
     sym->next = s->current_scope->symbols;
     s->current_scope->symbols = sym;
+}
+
+/* Does the variable still exist, or was it declared in a block that ended? */
+static bool is_in_scope(const Scope *sc, const Symbol *sym)
+{
+    for (; sc; sc = sc->parent)
+        for (const Symbol *p = sc->symbols; p; p = p->next)
+            if (p == sym) return true;
+    return false;
 }
 
 static Symbol *scope_lookup(Scope *sc, const char *name)
@@ -1199,6 +1208,285 @@ static void analyze_compound_assignment(Semantic *s, ASTStmt *ca)
                   "Compound assignment requires numeric value, got %s", vt);
 }
 
+/* ═════════════════════════════════════════════════════════════
+ * 'update name as type' in branches and loops
+ *
+ * Every variable has one type at every place of the program, but it is not
+ * known if a branch runs.  So the code below a branch gets the type that can
+ * hold the values of all paths, and every path converts its value at its end.
+ * The start of a loop also runs after its end: there the variable has the
+ * largest type of the whole loop, from the first round on.
+ * ═════════════════════════════════════════════════════════════ */
+
+/* Can the integer type 'a' hold all values of 'b'? */
+static bool type_holds(Semantic *s, const char *a, const char *b)
+{
+    int size_a = get_type_size(s, a), size_b = get_type_size(s, b);
+    if (is_signed_type(a) == is_signed_type(b)) return size_a >= size_b;
+    return is_signed_type(a) && size_a > size_b;
+}
+
+/* Give a variable another type and place, until undo_casts() */
+static void change_type(Semantic *s, Symbol *sym, const char *type, int offset,
+                        SrcLoc loc)
+{
+    if (s->cast_count == s->cast_cap) {
+        int       cap = s->cast_cap ? s->cast_cap * 2 : 16;
+        VarState *v   = arena_alloc(s->arena, (size_t)cap * sizeof(VarState));
+        if (s->cast_count > 0)
+            memcpy(v, s->casts, (size_t)s->cast_count * sizeof(VarState));
+        s->casts    = v;
+        s->cast_cap = cap;
+    }
+    s->casts[s->cast_count++] =
+        (VarState){ sym, sym->type_name, sym->stack_offset, sym->cast_loc };
+    sym->type_name    = type;
+    sym->stack_offset = offset;
+    sym->cast_loc     = loc;
+}
+
+/* All variables get the type back that they had when cast_count was 'mark' */
+static void undo_casts(Semantic *s, int mark)
+{
+    while (s->cast_count > mark) {
+        const VarState *v = &s->casts[--s->cast_count];
+        v->sym->type_name    = v->type;
+        v->sym->stack_offset = v->offset;
+        v->sym->cast_loc     = v->loc;
+    }
+}
+
+/* A cast may move the variable to a larger slot, an alias would stay behind */
+static void check_no_alias(Semantic *s, const Symbol *sym, SrcLoc loc)
+{
+    for (const Scope *sc = s->current_scope; sc; sc = sc->parent)
+        for (const Symbol *o = sc->symbols; o; o = o->next)
+            if (o != sym && o->stack_offset == sym->stack_offset)
+                sem_error(s, loc,
+                          "cannot cast '%s': it shares its storage with '%s'",
+                          sym->name, o->name);
+}
+
+static void add_join(Semantic *s, ASTStmt *st, const Symbol *sym)
+{
+    CastJoin *j = ARENA_NEW(s->arena, CastJoin);
+    j->name   = sym->name;
+    j->type   = sym->type_name;
+    j->offset = sym->stack_offset;
+    j->next   = st->joins;
+    st->joins = j;
+}
+
+/* ── Branches ───────────────────────────────────────────── */
+
+/* One way through a branch, with the variables whose type it changes */
+typedef struct {
+    VarState *vars;
+    int       count;
+    bool      leaves;       /* the code below the branch does not run then */
+} Path;
+
+static const VarState *changed_var(const Path *p, const Symbol *sym)
+{
+    for (int i = 0; i < p->count; i++)
+        if (p->vars[i].sym == sym) return &p->vars[i];
+    return NULL;
+}
+
+/* What a variable is at the end of a path, NULL if the path leaves */
+static const VarState *path_var(const Path *p, const VarState *before)
+{
+    if (p->leaves) return NULL;
+    const VarState *v = changed_var(p, before->sym);
+    return v ? v : before;
+}
+
+static Path analyze_path(Semantic *s, ASTStmt **body, int count)
+{
+    int mark = s->cast_count;
+    enter_scope(s);
+    check_block_dead_code(s, body, count);
+    for (int i = 0; i < count; i++)
+        analyze_stmt(s, body[i]);
+    exit_scope(s);
+
+    Path p = { .leaves = block_always_leaves(body, count, true) };
+    if (s->cast_count > mark)
+        p.vars = arena_alloc(s->arena,
+                             (size_t)(s->cast_count - mark) * sizeof(VarState));
+    for (int i = mark; i < s->cast_count; i++) {
+        Symbol *sym = s->casts[i].sym;
+        if (!changed_var(&p, sym) && is_in_scope(s->current_scope, sym))
+            p.vars[p.count++] = (VarState){ sym, sym->type_name,
+                                            sym->stack_offset, sym->cast_loc };
+    }
+    undo_casts(s, mark);
+    return p;
+}
+
+/* The type of one variable below a branch */
+static void join_variable(Semantic *s, ASTStmt *st, const Path *paths, int n,
+                          Symbol *sym)
+{
+    const VarState now  = { sym, sym->type_name, sym->stack_offset, sym->cast_loc };
+    const VarState *best = NULL;
+    for (int i = 0; i < n; i++) {
+        const VarState *v = path_var(&paths[i], &now);
+        if (v && (!best || !type_holds(s, best->type, v->type) ||
+                  (v == &now && strcmp(best->type, now.type) == 0)))
+            best = v;       /* the old place is best, if it has the type */
+    }
+    for (int i = 0; i < n; i++) {
+        const VarState *v = path_var(&paths[i], &now);
+        if (!v || type_holds(s, best->type, v->type)) continue;
+        const VarState *cast = best == &now ? v : best;
+        sem_error(s, cast->loc,
+                  "cannot cast '%s' here: below this branch it could be "
+                  "'%s' or '%s'. Use a new variable with 'copy %s as %s'",
+                  sym->name, v->type, best->type, sym->name, cast->type);
+    }
+    change_type(s, sym, best->type, best->offset, best->loc);
+    add_join(s, st, sym);
+}
+
+static void join_paths(Semantic *s, ASTStmt *st, const Path *paths, int n)
+{
+    int mark = s->cast_count;
+    for (int i = 0; i < n; i++) {
+        if (paths[i].leaves) continue;
+        for (int k = 0; k < paths[i].count; k++) {
+            Symbol *sym  = paths[i].vars[k].sym;
+            bool    done = false;
+            for (int c = mark; c < s->cast_count; c++)
+                if (s->casts[c].sym == sym) done = true;
+            if (!done) join_variable(s, st, paths, n, sym);
+        }
+    }
+}
+
+/* ── Loops ──────────────────────────────────────────────── */
+
+/* All types that a variable has in a loop */
+typedef struct LoopVar LoopVar;
+struct LoopVar {
+    Symbol     *sym;
+    const char *types[8];
+    SrcLoc      locs[8];
+    int         count;
+    LoopVar    *next;
+};
+
+/* Names that are other variables, because an inner block declares them */
+typedef struct Hidden Hidden;
+struct Hidden {
+    const char   *name;
+    const Hidden *next;
+};
+
+static void add_loop_type(Semantic *s, LoopVar **vars, const ASTStmt *cast)
+{
+    const char *type = type_name_of_node(cast->update_cast.target_type);
+    Symbol     *sym  = scope_lookup(s->current_scope, cast->update_cast.var_name);
+    if (!sym || !sym->is_mutable || !is_integer_type(sym->type_name) ||
+        !is_integer_type(type))
+        return;             /* analyze_update_cast() reports it */
+
+    LoopVar *v = *vars;
+    while (v && v->sym != sym) v = v->next;
+    if (!v) {
+        v = ARENA_NEW(s->arena, LoopVar);
+        v->sym      = sym;
+        v->types[0] = sym->type_name;
+        v->locs[0]  = cast->loc;
+        v->count    = 1;
+        v->next     = *vars;
+        *vars       = v;
+    }
+    for (int i = 0; i < v->count; i++)
+        if (strcmp(v->types[i], type) == 0) return;
+    v->types[v->count]  = type;
+    v->locs[v->count++] = cast->loc;
+}
+
+static void collect_loop_types(Semantic *s, LoopVar **vars, ASTStmt **body,
+                               int count, const Hidden *hidden)
+{
+    for (int i = 0; i < count; i++) {
+        ASTStmt *st = body[i];
+        switch (st->kind) {
+        case STMT_VAR_DECL: {
+            Hidden *h = ARENA_NEW(s->arena, Hidden);
+            *h = (Hidden){ st->var_decl.name, hidden };
+            hidden = h;
+            break;
+        }
+        case STMT_UPDATE_CAST: {
+            const Hidden *h = hidden;
+            while (h && strcmp(h->name, st->update_cast.var_name) != 0) h = h->next;
+            if (!h) add_loop_type(s, vars, st);
+            break;
+        }
+        case STMT_IF:
+            collect_loop_types(s, vars, st->if_stmt.body, st->if_stmt.body_count,
+                               hidden);
+            collect_loop_types(s, vars, st->if_stmt.else_body,
+                               st->if_stmt.else_count, hidden);
+            break;
+        case STMT_WHILE:
+            collect_loop_types(s, vars, st->while_loop.body,
+                               st->while_loop.body_count, hidden);
+            break;
+        case STMT_REPEAT:
+            collect_loop_types(s, vars, st->repeat_loop.body,
+                               st->repeat_loop.body_count, hidden);
+            break;
+        case STMT_FOR: {
+            Hidden h = { st->for_loop.var_name, hidden };
+            collect_loop_types(s, vars, st->for_loop.body,
+                               st->for_loop.body_count, &h);
+            break;
+        }
+        case STMT_MATCH:
+            for (int a = 0; a < st->match.arm_count; a++)
+                collect_loop_types(s, vars, st->match.arms[a].body,
+                                   st->match.arms[a].body_count, hidden);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+/* Before the condition and the body: the types at the start of every round */
+static void enter_loop_types(Semantic *s, ASTStmt *st, ASTStmt **body, int count)
+{
+    LoopVar *vars = NULL;
+    collect_loop_types(s, &vars, body, count, NULL);
+
+    for (LoopVar *v = vars; v; v = v->next) {
+        int best = 0;
+        for (int i = 1; i < v->count; i++)
+            if (!type_holds(s, v->types[best], v->types[i])) best = i;
+        for (int i = 0; i < v->count; i++)
+            if (!type_holds(s, v->types[best], v->types[i])) {
+                int cast = AXIS_MAX(best, i);
+                sem_error(s, v->locs[cast],
+                          "cannot cast '%s' here: in this loop it would be both "
+                          "'%s' and '%s'. Use a new variable with 'copy %s as %s'",
+                          v->sym->name, v->types[AXIS_MIN(best, i)], v->types[cast],
+                          v->sym->name, v->types[cast]);
+            }
+        if (best > 0) {
+            check_no_alias(s, v->sym, v->locs[best]);
+            change_type(s, v->sym, v->types[best],
+                        alloc_slot(s, get_type_size(s, v->types[best])),
+                        v->locs[best]);
+            v->sym->loop_type = true;
+        }
+        add_join(s, st, v->sym);
+    }
+}
+
 /* ── Control flow ───────────────────────────────────────── */
 
 static void analyze_return(Semantic *s, ASTStmt *r)
@@ -1233,19 +1521,12 @@ static void analyze_if(Semantic *s, ASTStmt *st)
         sem_error(s, st->loc,
                   "'when' condition must be 'bool' or integer, got '%s'", ct);
 
-    enter_scope(s);
-    check_block_dead_code(s, st->if_stmt.body, st->if_stmt.body_count);
-    for (int i = 0; i < st->if_stmt.body_count; i++)
-        analyze_stmt(s, st->if_stmt.body[i]);
-    exit_scope(s);
-
-    if (st->if_stmt.else_body) {
-        enter_scope(s);
-        check_block_dead_code(s, st->if_stmt.else_body, st->if_stmt.else_count);
-        for (int i = 0; i < st->if_stmt.else_count; i++)
-            analyze_stmt(s, st->if_stmt.else_body[i]);
-        exit_scope(s);
-    }
+    Path paths[2];
+    paths[0] = analyze_path(s, st->if_stmt.body, st->if_stmt.body_count);
+    paths[1] = st->if_stmt.else_body
+        ? analyze_path(s, st->if_stmt.else_body, st->if_stmt.else_count)
+        : (Path){ 0 };
+    join_paths(s, st, paths, 2);
 }
 
 static void push_flag(Semantic *s, const char *flag, SrcLoc l)
@@ -1267,6 +1548,9 @@ static void pop_flag(Semantic *s, const char *flag)
 
 static void analyze_while(Semantic *s, ASTStmt *w)
 {
+    enter_loop_types(s, w, w->while_loop.body, w->while_loop.body_count);
+    int mark = s->cast_count;
+
     const char *ct = analyze_expr(s, w->while_loop.condition);
     if (strcmp(ct, "bool") != 0 && !is_integer_type(ct))
         sem_error(s, w->loc,
@@ -1279,12 +1563,16 @@ static void analyze_while(Semantic *s, ASTStmt *w)
     for (int i = 0; i < w->while_loop.body_count; i++)
         analyze_stmt(s, w->while_loop.body[i]);
     exit_scope(s);
+    undo_casts(s, mark);
     s->loop_depth--;
     pop_flag(s, w->while_loop.flag);
 }
 
 static void analyze_repeat(Semantic *s, ASTStmt *r)
 {
+    enter_loop_types(s, r, r->repeat_loop.body, r->repeat_loop.body_count);
+    int mark = s->cast_count;
+
     push_flag(s, r->repeat_loop.flag, r->loc);
     s->loop_depth++;
     enter_scope(s);
@@ -1292,6 +1580,7 @@ static void analyze_repeat(Semantic *s, ASTStmt *r)
     for (int i = 0; i < r->repeat_loop.body_count; i++)
         analyze_stmt(s, r->repeat_loop.body[i]);
     exit_scope(s);
+    undo_casts(s, mark);
     s->loop_depth--;
     pop_flag(s, r->repeat_loop.flag);
 }
@@ -1342,11 +1631,16 @@ static void analyze_for(Semantic *s, ASTStmt *f)
     f->for_loop.var_type   = var->type_name;
     f->for_loop.var_offset = var->stack_offset;
 
+    /* The bounds are evaluated once before the loop, with the old types */
+    enter_loop_types(s, f, f->for_loop.body, f->for_loop.body_count);
+    int mark = s->cast_count;
+
     push_flag(s, f->for_loop.flag, f->loc);
     s->loop_depth++;
     check_block_dead_code(s, f->for_loop.body, f->for_loop.body_count);
     for (int i = 0; i < f->for_loop.body_count; i++)
         analyze_stmt(s, f->for_loop.body[i]);
+    undo_casts(s, mark);
     s->loop_depth--;
     pop_flag(s, f->for_loop.flag);
 
@@ -1359,8 +1653,12 @@ static void analyze_match(Semantic *s, ASTStmt *m)
     if (!is_scalar_type(vt) && !find_enum_def(s, vt))
         sem_error(s, m->loc, "Cannot match on a value of type '%s'", vt);
 
+    /* The last path is the one if no arm fits */
+    int   n     = m->match.arm_count;
+    Path *paths = arena_alloc(s->arena, (size_t)(n + 1) * sizeof(Path));
+
     bool has_wildcard = false;
-    for (int a = 0; a < m->match.arm_count; a++) {
+    for (int a = 0; a < n; a++) {
         ASTMatchArm *arm = &m->match.arms[a];
         if (arm->is_wildcard) { has_wildcard = true; }
         if (!arm->is_wildcard && arm->pattern) {
@@ -1372,12 +1670,10 @@ static void analyze_match(Semantic *s, ASTStmt *m)
                           "Match pattern type '%s' != value type '%s'", pt, vt);
             }
         }
-        enter_scope(s);
-        check_block_dead_code(s, arm->body, arm->body_count);
-        for (int i = 0; i < arm->body_count; i++)
-            analyze_stmt(s, arm->body[i]);
-        exit_scope(s);
+        paths[a] = analyze_path(s, arm->body, arm->body_count);
     }
+    paths[n].leaves = has_wildcard;
+    join_paths(s, m, paths, n + 1);
 
     /* Warn if matching on an enum without exhaustive coverage */
     if (!has_wildcard) {
@@ -1420,25 +1716,31 @@ static void analyze_write(Semantic *s, ASTStmt *w)
 
 /* ── Return-path completeness check ─────────────────────── */
 
-static bool stmt_always_returns(ASTStmt *st)
+/* Does the code below the statement never run, because it always returns?
+ * With 'jumps' also because of stop and skip. */
+static bool stmt_always_leaves(ASTStmt *st, bool jumps)
 {
     switch (st->kind) {
     case STMT_RETURN:
         return true;
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+        return jumps;
     case STMT_IF:
-        /* Both branches must exist and both must return. */
+        /* Both branches must exist and both must leave. */
         if (!st->if_stmt.else_body) return false;
-        return block_always_returns(st->if_stmt.body, st->if_stmt.body_count)
-            && block_always_returns(st->if_stmt.else_body, st->if_stmt.else_count);
+        return block_always_leaves(st->if_stmt.body, st->if_stmt.body_count, jumps)
+            && block_always_leaves(st->if_stmt.else_body, st->if_stmt.else_count,
+                                   jumps);
     case STMT_MATCH:
-        /* All arms must return, and a wildcard arm must exist
+        /* All arms must leave, and a wildcard arm must exist
          * (otherwise the match may not be exhaustive). */
         {
             bool has_wildcard = false;
             for (int i = 0; i < st->match.arm_count; i++) {
                 if (st->match.arms[i].is_wildcard) has_wildcard = true;
-                if (!block_always_returns(st->match.arms[i].body,
-                                          st->match.arms[i].body_count))
+                if (!block_always_leaves(st->match.arms[i].body,
+                                         st->match.arms[i].body_count, jumps))
                     return false;
             }
             return has_wildcard;
@@ -1448,10 +1750,10 @@ static bool stmt_always_returns(ASTStmt *st)
     }
 }
 
-static bool block_always_returns(ASTStmt **stmts, int count)
+static bool block_always_leaves(ASTStmt **stmts, int count, bool jumps)
 {
     for (int i = 0; i < count; i++) {
-        if (stmt_always_returns(stmts[i]))
+        if (stmt_always_leaves(stmts[i], jumps))
             return true;
     }
     return false;
@@ -1489,13 +1791,7 @@ static void analyze_update_cast(Semantic *s, ASTStmt *st)
         sem_error(s, st->loc,
                   "cannot cast const variable '%s'", name);
 
-    /* The variable may move to a larger slot, an alias would stay behind */
-    for (Scope *sc = s->current_scope; sc; sc = sc->parent)
-        for (Symbol *o = sc->symbols; o; o = o->next)
-            if (o != sym && o->stack_offset == sym->stack_offset)
-                sem_error(s, st->loc,
-                          "cannot cast '%s': it shares its storage with '%s'",
-                          name, o->name);
+    check_no_alias(s, sym, st->loc);
 
     const char *old_type = sym->type_name;
     const char *new_type = type_name_of_node(st->update_cast.target_type);
@@ -1509,7 +1805,7 @@ static void analyze_update_cast(Semantic *s, ASTStmt *st)
         sem_error(s, st->loc,
                   "cannot cast to non-integer type '%s'", new_type);
 
-    if (strcmp(old_type, new_type) == 0)
+    if (strcmp(old_type, new_type) == 0 && !sym->loop_type)
         sem_warning(s, st->loc,
                     "cast from '%s' to '%s' has no effect",
                     old_type, new_type);
@@ -1523,24 +1819,10 @@ static void analyze_update_cast(Semantic *s, ASTStmt *st)
                     "narrowing cast from '%s' to '%s'",
                     old_type, new_type);
 
-    /* Fill AST fields for code generation */
-    st->update_cast.old_offset     = sym->stack_offset;
-    st->update_cast.old_size       = old_sz;
-    st->update_cast.new_size       = new_sz;
-    st->update_cast.is_signed_src  = is_signed_type(old_type);
-
-    if (new_sz > old_sz) {
-        /* Widening: allocate a new, larger stack slot */
-        int new_off = alloc_slot(s, new_sz);
-        st->update_cast.new_offset = new_off;
-        sym->stack_offset = new_off;
-    } else {
-        /* Narrowing / same-size: reuse existing slot */
-        st->update_cast.new_offset = sym->stack_offset;
-    }
-
-    /* Update the symbol's type in scope */
-    sym->type_name = new_type;
+    /* Widening needs a larger stack slot, otherwise the existing one is used */
+    st->update_cast.new_offset = new_sz > old_sz ? alloc_slot(s, new_sz)
+                                                 : sym->stack_offset;
+    change_type(s, sym, new_type, st->update_cast.new_offset, st->loc);
 }
 
 /* ── Statement dispatch ─────────────────────────────────── */
@@ -1608,6 +1890,7 @@ static void analyze_function(Semantic *s, ASTFunction *func)
     s->current_func  = func;
     s->file          = func->file;
     s->stack_offset  = 0;
+    s->cast_count    = 0;
     enter_scope(s);
 
     for (int i = 0; i < func->param_count; i++) {
@@ -1647,7 +1930,7 @@ static void analyze_function(Semantic *s, ASTFunction *func)
 
     /* Return-path completeness: non-void functions must return on all paths */
     if (func->return_type &&
-        !block_always_returns(func->body, func->body_count))
+        !block_always_leaves(func->body, func->body_count, false))
     {
         sem_error(s, func->loc,
                   "not all code paths in function '%s' return a value",
@@ -1672,6 +1955,7 @@ void semantic_init(Semantic *s, Arena *arena)
 /* Back to file level after an error unwound out of nested scopes */
 static void reset_context(Semantic *s)
 {
+    undo_casts(s, 0);
     s->current_scope   = s->global_scope;
     s->loop_depth      = 0;
     s->flag_count      = 0;
@@ -1868,6 +2152,7 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
                 continue;
             }
             analyze_stmt(s, prog->statements[i]);
+            s->cast_count = 0;      /* from here on, the new types are valid */
         }
         prog->top_stack_size = align_up(s->stack_offset, 16);
     }

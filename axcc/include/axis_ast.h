@@ -173,9 +173,20 @@ struct ASTMatchArm {
     SrcLoc    loc;
 };
 
+/* A variable whose type 'update name as type' changes in a branch or loop:
+ * what it is below the branch, or in all rounds of the loop */
+typedef struct CastJoin CastJoin;
+struct CastJoin {
+    const char *name;
+    const char *type;
+    int         offset;         /* its stack slot */
+    CastJoin   *next;
+};
+
 struct ASTStmt {
     StmtKind kind;
     SrcLoc   loc;
+    CastJoin *joins;            /* filled by semantic pass */
     union {
         /* STMT_VAR_DECL */
         struct {
@@ -298,11 +309,7 @@ struct ASTStmt {
         struct {
             const char  *var_name;
             ASTTypeNode *target_type;
-            int          old_offset;    /* filled by semantic pass */
             int          new_offset;    /* filled by semantic pass */
-            int          old_size;      /* filled by semantic pass */
-            int          new_size;      /* filled by semantic pass */
-            bool         is_signed_src; /* filled by semantic pass */
         } update_cast;
     };
 };

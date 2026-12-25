@@ -1,0 +1,91 @@
+// INPUT: 1
+// OUTPUT: 5
+// OUTPUT: 5000000000
+// OUTPUT: 5000000000
+// OUTPUT: -24
+// OUTPUT: 1000
+// OUTPUT: 300
+// OUTPUT: 3000000000
+// OUTPUT: -56
+// OUTPUT: 200
+// OUTPUT: 400
+// OUTPUT: 200000
+// OUTPUT: 7
+// OUTPUT: -5
+// Below a branch, a variable has the larger one of its types, and no path loses
+// the value: not the one with the cast, and not the one without.
+mode compile
+
+func when_only(c: i32):
+    x: i32 = 5
+    when c == 1:
+        update x as i64
+        x *= 1000000000
+        writeln(x)
+    writeln(x)
+
+func smaller(c: i32):
+    x: i32 = 1000
+    when c == 1:
+        update x as i8
+    writeln(x)
+
+func both(c: i32):
+    x: u8 = 3
+    when c == 1:
+        update x as i16
+        x *= 100
+    else:
+        update x as i64
+        x *= 1000000000
+    writeln(x)
+
+func three(c: i32):
+    x: u8 = 200
+    match c:
+        1:
+            update x as i8
+            y: i16 = copy x as i16
+            writeln(y)
+        2:
+            writeln(x)
+        3:
+            update x as i32
+            x *= 2
+            writeln(x)
+        4:
+            update x as i64
+            x *= 1000
+            writeln(x)
+
+// A path that does not reach the code below has no say in it
+func leaves(c: i32) -> i32:
+    x: i32 = 7
+    when c == 1:
+        update x as u32
+        when x > 3:
+            return 7
+        else:
+            return 8
+    x -= 12
+    return x
+
+func main() -> i32:
+    one: i32 = input()
+    when_only(one - 1)
+    when_only(one)
+    smaller(one)
+    smaller(0)
+    both(one)
+    both(0)
+    c: i32 = one
+    three(c)
+    c += one
+    three(c)
+    c += one
+    three(c)
+    c += one
+    three(c)
+    writeln(leaves(one))
+    writeln(leaves(0))
+    return 0

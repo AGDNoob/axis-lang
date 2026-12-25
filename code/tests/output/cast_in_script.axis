@@ -1,0 +1,24 @@
+// OUTPUT: 5
+// OUTPUT: 50000000000
+// OUTPUT: 44
+// OUTPUT: 300
+// The same in a script
+mode script
+
+x: i32 = 5
+when x == 4:
+    update x as i64
+writeln(x)
+for i in range(0, 10):
+    when i == 0:
+        update x as i64
+        x *= 1000000000
+        x *= 10
+        stop
+writeln(x)
+y: i32 = 300
+when y > 0:
+    z: i32 = copy y
+    update z as i8
+    writeln(z)
+writeln(y)

@@ -1,0 +1,100 @@
+// INPUT: 1
+// OUTPUT: 7
+// OUTPUT: 7000
+// OUTPUT: 7000000
+// OUTPUT: 7000000000
+// OUTPUT: 5
+// OUTPUT: 260
+// OUTPUT: -46
+// OUTPUT: -36
+// OUTPUT: -26
+// OUTPUT: 4000000000
+// OUTPUT: 4
+// OUTPUT: 96
+// OUTPUT: 3
+// In a loop, a variable has its largest type from the first round on, because
+// the start of the loop also runs after the cast.
+mode compile
+
+func grow(n: i32):
+    x: i32 = 7
+    i: i32 = 0
+    while i < n:
+        writeln(x)
+        update x as i64
+        x *= 1000
+        i += 1
+    writeln(x)
+
+// The u8 does not wrap around: it is an i32 above the cast too
+func above(n: i32):
+    x: u8 = 250
+    for i in range(0, n):
+        x += 10
+        update x as i32
+    writeln(x)
+
+// Smaller inside, but not below and not at the start of the next round
+func shrink(n: i32):
+    x: i32 = 200
+    for i in range(0, n):
+        x += 10
+        update x as i8
+        writeln(x)
+
+func jumps(n: i32):
+    x: i32 = 1
+    @outer for i in range(0, 10):
+        k: i32 = 0
+        repeat:
+            k += n
+            when k == 3:
+                update x as i64
+                x *= 1000
+                skip @outer
+            when i == 3:
+                x += 3000000000
+                stop @outer
+            x += 0
+    writeln(x)
+
+func jump_with_small(n: i32):
+    x: i32 = 100
+    y: i32 = 0
+    while y < 10:
+        y += n
+        update x as i8
+        when y == 3:
+            stop
+        when y == 2:
+            skip
+        x += 100
+        x += 60
+    update x as i32
+    writeln(x)
+
+// This is another x, the outer one keeps its type
+func hidden(n: i32) -> i32:
+    x: i32 = 3
+    for i in range(0, n):
+        x: u32 = 6
+        update x as i64
+        x *= 16
+        writeln(x)
+    return x
+
+func main() -> i32:
+    one: i32 = input()
+    three: i32 = one * 3
+    grow(three)
+    grow_0: i32 = one - 1
+    y: i8 = 5
+    while grow_0 > 0:
+        update y as i64
+    writeln(y)
+    above(one)
+    shrink(three)
+    jumps(one)
+    jump_with_small(one)
+    writeln(hidden(one))
+    return 0
