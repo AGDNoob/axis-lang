@@ -1,0 +1,49 @@
+// Benchmark 25: Audio Filter
+// Tests: i16 samples, widening to i32, multiply and add, clamping back to i16
+// 150 times 20000 samples with 16 weights
+// Width: 16 bit
+mode compile
+func main() -> i32:
+    samples: (i16; 20016)
+    output: (i16; 20000)
+    weights: (i16; 16) = [3, -9, 21, -40, 77, -130, 260, 900, 900, 260, -130, 77, -40, 21, -9, 3]
+    x: u32 = 5
+    i: i32 = 0
+    while i < 20016:
+        x = x * 1664525 + 1013904223
+        y: u32 = x >> 16
+        s: i16 = copy y as i16
+        samples[i] = s
+        i = i + 1
+    check: i32 = 0
+    round: i32 = 0
+    while round < 150:
+        i = 0
+        while i < 20000:
+            sum: i32 = 0
+            k: i32 = 0
+            while k < 16:
+                a: i16 = copy samples[i + k]
+                w: i16 = copy weights[k]
+                wide_a: i32 = copy a as i32
+                wide_w: i32 = copy w as i32
+                sum = sum + wide_a * wide_w
+                k = k + 1
+            sum = sum >> 11
+            when sum > 32767:
+                sum = 32767
+            when sum < -32768:
+                sum = -32768
+            r: i16 = copy sum as i16
+            output[i] = r
+            i = i + 1
+        i = 0
+        while i < 20000:
+            o: i16 = copy output[i]
+            samples[i] = o
+            wide_o: i32 = copy o as i32
+            check = check * 31 + wide_o
+            i = i + 1
+        round = round + 1
+    writeln(check)
+    return 0
