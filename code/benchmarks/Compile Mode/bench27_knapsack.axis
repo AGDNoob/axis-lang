@@ -1,0 +1,34 @@
+// Benchmark 27: Knapsack
+// Tests: one long i64 array, the maximum of two sums
+// 4 times 300 items with a capacity of 50000
+// Width: 64 bit
+mode compile
+func main() -> i32:
+    best: (i64; 50001)
+    x: u32 = 3
+    total: i64 = 0
+    round: i32 = 0
+    while round < 4:
+        w: i32 = 0
+        while w <= 50000:
+            best[w] = 0
+            w = w + 1
+        item: i32 = 0
+        while item < 300:
+            x = x * 1664525 + 1013904223
+            p: u32 = (x >> 16) % 900 + 50
+            weight: i32 = copy p as i32
+            x = x * 1664525 + 1013904223
+            q: u32 = (x >> 8) + 1000
+            value: i64 = copy q as i64
+            w = 50000
+            while w >= weight:
+                with: i64 = best[w - weight] + value
+                when with > best[w]:
+                    best[w] = with
+                w = w - 1
+            item = item + 1
+        total = total * 31 + best[50000]
+        round = round + 1
+    writeln(total)
+    return 0

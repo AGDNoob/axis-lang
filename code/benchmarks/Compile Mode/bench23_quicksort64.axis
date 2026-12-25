@@ -1,0 +1,48 @@
+// Benchmark 23: Quicksort
+// Tests: recursion with an i64 array as update parameter, unpredictable branches
+// 700 sorts of 2000 numbers
+// Width: 64 bit
+mode compile
+func sort(update a: (i64; 2000), first: i32, last: i32):
+    lo: i32 = first
+    hi: i32 = last
+    pivot: i64 = copy a[(first + last) / 2]
+    while lo <= hi:
+        while a[lo] < pivot:
+            lo = lo + 1
+        while a[hi] > pivot:
+            hi = hi - 1
+        when lo <= hi:
+            t: i64 = copy a[lo]
+            a[lo] = a[hi]
+            a[hi] = t
+            lo = lo + 1
+            hi = hi - 1
+    when first < hi:
+        sort(a, first, hi)
+    when lo < last:
+        sort(a, lo, last)
+func main() -> i32:
+    a: (i64; 2000)
+    x: u64 = 88172645463325252
+    check: i64 = 0
+    round: i32 = 0
+    while round < 700:
+        i: i32 = 0
+        while i < 2000:
+            x = x ^ (x << 13)
+            x = x ^ (x >> 7)
+            x = x ^ (x << 17)
+            v: i64 = copy x as i64
+            a[i] = v
+            i = i + 1
+        sort(a, 0, 1999)
+        i = 1
+        while i < 2000:
+            when a[i - 1] > a[i]:
+                return 1
+            i = i + 1
+        check = check * 31 + a[round * 2]
+        round = round + 1
+    writeln(check)
+    return 0

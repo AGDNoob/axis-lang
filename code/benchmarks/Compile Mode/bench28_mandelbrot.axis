@@ -1,0 +1,30 @@
+// Benchmark 28: Mandelbrot Set
+// Tests: i64 fixed point numbers, multiplications and shifts, a loop with stop
+// 500 x 400 points with up to 200 steps
+// Width: 64 bit
+mode compile
+func main() -> i32:
+    total: i64 = 0
+    py: i64 = 0
+    while py < 400:
+        px: i64 = 0
+        cy: i64 = (py * 2 - 400) * 268435456 / 400
+        while px < 500:
+            cx: i64 = (px * 3 - 1000) * 268435456 / 500
+            zx: i64 = 0
+            zy: i64 = 0
+            n: i32 = 0
+            while n < 200:
+                xx: i64 = (zx * zx) >> 28
+                yy: i64 = (zy * zy) >> 28
+                when xx + yy > 1073741824:
+                    stop
+                zy = ((zx * zy) >> 27) + cy
+                zx = xx - yy + cx
+                n = n + 1
+            wide: i64 = copy n as i64
+            total = total * 3 + wide
+            px = px + 1
+        py = py + 1
+    writeln(total)
+    return 0

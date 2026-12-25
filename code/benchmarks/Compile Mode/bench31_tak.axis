@@ -1,0 +1,17 @@
+// Benchmark 31: Takeuchi Function
+// Tests: deep recursion with three i64 parameters
+// 12 calls of tak(20, 13, 5) to tak(22, 13, 5)
+// Width: 64 bit
+mode compile
+func tak(x: i64, y: i64, z: i64) -> i64:
+    when y >= x:
+        return z
+    return tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y))
+func main() -> i32:
+    sum: i64 = 0
+    i: i64 = 0
+    while i < 12:
+        sum = sum * 7 + tak(20 + i % 3, 13, 5)
+        i = i + 1
+    writeln(sum)
+    return 0

@@ -1,0 +1,43 @@
+// Benchmark 26: Binary Search
+// Tests: an i64 array as parameter, jumping array accesses, unpredictable branches
+// 3 million searches in 100000 numbers
+// Width: 64 bit
+mode compile
+func find(a: (i64; 100000), wanted: i64) -> i32:
+    lo: i32 = 0
+    hi: i32 = 99999
+    while lo <= hi:
+        middle: i32 = (lo + hi) / 2
+        v: i64 = copy a[middle]
+        when v == wanted:
+            return middle
+        when v < wanted:
+            lo = middle + 1
+        else:
+            hi = middle - 1
+    return -1
+func main() -> i32:
+    a: (i64; 100000)
+    i: i32 = 0
+    v: i64 = -5000000
+    while i < 100000:
+        a[i] = v
+        step: i32 = i % 7 + 1
+        wide: i64 = copy step as i64
+        v = v + wide * 3
+        i = i + 1
+    x: u64 = 88172645463325252
+    sum: i64 = 0
+    i = 0
+    while i < 3000000:
+        x = x ^ (x << 13)
+        x = x ^ (x >> 7)
+        x = x ^ (x << 17)
+        r: u64 = x % 1200000
+        w: i64 = copy r as i64
+        at: i32 = find(a, w - 5000000)
+        wide_at: i64 = copy at as i64
+        sum = sum * 3 + wide_at
+        i = i + 1
+    writeln(sum)
+    return 0

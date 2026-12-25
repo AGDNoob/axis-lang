@@ -1,0 +1,49 @@
+// Benchmark 24: Matrix Multiplication with i64
+// Tests: the same as benchmark 10 with numbers of twice the size
+// 30 products of 120 x 120 matrices
+// Width: 64 bit
+mode compile
+func main() -> i32:
+    a: ((i64; 120); 120)
+    b: ((i64; 120); 120)
+    c: ((i64; 120); 120)
+    i: i32 = 0
+    j: i32 = 0
+    x: i64 = 1
+    while i < 120:
+        j = 0
+        while j < 120:
+            x = (x * 1103515245 + 12345) % 2147483648
+            a[i][j] = x - 1000000000
+            b[i][j] = x / 3
+            j = j + 1
+        i = i + 1
+    round: i32 = 0
+    while round < 30:
+        i = 0
+        while i < 120:
+            j = 0
+            while j < 120:
+                sum: i64 = 0
+                k: i32 = 0
+                while k < 120:
+                    sum = sum + a[i][k] * b[k][j]
+                    k = k + 1
+                c[i][j] = sum
+                j = j + 1
+            i = i + 1
+        i = 0
+        while i < 120:
+            a[i][round] = c[round][i] & 65535
+            i = i + 1
+        round = round + 1
+    check: i64 = 0
+    i = 0
+    while i < 120:
+        j = 0
+        while j < 120:
+            check = check * 31 + c[i][j]
+            j = j + 1
+        i = i + 1
+    writeln(check)
+    return 0
