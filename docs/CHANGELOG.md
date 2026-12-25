@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scripts are optimized too, as far as it takes no noticeable time: every function on its own, and nothing in scripts with more than about 6,000 lines. The `-O` flags still have no effect on them
 - The compiler is faster and needs less memory: 18 test programs with about 20,000 lines take 0.1 to 3.5 seconds at `-O2`, most of them less than 0.6. Version 1.3.1 could not build 11 of them, because it needed more than 20 seconds or 3 GB of memory
 - The script cache compares the contents of the script and of all files it imports. Before, it compared the time of the last change
+- `update x as type` between types like `i32` and `u32`, where none can hold all values of the other, is a compile error in a branch or loop if `x` is declared outside of it. `y: u32 = copy x as u32` works everywhere
 
 ### Removed
 
@@ -47,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A negative number in a comparison or calculation with an unsigned type was not converted to that type
+- `update x as type` in a branch or loop: `x` lost its value if the branch did not run, and changes in a loop were lost in the next round. Now `x` has the larger one of the types below the branch, and in the whole loop
+- `update p as type` for an `update` parameter: the variable of the caller got a wrong value
 - Programs with long chains of functions that call each other, about 1,000 of them, made the compiler slow and could use up all memory
 - `axis check` crashed after the error message for a wrong `mode` line, for example `mode skript`
 
