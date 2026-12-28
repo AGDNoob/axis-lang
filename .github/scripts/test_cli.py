@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -60,6 +61,11 @@ class Folder:
         return Result(subprocess.run([self.compiler, *args], cwd=self.file(cwd),
                                      input=textwrap.dedent(stdin).lstrip("\n").encode(),
                                      capture_output=True, timeout=60))
+
+    def start(self, *args):
+        """The same, but does not wait for the end.  It gets its input later."""
+        return subprocess.Popen([self.compiler, *args], cwd=self.path, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def build_and_run(self, source, cwd=".", level="-O2"):
         """Build a program with "axis build" and start it"""
@@ -305,6 +311,44 @@ def test_cache_with_program_of_other_text(f):
     f.axis("run", "main.axis").expect(0, "102\n")
     shutil.copy(f.file("saved"), program)
     f.axis("run", "main.axis").expect(0, "102\n")
+
+
+def finish(process, stdin=b""):
+    out, err = process.communicate(stdin, timeout=60)
+    return Result(subprocess.CompletedProcess(process.args, process.returncode, out, err))
+
+
+def test_edit_running_script(f):
+    """Windows does not allow to replace the program while it runs"""
+    script = """
+        mode script
+        n: i32 = input()
+        writeln(n + 1)
+        """
+    f.write("main.axis", script)
+    f.axis("run", "main.axis", stdin="1").expect(0, "2\n")
+    names = sorted(os.listdir(f.file("__axcache__")))
+    first = f.start("run", "main.axis")
+    time.sleep(0.5)
+    f.write("main.axis", script.replace("n + 1", "n + 2"))
+    second = f.start("run", "main.axis")
+    time.sleep(0.5)
+    f.write("main.axis", script.replace("n + 1", "n + 3"))
+    f.axis("run", "main.axis", stdin="1").expect(0, "4\n")
+    finish(second, b"1").expect(0, "3\n")
+    finish(first, b"1").expect(0, "2\n")
+    f.axis("run", "main.axis", stdin="1").expect(0, "4\n")
+    assert sorted(os.listdir(f.file("__axcache__"))) == names, "files are left over"
+
+
+def test_start_script_at_the_same_time(f):
+    write_script(f)
+    for n in range(1, 5):
+        f.write("parts/second.axis", number_file(n))
+        for r in [finish(p) for p in [f.start("run", "main.axis") for _ in range(8)]]:
+            r.expect(0, f"{100 + n}\n")
+    names = os.listdir(f.file("__axcache__"))
+    assert len(names) == 2, f"files are left over: {names}"
 
 
 # ── axis check ───────────────────────────────────────────────

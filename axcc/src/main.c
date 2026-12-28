@@ -30,11 +30,13 @@
     #include <direct.h>
     #include <process.h>
     #define axis_mkdir(p) _mkdir(p)
+    #define axis_getpid() _getpid()
     #define PATH_SEP '\\'
 #else
     #include <sys/wait.h>
     #include <unistd.h>
     #define axis_mkdir(p) mkdir(p, 0755)
+    #define axis_getpid() getpid()
     #define PATH_SEP '/'
 #endif
 
@@ -459,11 +461,13 @@ static void axis_cleanup(void)
 /* ═════════════════════════════════════════════════════════════
  * Compile pipeline (shared by run + build)
  * list_path: where to write the list of source files, or NULL
+ * cache_path: the name that the program gets later, for this list
  * Returns 0 on success, nonzero on error.
  * ═════════════════════════════════════════════════════════════ */
 
 static int compile_to_exe(const char *input_path, const char *output_path,
-                          const char *list_path, const Options *opts) {
+                          const char *list_path, const char *cache_path,
+                          const Options *opts) {
 
     /* ── Arena ──────────────────────────────────────────── */
     Arena arena;
@@ -586,7 +590,7 @@ static int compile_to_exe(const char *input_path, const char *output_path,
 #endif
     }
 
-    Program program = { output_path, 0, 0 };
+    Program program = { cache_path, 0, 0 };
     if (fmt == FMT_PE) {
         /* ── PE generation ──────────────────────────────── */
         if (opts->verbose) fprintf(stderr, "[axis] generating PE...\n");
@@ -662,15 +666,34 @@ static int run_script(const Options *opts)
     build_cache_path(opts->input_file, CACHE_EXE_EXT ".sources", list_path,
                      sizeof(list_path));
 
-    if (!cache_is_fresh(opts->input_file, cache_path, list_path)) {
-        ensure_cache_dir(opts->input_file);
-        remove(list_path);      /* it does not belong to the new program */
-        int rc = compile_to_exe(opts->input_file, cache_path, list_path, opts);
-        if (rc != 0) return rc;
-    } else if (opts->verbose) {
-        fprintf(stderr, "[axis] cache hit: '%s'\n", cache_path);
+    if (cache_is_fresh(opts->input_file, cache_path, list_path)) {
+        if (opts->verbose)
+            fprintf(stderr, "[axis] cache hit: '%s'\n", cache_path);
+        return run_executable(cache_path, opts->verbose);
     }
-    return run_executable(cache_path, opts->verbose);
+
+    /* The same script may be running or starting somewhere else, so the new
+     * files get names of their own first. */
+    char ext[64], new_path[1024], new_list[1024];
+    snprintf(ext, sizeof(ext), ".%d" CACHE_EXE_EXT, (int)axis_getpid());
+    build_cache_path(opts->input_file, ext, new_path, sizeof(new_path));
+    snprintf(ext, sizeof(ext), ".%d.sources", (int)axis_getpid());
+    build_cache_path(opts->input_file, ext, new_list, sizeof(new_list));
+
+    ensure_cache_dir(opts->input_file);
+    int rc = compile_to_exe(opts->input_file, new_path, new_list, cache_path, opts);
+    if (rc != 0) return rc;
+
+    /* A list that does not belong to the program has no effect, because it
+     * contains the hash of its program. */
+    if (file_replace(new_path, cache_path)) {
+        if (!file_replace(new_list, list_path)) remove(new_list);
+        return run_executable(cache_path, opts->verbose);
+    }
+    remove(new_list);
+    rc = run_executable(new_path, opts->verbose);
+    remove(new_path);
+    return rc;
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -863,7 +886,7 @@ int main(int argc, char **argv) {
             default_output_path(opts.input_file, opts.format, out_path, sizeof(out_path));
         }
 
-        int rc = compile_to_exe(opts.input_file, out_path, NULL, &opts);
+        int rc = compile_to_exe(opts.input_file, out_path, NULL, NULL, &opts);
         if (rc == 0) {
             fprintf(stderr, "%s -> %s\n", opts.input_file, out_path);
         }
@@ -912,7 +935,7 @@ int main(int argc, char **argv) {
                 }
             }
 
-            int rc = compile_to_exe(opts.input_file, out_path, NULL, &opts);
+            int rc = compile_to_exe(opts.input_file, out_path, NULL, NULL, &opts);
             if (rc == 0) {
                 fprintf(stderr, "%s -> %s\n", opts.input_file, out_path);
             }

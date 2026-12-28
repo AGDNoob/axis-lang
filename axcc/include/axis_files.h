@@ -19,6 +19,10 @@ char *file_read(Arena *arena, FILE *f, size_t *len, const char **error);
 /* Standard input without any conversion of line breaks */
 FILE  *file_stdin(void);
 
+/* Rename a file, and replace the one that has the new name already.  Fails on
+ * Windows if that one is a running program. */
+bool file_replace(const char *old_path, const char *new_path);
+
 /* Length of the folder in front of the file name, with the separator */
 size_t path_folder_len(const char *path);
 

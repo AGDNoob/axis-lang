@@ -57,6 +57,15 @@ FILE *file_stdin(void)
     return stdin;
 }
 
+bool file_replace(const char *old_path, const char *new_path)
+{
+#ifdef _WIN32
+    return MoveFileExA(old_path, new_path, MOVEFILE_REPLACE_EXISTING);
+#else
+    return rename(old_path, new_path) == 0;
+#endif
+}
+
 size_t path_folder_len(const char *path)
 {
     size_t len = strlen(path);
