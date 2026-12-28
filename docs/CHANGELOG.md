@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.4.0] - 2026-12-28
 
-Programs can have several files, run about three times as fast, and can be compared with GCC in a new benchmark suite. All programs should be rebuilt with this version.
+Multiple files are finally here. Programs also run about three times as fast, and can be compared with GCC in a new benchmark suite. All programs should be rebuilt with this version.
 
 ### Added
 
@@ -21,7 +21,7 @@ Programs can have several files, run about three times as fast, and can be compa
 - Constructors work in all expressions: `p = Vec2(1, 2)`, `line.to = Vec2(3, 4)`, `Vec2(1, 2).x`. Before, only declarations, arguments and other constructors could have them
 - The default value of a member can call a function: `id: i32 = next_id()`
 - Enums with `i64` or `u64` can have values above 32 bits
-- New guide chapter: Multiple Files
+- New guide chapters: Multiple Files, and a tutorial that builds a program with several files step by step. Everything new is marked in the guide
 - New example: `31_multiple_files/`
 - New optimizer passes ([list](technical/08-optimizations.md)):
   - Arrays and fields are not copied for a function call if nobody can see the difference
