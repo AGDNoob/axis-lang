@@ -677,11 +677,11 @@ sys.exit(count % 256)
 
 | Component | v1.4.0 | v1.3.1 | v1.3.0 | v1.1.0 |
 | --- | ---: | ---: | ---: | ---: |
-| AXCC compiler (ELF binary) | 432 KB | 278 KB | 309 KB | 147 KB |
+| AXCC compiler (ELF binary) | 440 KB | 278 KB | 309 KB | 147 KB |
 
 All versions were built the same way for this table (GCC 13.3.0, `-O2`).
 
-The entire AXCC toolchain — compiler, assembler, linker, PE/ELF generator — fits in a single **~432 KB** binary with **zero external dependencies**.
+The entire AXCC toolchain — compiler, assembler, linker, PE/ELF generator — fits in a single **~440 KB** binary with **zero external dependencies**.
 
 ---
 
