@@ -114,8 +114,9 @@ import square from numbers.axis
 writeln(square(5))
 ```
 
-You only pass the main file to `axis`, it finds the others. See
-[Multiple Files](docs/guide/13-imports.md).
+You only pass the main file to `axis`, it finds the others. This is new in
+v1.4.0: the [tutorial](docs/guide/14-tutorial-multiple-files.md) shows it step by
+step, and [Multiple Files](docs/guide/13-imports.md) has all rules.
 
 ## Documentation
 
