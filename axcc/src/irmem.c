@@ -132,7 +132,7 @@ void ir_append_objects(IRFunc *to, const IRFunc *from, int shift)
 
 /* ── Functions by name ────────────────────────────────────── */
 
-static uint32_t hash_name(const char *s)
+uint32_t ir_hash_text(const char *s)
 {
     uint32_t h = 2166136261u;       /* FNV-1a */
     for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
@@ -143,7 +143,7 @@ static uint32_t hash_name(const char *s)
 static int *find_name(const FuncNames *names, const IRProgram *ir, const char *name)
 {
     uint32_t mask = (uint32_t)names->cap - 1;
-    uint32_t i = hash_name(name) & mask;
+    uint32_t i = ir_hash_text(name) & mask;
     while (names->slots[i] >= 0) {
         const char *other = ir->funcs[names->slots[i]].name;
         if (other == name || strcmp(other, name) == 0) break;

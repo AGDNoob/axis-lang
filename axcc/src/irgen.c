@@ -253,23 +253,38 @@ static IRLocal *irgen_find_local(IRScope *sc, const char *name)
 
 /* ── String table ─────────────────────────────────────────── */
 
+/* The slot with the index of the text, or the free one where it belongs */
+static int *find_string(const IRProgram *p, const char *str)
+{
+    uint32_t mask = (uint32_t)p->str_cap * 2 - 1;
+    uint32_t i = ir_hash_text(str) & mask;
+    while (p->str_slots[i] >= 0 && strcmp(p->strings[p->str_slots[i]], str) != 0)
+        i = (i + 1) & mask;
+    return &p->str_slots[i];
+}
+
 static int intern_string(IRGen *g, const char *str)
 {
     IRProgram *p = g->prog;
-    /* Deduplicate */
-    for (int i = 0; i < p->str_count; i++)
-        if (strcmp(p->strings[i], str) == 0) return i;
-
     if (p->str_count >= p->str_cap) {
         int nc = p->str_cap < 16 ? 16 : p->str_cap * 2;
         const char **ns = arena_alloc(g->arena, (size_t)nc * sizeof(char*));
         if (p->str_count > 0)
             memcpy(ns, p->strings, (size_t)p->str_count * sizeof(char*));
-        p->strings = ns;
-        p->str_cap = nc;
+        p->strings   = ns;
+        p->str_cap   = nc;
+        p->str_slots = arena_alloc(g->arena, (size_t)nc * 2 * sizeof(int));
+        memset(p->str_slots, -1, (size_t)nc * 2 * sizeof(int));
+        for (int i = 0; i < p->str_count; i++)
+            *find_string(p, p->strings[i]) = i;
     }
-    p->strings[p->str_count] = str;
-    return p->str_count++;
+
+    int *slot = find_string(p, str);
+    if (*slot < 0) {
+        p->strings[p->str_count] = str;
+        *slot = p->str_count++;
+    }
+    return *slot;
 }
 
 /* ── Type helpers ─────────────────────────────────────────── */

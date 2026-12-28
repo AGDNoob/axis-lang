@@ -216,6 +216,7 @@ typedef struct {
     const char **strings;       /* string literal table */
     int          str_count;
     int          str_cap;
+    int         *str_slots;     /* hash table: 2 * str_cap indices, -1 is free */
 
     Arena       *arena;
 } IRProgram;
@@ -251,6 +252,7 @@ typedef struct {
     int *slots;                 /* hash table of functions, -1: empty */
     int  cap;                   /* a power of 2 */
 } FuncNames;
+uint32_t ir_hash_text(const char *s);
 void ir_name_funcs(FuncNames *names, const IRProgram *ir);
 void ir_free_names(FuncNames *names);
 /* The number of the function in the program, or -1 */
