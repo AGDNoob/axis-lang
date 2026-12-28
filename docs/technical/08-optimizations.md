@@ -121,7 +121,7 @@ Tail merging and live range splitting, which existed before version 1.3.1, did n
 ## How Correctness Is Tested
 
 - Every program in `code/tests/` runs at all five levels and has to print the same.
-- For version 1.4.0, random programs ran at all levels on Windows and Linux, and their results were compared with `-O0`.
+- For version 1.4.0, random programs ran at all levels on Windows and Linux. Their output was compared with a model of the language written in Python.
 - The compiler itself runs with checks for memory errors and undefined behaviour (ASan, UBSan).
 
 ## Next
