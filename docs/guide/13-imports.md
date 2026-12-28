@@ -1,5 +1,7 @@
 # Multiple Files
 
+> **New in v1.4.0.** This chapter explains all rules. If you want to try it out first, start with the [tutorial](14-tutorial-multiple-files.md), it builds a program with several files step by step.
+
 A program can be split into several files. With `export`, a file says what other files can use. With `import`, another file uses it.
 
 `geometry.axis`:
@@ -206,8 +208,6 @@ The imported file is a script with code outside of functions:
 - Search paths and packages: an import is always the path of a file
 - Compiling files separately: the compiler always builds the whole program
 
----
+## Next
 
-*This is the last chapter of the AXIS Language Guide.*
-
-← [Command-Line Interface](12-cli.md)
+[Tutorial: A Program With Several Files](14-tutorial-multiple-files.md)
