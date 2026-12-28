@@ -1,0 +1,7 @@
+// 'axis check' has to find this too
+// ERROR: This value is not used
+// ERROR AT: t814_array_not_used.axis:6
+
+func main() -> i32:
+    [1, 2]
+    return 0

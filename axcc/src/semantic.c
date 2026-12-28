@@ -552,9 +552,36 @@ static const char *analyze_unary(Semantic *s, ASTExpr *e)
 
 /* ── Call ────────────────────────────────────────────────── */
 
+/* Field constructor: Point(1, 2) fills the members in order, members without
+ * an argument keep their default. */
+static ASTFieldDef *constructed_field(Semantic *s, const ASTExpr *e)
+{
+    if (e->kind != EXPR_CALL || find_func_sig(s, e->call.name)) return NULL;
+    return find_field_def(s, e->call.name);
+}
+
+static const char *analyze_constructor(Semantic *s, ASTExpr *e, ASTFieldDef *fd)
+{
+    if (e->call.arg_count > fd->member_count)
+        sem_error(s, e->loc, "'%s' has %d members, got %d values",
+                  fd->name, fd->member_count, e->call.arg_count);
+    for (int i = 0; i < e->call.arg_count; i++) {
+        char member[160];
+        snprintf(member, sizeof(member), "Member '%s' of '%s'",
+                 fd->members[i].name, fd->name);
+        analyze_init(s, e->call.args[i], fd->members[i].type_node,
+                     member, e->loc);
+    }
+    e->inferred_type = fd->name;
+    return fd->name;
+}
+
 static const char *analyze_call(Semantic *s, ASTExpr *e)
 {
     const char *name = e->call.name;
+
+    ASTFieldDef *fd = constructed_field(s, e);
+    if (fd) return analyze_constructor(s, e, fd);
 
     FuncSig *fs = lookup_func(s, name, e->loc);
 
@@ -749,26 +776,6 @@ static void analyze_init(Semantic *s, ASTExpr *v, ASTTypeNode *node,
     }
 
     const char *expected = node->simple.name;
-
-    /* Field constructor: Point(1, 2) fills the members in order, members
-     * without an argument keep their default. */
-    ASTFieldDef *fd = find_field_def(s, expected);
-    if (fd && v->kind == EXPR_CALL && strcmp(v->call.name, fd->name) == 0 &&
-        !find_func_sig(s, fd->name))
-    {
-        if (v->call.arg_count > fd->member_count)
-            sem_error(s, v->loc, "'%s' has %d members, got %d values",
-                      fd->name, fd->member_count, v->call.arg_count);
-        for (int i = 0; i < v->call.arg_count; i++) {
-            char member[160];
-            snprintf(member, sizeof(member), "Member '%s' of '%s'",
-                     fd->members[i].name, fd->name);
-            analyze_init(s, v->call.args[i], fd->members[i].type_node,
-                         member, v->loc);
-        }
-        v->inferred_type = fd->name;
-        return;
-    }
 
     const char *vt = analyze_expr(s, v);
     vt = coerce_literal(s, v, vt, expected);
@@ -1865,7 +1872,12 @@ static void analyze_stmt(Semantic *s, ASTStmt *st)
     case STMT_MATCH:            analyze_match(s, st);                break;
     case STMT_WRITE:            analyze_write(s, st);                break;
 
-    case STMT_EXPR:             analyze_expr(s, st->expr_stmt.expr); break;
+    case STMT_EXPR:
+        if (st->expr_stmt.expr->kind == EXPR_ARRAY_LIT ||
+            constructed_field(s, st->expr_stmt.expr))
+            sem_error(s, st->loc, "This value is not used");
+        analyze_expr(s, st->expr_stmt.expr);
+        break;
     case STMT_SYSCALL:
         for (int i = 0; i < st->syscall.arg_count; i++)
             analyze_expr(s, st->syscall.args[i]);

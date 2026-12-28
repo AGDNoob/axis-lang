@@ -1108,10 +1108,25 @@ static void gen_vardecl(IRGen *g, ASTStmt *st)
                     st->var_decl.stack_offset);
 }
 
+/* The constructor may read the old value, as in p = Point(p.y, p.x) */
+static void gen_constructor_assign(IRGen *g, ASTExpr *target, ASTExpr *v,
+                                   SrcLoc loc)
+{
+    Place src = gen_place(g, v);
+    emit_copy(g, gen_place(g, target), src,
+              type_size_of(&g->types, expr_type(v)), false, loc);
+}
+
 static void gen_assign(IRGen *g, ASTStmt *st)
 {
     Place    dst = stack_place(irgen_name_lookup(g, st->assign.name, st->loc));
     ASTExpr *v   = st->assign.value;
+    if (constructed_field(g, v)) {
+        ASTExpr target = { .kind = EXPR_IDENT, .loc = st->loc };
+        target.ident.name = st->assign.name;
+        gen_constructor_assign(g, &target, v, st->loc);
+        return;
+    }
     if (v->kind == EXPR_INPUT)
         store_scalar(g, dst, gen_input(g, v, st->assign.input_flag_offset),
                      type_size_of(&g->types, expr_type(v)), st->loc);
@@ -1124,6 +1139,10 @@ static void gen_element_assign(IRGen *g, ASTExpr *target, ASTExpr *value,
                                SrcLoc loc)
 {
     const char *type = expr_type(target);
+    if (constructed_field(g, value)) {
+        gen_constructor_assign(g, target, value, loc);
+        return;
+    }
     if (is_aggregate(g, type)) {
         gen_store(g, gen_place(g, target), expr_type_node(g, target), value, loc);
         return;

@@ -1,0 +1,10 @@
+// A constructor alone in a line is a mistake
+// ERROR: This value is not used
+// ERROR AT: t813_constructor_not_used.axis:9
+
+Point: field:
+    x: i32 = 1
+
+func main() -> i32:
+    Point(3)
+    return 0

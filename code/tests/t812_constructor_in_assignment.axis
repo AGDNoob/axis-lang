@@ -1,0 +1,73 @@
+// A constructor works wherever a value of the field does
+// OUTPUT: 2 1
+// OUTPUT: 7 2
+// OUTPUT: 3 4
+// OUTPUT: 5 6 2
+// OUTPUT: 8
+// OUTPUT: 9 2
+// OUTPUT: 11 2
+// OUTPUT: 2 100 101
+// OUTPUT: 18
+
+Point: field:
+    x: i32 = 1
+    y: i32 = 2
+
+Line: field:
+    from: Point
+    to: Point
+    name: str = "line"
+
+func next(update n: i32) -> i32:
+    n += 1
+    return n
+
+func sum(p: Point) -> i32:
+    return p.x + p.y
+
+func show(p: Point):
+    write(p.x)
+    write(" ")
+    writeln(p.y)
+
+func main() -> i32:
+    p: Point
+    p = Point(p.y, p.x)
+    show(p)
+    p = Point(7)
+    show(p)
+
+    line: Line
+    line.to = Point(3, 4)
+    show(line.to)
+    line = Line(Point(5, 6))
+    write(line.from.x)
+    write(" ")
+    write(line.from.y)
+    write(" ")
+    writeln(line.to.y)
+
+    points: (Point; 3)
+    points[1] = Point(8, sum(points[1]))
+    writeln(points[1].x)
+    points[2] = copy Point(9)
+    show(points[2])
+    p = Point(Point(4, 7).x + Point(7).x)
+    show(p)
+
+    // The value comes before the index, as with numbers
+    i: i32 = 0
+    points[0] = Point(100, 101)
+    points[i] = Point(next(i), 100)
+    write(points[1].x + 1)
+    write(" ")
+    write(points[1].y)
+    write(" ")
+    writeln(points[0].y)
+
+    total: i32 = 0
+    for k in range(0, 5):
+        p = Point(p.y, k)
+        total += sum(p)
+    writeln(total)
+    return 0
