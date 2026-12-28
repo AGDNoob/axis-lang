@@ -1,0 +1,108 @@
+// The smallest number of a type divided by -1 wraps around, the remainder is 0
+// OUTPUT: -2147483648
+// OUTPUT: 0
+// OUTPUT: -2147483648
+// OUTPUT: 0
+// OUTPUT: -2147483648
+// OUTPUT: 0
+// OUTPUT: -9223372036854775808
+// OUTPUT: 0
+// OUTPUT: -9223372036854775808
+// OUTPUT: 0
+// OUTPUT: -128
+// OUTPUT: 0
+// OUTPUT: -32768
+// OUTPUT: 0
+// OUTPUT: 7
+// OUTPUT: -7
+// OUTPUT: 0
+// OUTPUT: -2147483630
+// OUTPUT: -9
+// OUTPUT: 1
+// OUTPUT: 2147483647
+// OUTPUT: -2147483636
+
+func divide(a: i32, b: i32) -> i32:
+    return a / b
+
+func rest(a: i32, b: i32) -> i32:
+    return a % b
+
+func divide64(a: i64, b: i64) -> i64:
+    return a / b
+
+func rest64(a: i64, b: i64) -> i64:
+    return a % b
+
+func by_constant(a: i32) -> i32:
+    return a / -1
+
+func rest_by_constant(a: i32) -> i32:
+    return a % -1
+
+// More values than registers, so that the divisor is in memory
+func many(a: i32, b: i32) -> i32:
+    c: i32 = a ^ 1
+    d: i32 = a ^ 2
+    e: i32 = a ^ 3
+    f: i32 = a ^ 4
+    g: i32 = a ^ 5
+    h: i32 = a ^ 6
+    i: i32 = a ^ 7
+    j: i32 = a ^ 8
+    k: i32 = a ^ 9
+    l: i32 = a ^ 10
+    m: i32 = a ^ 11
+    n: i32 = a ^ 12
+    q: i32 = a / b
+    return q + ((c ^ d ^ e ^ f ^ g ^ h) + (i ^ j ^ k ^ l ^ m ^ n))
+
+func main() -> i32:
+    small: i32 = -2147483648
+    minus: i32 = -1
+    writeln(divide(small, minus))
+    writeln(rest(small, minus))
+    writeln(by_constant(small))
+    writeln(rest_by_constant(small))
+    writeln(small / minus)
+    writeln(small % minus)
+
+    small64: i64 = -9223372036854775808
+    minus64: i64 = -1
+    writeln(divide64(small64, minus64))
+    writeln(rest64(small64, minus64))
+    writeln(small64 / minus64)
+    writeln(small64 % minus64)
+
+    small8: i8 = -128
+    minus8: i8 = -1
+    writeln(small8 / minus8)
+    writeln(small8 % minus8)
+    small16: i16 = -32768
+    minus16: i16 = -1
+    writeln(small16 / minus16)
+    writeln(small16 % minus16)
+
+    writeln(divide(-7, -1))
+    writeln(divide(7, -1))
+    writeln(rest(7, -1))
+    writeln(many(small, minus))
+
+    // In a loop and with elements of an array
+    values: (i32; 3) = [9, -2147483648, 1]
+    divisors: (i32; 3) = [-1, -1, 1]
+    sum: i32 = 0
+    for i in range(0, 3):
+        values[i] /= divisors[i]
+        divisors[i] = values[i] % divisors[i] + 1
+    writeln(values[0])
+    writeln(divisors[1])
+    small = -2147483647
+    small /= minus
+    writeln(small)
+    for i in range(0, 3):
+        sum += values[i] / -1 * -1
+        sum += values[i] % minus
+    sum += 20
+    writeln(sum)
+    return 0

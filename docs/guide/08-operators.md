@@ -40,6 +40,10 @@ writeln(a / b)    # 3
 writeln(a % b)    # 1
 ```
 
+A result that does not fit the type wraps around: `2147483647 + 1` is `-2147483648` for `i32`. This also goes for the smallest number divided by `-1`, which stays the same. `/` leaves out everything behind the decimal point, and the result of `%` has the sign of the left side: `-7 / 2` is `-3`, `-7 % 2` is `-1`.
+
+Dividing by zero stops the program with `runtime error: division by zero`.
+
 ## Comparison
 
 | Operator | Description |

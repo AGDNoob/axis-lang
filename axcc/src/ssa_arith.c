@@ -524,9 +524,7 @@ static bool simplify_div(Arith *a, IRInstr *ins)
     SSARange r = range_of(a, x);
 
     if (c == 1) return copy_of(ins, *x);
-    if (d == 1)     /* by -1: the smallest number must still stop the program */
-        return r.lo > smallest(wide) &&
-               become(ins, IR_NEG, *x, (IROper){ 0 }, 0);
+    if (d == 1) return become(ins, IR_NEG, *x, (IROper){ 0 }, 0);       /* by -1 */
     if (!ins->extra && c > 0 && r.lo >= 0) {
         ins->extra = 1;
         return true;
@@ -551,8 +549,7 @@ static bool simplify_mod(Arith *a, IRInstr *ins)
     uint64_t d = divisor(ins);
     SSARange r = range_of(a, x);
 
-    if (d == 1)
-        return (c == 1 || r.lo > smallest(wide)) && constant(ins, 0);
+    if (d == 1) return constant(ins, 0);
     if (!ins->extra && c < 0 && c != smallest(wide)) {
         ins->src2 = imm(-c, wide);              /* the sign of c is ignored */
         return true;

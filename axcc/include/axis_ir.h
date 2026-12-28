@@ -301,8 +301,7 @@ static inline bool ir_is_call(IROpcode op)
 static inline bool ir_can_trap(const IRInstr *ins)
 {
     return (ins->op == IR_DIV || ins->op == IR_MOD) &&
-           !(ins->src2.kind == OPER_IMM && ins->src2.imm != 0 &&
-             ins->src2.imm != -1);
+           !(ins->src2.kind == OPER_IMM && ins->src2.imm != 0);
 }
 
 /* Does the next instruction start a new basic block? */

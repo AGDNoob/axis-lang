@@ -69,12 +69,13 @@ bool ir_fold_binary(IROpcode op, int64_t a, int64_t b, int size,
 
     case IR_DIV:
     case IR_MOD:
-        /* Both trap at run time; leave them to the generated code */
-        if (ub == 0) return false;
-        if (!is_unsigned && sb == -1 && sa == (wide ? INT64_MIN : INT32_MIN))
-            return false;
-        if (op == IR_DIV) r = is_unsigned ? (int64_t)(ua / ub) : sa / sb;
-        else              r = is_unsigned ? (int64_t)(ua % ub) : sa % sb;
+        if (ub == 0) return false;      /* stops the program at run time */
+        if (!is_unsigned && sb == -1)   /* the smallest number stays the same */
+            r = op == IR_DIV ? (int64_t)(0 - ua) : 0;
+        else if (op == IR_DIV)
+            r = is_unsigned ? (int64_t)(ua / ub) : sa / sb;
+        else
+            r = is_unsigned ? (int64_t)(ua % ub) : sa % sb;
         break;
 
     case IR_CMP_EQ: *out = ua == ub; return true;

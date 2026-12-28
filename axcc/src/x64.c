@@ -65,6 +65,12 @@ typedef struct {
     int index;
 } ParamHome;
 
+/* Division by -1, which 'idiv' cannot do for the smallest number */
+typedef struct {
+    int  label, back;       /* where it starts, and where to go on */
+    bool wide;
+} NegDivision;
+
 /* Tests of one value for several constants, done with one jump through a table */
 typedef struct {
     IROper  value;
@@ -105,6 +111,8 @@ typedef struct {
     int           fixup_count, fixup_cap;
     int           first_reloc;
     int           div_zero_label;   /* -1 = not needed */
+    NegDivision  *neg_divs;         /* after the function */
+    int           neg_div_count, neg_div_cap;
     int           end_label;
     int          *label_at;          /* instruction with a label           */
     int          *jumps_to;          /* label -> number of jumps to it     */
@@ -1115,6 +1123,52 @@ static void gen_mul(Gen *g, const IRInstr *ins)
     finish(g, ins, d);
 }
 
+static int div_zero_label(Gen *g)
+{
+    if (g->div_zero_label < 0) g->div_zero_label = g->end_label++;
+    return g->div_zero_label;
+}
+
+/* Leave out the division if the divisor is 0 or -1.  One comparison finds both,
+ * and what to do then is decided behind the function.  Returns the label to set
+ * after the division. */
+static int emit_divisor_test(Gen *g, RM by, bool wide)
+{
+    CodeBuf *cb = g->cb;
+    if (g->neg_div_count == g->neg_div_cap) {
+        g->neg_div_cap = g->neg_div_cap ? g->neg_div_cap * 2 : 16;
+        g->neg_divs = (NegDivision *)xrealloc(g->neg_divs, (size_t)g->neg_div_cap *
+                                                           sizeof(NegDivision));
+    }
+    NegDivision *n = &g->neg_divs[g->neg_div_count++];
+    n->label = g->end_label++;
+    n->back  = g->end_label++;
+    n->wide  = wide;
+
+    if (by.is_mem) {
+        asm_mov_imm(cb, RDX, 1, false);
+        asm_alu(cb, ALU_ADD, RDX, by, wide);
+    } else {
+        asm_lea(cb, RDX, rm_mem(by.reg, 1), wide);
+    }
+    asm_alu_imm(cb, ALU_CMP, rm_reg(RDX), 1, wide ? 8 : 4);
+    emit_branch(g, CC_BE, n->label);
+    return n->back;
+}
+
+/* RDX is the divisor + 1 and was just compared with 1.  x / -1 is -x, and the
+ * remainder is the 0 that is in RDX already. */
+static void emit_neg_divisions(Gen *g)
+{
+    for (int i = 0; i < g->neg_div_count; i++) {
+        const NegDivision *n = &g->neg_divs[i];
+        set_label(g->ctx, n->label, g->cb->len);
+        emit_branch(g, CC_E, div_zero_label(g));
+        asm_unary(g->cb, UNARY_NEG, rm_reg(RAX), n->wide);
+        emit_jump(g, n->back);
+    }
+}
+
 static void gen_div(Gen *g, const IRInstr *ins)
 {
     CodeBuf *cb = g->cb;
@@ -1127,18 +1181,21 @@ static void gen_div(Gen *g, const IRInstr *ins)
         by.reg = r;
     }
     load_into(g, RAX, &ins->src1);
-    if (ins->src2.kind != OPER_IMM || ins->src2.imm == 0) {
-        if (by.is_mem) asm_alu_imm(cb, ALU_CMP, by, 0, wide ? 8 : 4);
-        else           asm_test(cb, by, by.reg, wide);
-        if (g->div_zero_label < 0) g->div_zero_label = g->end_label++;
-        emit_branch(g, CC_E, g->div_zero_label);
-    }
+    bool is_known = ins->src2.kind == OPER_IMM && ins->src2.imm != 0;
     if (ins->extra) {
+        if (!is_known) {
+            if (by.is_mem) asm_alu_imm(cb, ALU_CMP, by, 0, wide ? 8 : 4);
+            else           asm_test(cb, by, by.reg, wide);
+            emit_branch(g, CC_E, div_zero_label(g));
+        }
         asm_mov_imm(cb, RDX, 0, false);
         asm_unary(cb, UNARY_DIV, by, wide);
     } else {
+        bool is_easy = is_known && ins->src2.imm != -1;
+        int  back    = is_easy ? -1 : emit_divisor_test(g, by, wide);
         asm_cdq(cb, wide);
         asm_unary(cb, UNARY_IDIV, by, wide);
+        if (!is_easy) set_label(g->ctx, back, cb->len);
     }
     finish(g, ins, ins->op == IR_DIV ? RAX : RDX);
 }
@@ -2303,6 +2360,7 @@ static void emit_body(Gen *g, const bool *loop_head)
     int first_end_label = g->end_label;
     g->retry          = false;
     g->div_zero_label = -1;
+    g->neg_div_count  = 0;
     g->skip           = -1;
     extend_params(g);
 
@@ -2342,6 +2400,7 @@ static void emit_body(Gen *g, const bool *loop_head)
          fn->instrs[fn->instr_count - 1].op != IR_JMP))
         emit_epilogue(g);
 
+    emit_neg_divisions(g);
     if (g->div_zero_label >= 0) {
         set_label(g->ctx, g->div_zero_label, g->cb->len);
         emit_call(g, RT_DIV_ZERO);
@@ -2400,6 +2459,7 @@ static void gen_function(X64Ctx *ctx, const IRFunc *fn, Arena *arena)
     fill_tables(&g);
     regalloc_free(&g.ra);
     free(g.fixups);
+    free(g.neg_divs);
     arena_reset(arena);
 
     X64Func *xf = &ctx->funcs[ctx->func_count++];

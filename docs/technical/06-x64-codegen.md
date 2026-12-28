@@ -89,7 +89,7 @@ A `match` with many cases, or a long chain of `when x == 1:` … `else when x ==
 
 ## Division
 
-`x / y` and `x % y` use `idiv` or `div`. A test before it stops the program with `runtime error: division by zero`. Divisions by a constant do not get here, the optimizer replaces them ([Optimizations](08-optimizations.md)).
+`x / y` and `x % y` use `idiv` or `div`. A test before it stops the program with `runtime error: division by zero`. For signed types it also finds the divisor `-1`, with the same comparison: `idiv` cannot divide the smallest number by it, so the program negates instead. Divisions by a constant do not get here, the optimizer replaces them ([Optimizations](08-optimizations.md)).
 
 ## Relocations
 
