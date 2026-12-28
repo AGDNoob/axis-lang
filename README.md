@@ -126,7 +126,7 @@ You only pass the main file to `axis`, it finds the others. See
 | [Technical](docs/technical/) | How AXCC works internally |
 | [Benchmarks](docs/Benchmarks.md) | Performance measurements |
 | [Changelog](docs/CHANGELOG.md) | Version history |
-| [Release Notes](RELEASE_NOTES_v1.3.1.md) | v1.3.1 bug fixes and language changes |
+| [Release Notes](RELEASE_NOTES_v1.4.0.md) | v1.4.0 multiple files, performance and bug fixes |
 
 ## License
 
