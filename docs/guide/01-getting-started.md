@@ -98,7 +98,26 @@ This reports all syntax and semantic errors at once, plus optional warnings for 
 
 ## VS Code Extension
 
-The `axis-vscode/` folder contains a VS Code extension for syntax highlighting. Install it by copying the folder to your VS Code extensions directory or via the Extensions panel.
+The extension **AXIS Programming Language** colors the code, completes names, and shows mistakes while you type. Search for "AXIS" in the Extensions panel, or install it in the terminal:
+
+```bash
+code --install-extension axis-lang.axis-language
+```
+
+## New in v1.4.0
+
+If you already know AXIS, these are the parts of the guide to look at. Everything new is also marked in its chapter.
+
+| New | Chapter |
+| --- | ------- |
+| Programs with several files: `import` and `export` | [Multiple Files](13-imports.md), and the [tutorial](14-tutorial-multiple-files.md) |
+| Constructors in every expression: `p = Vec2(1, 2)` | [Fields](06-fields.md#constructors) |
+| Default values of members that call a function | [Fields](06-fields.md#using-fields) |
+| Enum values above 32 bits | [Enums and Match](07-enums-and-match.md#custom-underlying-type) |
+| `update x as type` in branches and loops | [Operators](08-operators.md#type-casting) |
+| Scripts are optimized | [Script Mode](10-script-mode.md#performance) |
+| `-O1`, `-O2` and `-Os` are different levels | [Command-Line Interface](12-cli.md#optimization-levels) |
+| `axis check` looks at imported files, and can read from standard input | [Command-Line Interface](12-cli.md#check-flags) |
 
 ## Next
 
