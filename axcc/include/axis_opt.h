@@ -82,6 +82,10 @@ void     mem_free(MemInfo *m);
 bool mem_may_write(const MemInfo *m, const IRInstr *ins, int start, int end);
 bool mem_may_read(const MemInfo *m, const IRInstr *ins, int start, int end);
 
+/* Calls visit for every part of the frame that ins could read */
+typedef void (*MemVisitor)(void *data, int start, int end);
+void mem_visit_reads(const MemInfo *m, const IRInstr *ins, MemVisitor visit, void *data);
+
 /* The part of the frame outside of which the store or copy ins writes nothing.
  * Returns false if ins is a call, or could write anywhere. */
 bool mem_store_range(const MemInfo *m, const IRInstr *ins, int *start, int *end);

@@ -3,6 +3,7 @@
  */
 
 #include "axis_opt.h"
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -101,35 +102,82 @@ void opt_remove_unused(IRFunc *fn)
  *     of the function, before anything reads them
  * ═════════════════════════════════════════════════════════════ */
 
+/* A set of bytes: ranges in ascending order that do not touch each other */
 typedef struct { int start, end; } ByteRange;
+typedef struct {
+    ByteRange *ranges;
+    int        count, cap;
+} ByteSet;
 
-static bool range_is_read(const IRFunc *fn, const MemInfo *mem, ByteRange r)
+/* The first range that ends at or above byte, or count */
+static int find_range(const ByteSet *set, int byte)
 {
-    for (int i = 0; i < fn->instr_count; i++)
-        if (mem_may_read(mem, &fn->instrs[i], r.start, r.end)) return true;
-    return false;
+    int lo = 0, hi = set->count;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (set->ranges[mid].end < byte) lo = mid + 1;
+        else                             hi = mid;
+    }
+    return lo;
 }
 
-/* Is what the store at index i writes gone before it is read? */
-static bool store_is_overwritten(const IRFunc *fn, const MemInfo *mem, int i,
-                                 ByteRange r)
+/* Replace the ranges [first, last) by the new ones that are not empty */
+static void replace_ranges(ByteSet *set, int first, int last, ByteRange a, ByteRange b)
 {
-    for (int j = i + 1; j < fn->instr_count; j++) {
-        const IRInstr *ins = &fn->instrs[j];
-        ByteRange later;
-        switch (ins->op) {
-        case IR_RET: case IR_RET_VOID:
-            return true;            /* the frame ends here */
-        case IR_LABEL: case IR_JMP: case IR_JZ: case IR_JNZ:
-            return false;
-        default:
-            if (mem_may_read(mem, ins, r.start, r.end)) return false;
-            if (mem_exact_store(ins, &later.start, &later.end) &&
-                later.start <= r.start && later.end >= r.end)
-                return true;
-        }
+    int added = (a.start < a.end) + (b.start < b.end);
+    int count = set->count - (last - first) + added;
+    if (count > set->cap) {
+        set->cap    = count * 2;
+        set->ranges = (ByteRange *)xrealloc(set->ranges,
+                                            (size_t)set->cap * sizeof(ByteRange));
     }
-    return false;
+    if (count == 0) {           /* there may be no memory yet */
+        set->count = 0;
+        return;
+    }
+    memmove(&set->ranges[first + added], &set->ranges[last],
+            (size_t)(set->count - last) * sizeof(ByteRange));
+    if (a.start < a.end) set->ranges[first++] = a;
+    if (b.start < b.end) set->ranges[first] = b;
+    set->count = count;
+}
+
+static void add_bytes(void *data, int start, int end)
+{
+    ByteSet *set = (ByteSet *)data;
+    int first = find_range(set, start), last = first;
+    for (; last < set->count && set->ranges[last].start <= end; last++) {
+        start = AXIS_MIN(start, set->ranges[last].start);
+        end   = AXIS_MAX(end, set->ranges[last].end);
+    }
+    replace_ranges(set, first, last, (ByteRange){ start, end }, (ByteRange){ 0, 0 });
+}
+
+static void remove_bytes(void *data, int start, int end)
+{
+    ByteSet *set = (ByteSet *)data;
+    ByteRange below = { 0, 0 }, above = { 0, 0 };
+    int first = find_range(set, start), last = first;
+    for (; last < set->count && set->ranges[last].start < end; last++) {
+        ByteRange r = set->ranges[last];
+        if (r.start < start) below = (ByteRange){ r.start, start };
+        if (r.end > end)     above = (ByteRange){ end, r.end };
+    }
+    /* A range that ends at start stays as it is */
+    if (last > first) replace_ranges(set, first, last, below, above);
+}
+
+static bool contains_bytes(const ByteSet *set, ByteRange r)
+{
+    int i = find_range(set, r.end);
+    return i < set->count && set->ranges[i].start <= r.start;
+}
+
+static bool contains_any_byte(const ByteSet *set, ByteRange r)
+{
+    int i = find_range(set, r.start);
+    if (i < set->count && set->ranges[i].end == r.start) i++;
+    return i < set->count && set->ranges[i].start < r.end;
 }
 
 bool opt_dead_store(IRFunc *fn)
@@ -137,28 +185,37 @@ bool opt_dead_store(IRFunc *fn)
     if (fn->instr_count == 0) return false;
     MemInfo *mem = mem_analyze(fn);
     bool     any = false;
+    ByteSet  read = { 0 };          /* by anything in the function */
+    ByteSet  overwritten = { 0 };   /* later in the block, before a read */
 
-    /* Most stores go to few places: remember the last answer per place */
-    enum { CACHE_SIZE = 256 };
-    struct { ByteRange range; bool known, is_read; } cache[CACHE_SIZE] = { 0 };
+    for (int i = 0; i < fn->instr_count; i++)
+        mem_visit_reads(mem, &fn->instrs[i], add_bytes, &read);
 
-    for (int i = 0; i < fn->instr_count; i++) {
+    for (int i = fn->instr_count - 1; i >= 0; i--) {
         IRInstr *ins = &fn->instrs[i];
         ByteRange r;
-        if (!ir_writes_memory(ins->op) || !mem_store_range(mem, ins, &r.start, &r.end))
-            continue;
-        unsigned slot = ((unsigned)r.start * 31u + (unsigned)r.end) % CACHE_SIZE;
-        if (!cache[slot].known || cache[slot].range.start != r.start ||
-            cache[slot].range.end != r.end) {
-            cache[slot].range   = r;
-            cache[slot].is_read = range_is_read(fn, mem, r);
-            cache[slot].known   = true;
+        switch (ins->op) {
+        case IR_RET: case IR_RET_VOID:      /* the frame ends here */
+            add_bytes(&overwritten, INT_MIN, INT_MAX);
+            break;
+        case IR_LABEL: case IR_JMP: case IR_JZ: case IR_JNZ:
+            overwritten.count = 0;
+            break;
+        default:
+            break;
         }
-        if (!cache[slot].is_read || store_is_overwritten(fn, mem, i, r)) {
+        if (ir_writes_memory(ins->op) && mem_store_range(mem, ins, &r.start, &r.end) &&
+            (!contains_any_byte(&read, r) || contains_bytes(&overwritten, r))) {
             ins->op = IR_NOP;
             any = true;
+            continue;
         }
+        if (mem_exact_store(ins, &r.start, &r.end))
+            add_bytes(&overwritten, r.start, r.end);
+        mem_visit_reads(mem, ins, remove_bytes, &overwritten);
     }
+    free(read.ranges);
+    free(overwritten.ranges);
     mem_free(mem);
 
     int w = 0;

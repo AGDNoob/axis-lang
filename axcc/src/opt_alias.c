@@ -414,6 +414,51 @@ bool mem_may_read(const MemInfo *m, const IRInstr *ins, int start, int end)
     return false;
 }
 
+/* The bytes that points_into() says yes to */
+static void visit_target(const MemInfo *m, const IROper *op, MemVisitor visit, void *data)
+{
+    Ptr p = oper_ptr(m, op);
+    if (p.kind == PTR_NONE) p = whole_frame;    /* not analyzed */
+    if (p.kind == PTR_FRAME) {
+        visit(data, p.start, p.end);
+        return;
+    }
+    for (int i = 0; i < m->leaked_count; i++)
+        visit(data, m->leaked[i].start, m->leaked[i].end);
+}
+
+void mem_visit_reads(const MemInfo *m, const IRInstr *ins, MemVisitor visit, void *data)
+{
+    MemAccess a;
+    if (mem_access(ins, &a)) {
+        if (a.is_store) return;
+        if (a.base.kind != OPER_STACK) {
+            visit_target(m, &a.base, visit, data);
+        } else {
+            Ptr p = access_range(m, &a);
+            visit(data, p.start, p.end);
+        }
+    } else if (ins->op == IR_MEMCPY && ins->src1.kind == OPER_STACK) {
+        visit(data, ins->src1.stack_off, ins->src1.stack_off + (int)ins->src2.imm);
+    } else if (ins->op == IR_MEMCPY && ins->src1.kind != OPER_IMM) {
+        visit_target(m, &ins->src1, visit, data);
+    } else if (ins->op == IR_CALL || ins->op == IR_SYSCALL) {
+        /* As in call_reaches() */
+        int left = (int)(ins->op == IR_CALL ? ins->src2.imm : ins->src1.imm);
+        for (const IRInstr *arg = ins - 1; left > 0 && arg >= m->fn->instrs; arg--) {
+            if (arg->op == IR_NOP) continue;
+            if (arg->op != IR_ARG) {
+                visit(data, INT_MIN, INT_MAX);  /* cannot happen */
+                return;
+            }
+            left--;
+            if (arg->src1.kind == OPER_TEMP && arg->src1.size == 8 &&
+                oper_ptr(m, &arg->src1).kind != PTR_NONE)
+                visit_target(m, &arg->src1, visit, data);
+        }
+    }
+}
+
 bool mem_store_range(const MemInfo *m, const IRInstr *ins, int *start, int *end)
 {
     MemAccess a;
