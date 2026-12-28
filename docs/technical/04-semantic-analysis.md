@@ -36,11 +36,11 @@ Defined in `axis_common.h`:
 
 Type sizes: `bool`/`i8`/`u8` = 1 byte, `i16`/`u16` = 2, `i32`/`u32` = 4, `i64`/`u64`/`str` = 8.
 
-## Type Inference
+## Types of Expressions
 
-When a variable is declared with `var x = expr`, the analyzer infers the type from the expression:
+Variables always have a declared type. For expressions, the analyzer finds out the type and compares it with the one that is needed:
 
-- Integer literals default to `i64`
+- Integer literals are `i32`, or `i64`/`u64` if they need more room. Where another integer type is needed, a literal gets this type
 - Boolean literals → `bool`
 - String literals → `str`
 - Expressions inherit their type from operand types
@@ -55,7 +55,7 @@ Per symbol, the table tracks:
 
 - Name and type
 - Mutability
-- Stack offset (negative from RBP)
+- Stack offset (negative, from the end of the stack frame)
 - Whether it is a parameter
 
 Loop depth is tracked to validate that `stop` and `skip` only appear inside loops.
@@ -70,11 +70,11 @@ The results are the `joins` of the statement: name, type and stack slot. The IR 
 
 ## Stack Layout
 
-During analysis, each local variable is assigned a stack offset. Offsets grow downward from RBP:
+During analysis, each local variable is assigned a stack offset. Offsets grow downward from the end of the stack frame:
 
 ```text
-[rbp - 8]   ← first local
-[rbp - 16]  ← second local
+[end - 8]   ← first local
+[end - 16]  ← second local
 ...
 ```
 

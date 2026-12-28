@@ -29,7 +29,7 @@ From lowest to highest:
 | --- | --- |
 | `INT_LIT` | Integer constant |
 | `STRING_LIT` | String constant |
-| `BOOL_LIT` | `true` or `false` |
+| `BOOL_LIT` | `True` or `False` |
 | `IDENT` | Variable reference |
 | `BINARY` | Binary operation (op, left, right) |
 | `UNARY` | Unary operation (op, operand) |
@@ -48,7 +48,7 @@ From lowest to highest:
 
 | Kind | Description |
 | --- | --- |
-| `VAR_DECL` | Variable declaration (with optional type inference) |
+| `VAR_DECL` | Variable declaration (always with a type) |
 | `ASSIGN` | Variable assignment |
 | `INDEX_ASSIGN` | Array element assignment |
 | `FIELD_ASSIGN` | Field member assignment |

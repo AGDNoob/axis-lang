@@ -1,6 +1,6 @@
 // Example 15: Enums
 // Named constant groups with ordinal values.
-// Enums require compile mode.
+// They work in compile mode and in script mode.
 
 mode compile
 

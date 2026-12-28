@@ -4,10 +4,10 @@ The lexer (`lexer.c`) converts source text into a flat array of tokens. It is a 
 
 ## Token Types
 
-AXCC defines 117 token types in `axis_token.h`:
+AXCC defines 89 token types in `axis_token.h`:
 
-- **Literals**: `INT_LIT` (decimal, hex `0xFF`, binary `0b1010`), `STRING_LIT`, `BOOL` (`true`/`false`)
-- **Keywords**: 57 keywords covering control flow (`when`, `else`, `while`, `repeat`, `for`, `in`, `stop`, `skip`, `match`), types (`i8`–`i64`, `u8`–`u64`, `bool`, `str`), I/O (`write`, `writeln`, `read`, `readln`, `readchar`), functions (`func`, `give`, `update`), and declarations (`var`, `field`, `enum`, `mode`)
+- **Literals**: `INT_LIT` (decimal, hex `0xFF`, binary `0b1010`), `STRING_LIT`, `TRUE` and `FALSE` (`True`/`False`)
+- **Keywords**: 42 keywords covering control flow (`when`, `else`, `while`, `repeat`, `loop`, `for`, `in`, `stop`, `break`, `skip`, `continue`, `match`), types (`i8`–`i64`, `u8`–`u64`, `bool`, `str`), I/O (`write`, `writeln`, `input`), functions (`func`, `return`, `update`, `copy`), and declarations (`field`, `enum`, `const`, `mode`)
 - **Operators**: Arithmetic, comparison, logical (`and`, `or`, `not`), bitwise, compound assignment
 - **Structural**: `INDENT`, `DEDENT`, `NEWLINE`, `EOF`, parentheses, brackets, colons, commas
 
@@ -32,7 +32,7 @@ The lexer recognizes three integer formats:
 | Hexadecimal | `0x` | `0xFF`, `0xDEAD` |
 | Binary | `0b` | `0b1010`, `0b11111111` |
 
-Underscores are allowed in decimal literals for readability.
+Underscores are allowed in all literals for readability.
 
 ## String Literals
 

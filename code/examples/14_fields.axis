@@ -1,6 +1,6 @@
 // Example 14: Fields (Structs)
 // Custom composite data types with default values.
-// Fields require compile mode.
+// They work in compile mode and in script mode.
 
 mode compile
 
