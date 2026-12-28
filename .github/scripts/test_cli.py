@@ -652,6 +652,48 @@ def test_line_endings(f):
     f.axis("run", "main.axis").expect(0, "")
 
 
+def test_last_line(f):
+    """Nothing has to be behind the last line, no matter what is in it"""
+    for end in "", "# end", "// end", "writeln(2)", "writeln(2) # end", "    ", "    # end":
+        f.write("main.axis", "mode script\nwhen True:\n    writeln(1)\n" + end)
+        f.axis("run", "main.axis").expect(0, "1\n2\n" if "2" in end else "1\n")
+
+
+def test_encodings(f):
+    text = "mode script\nimport number.axis\nwriteln(number.number())\n"
+    f.write("main.axis", "\ufeff" + text)
+    f.write("number.axis", "\ufeff" + number_file(5))
+    for _ in range(2):
+        f.axis("run", "main.axis").expect(0, "5\n")
+    f.axis("main.axis").expect(0, "5\n")
+    f.axis("check", "main.axis").expect(0)
+    with open(f.file("main.axis"), "wb") as file:
+        file.write(text.encode("utf-16"))
+    for command in "run", "build", "check":
+        f.axis(command, "main.axis").expect(1, "", "cannot open 'main.axis': the file is saved as UTF-16")
+
+
+def test_character_that_is_not_allowed(f):
+    f.write("main.axis", 'mode script\nwriteln("äöü" + ß)\n')
+    r = f.axis("check", "main.axis").expect(1, "", "unexpected character: 'ß' (0xc3)")
+    r.expect(1, "", '\n    writeln("äöü" + ß)\n' + " " * 20 + "^\n")
+    assert r.err.count("unexpected character") == 1, r.err
+
+
+def test_mode_below_comments(f):
+    f.write("main.axis", "\n  # " + "x" * 5000 + "\n// y\n\nmode script\nwriteln(3)\n")
+    f.axis("run", "main.axis").expect(0, "3\n")
+    f.axis("main.axis").expect(0, "3\n")
+    f.write("main.axis", "mode skript\nwriteln(3)\n")
+    for command in [], ["run"], ["build"], ["check"]:
+        f.axis(*command, "main.axis").expect(1, "", "expected 'script' or 'compile' after 'mode'")
+
+
+def test_missing_file(f):
+    for command in [], ["run"], ["build"], ["check"]:
+        f.axis(*command, "main.axis").expect(1, "", "cannot open 'main.axis': No such file")
+
+
 def test_folder_with_name_of_a_file(f):
     f.write("main.axis", "mode script\nimport geometry.axis\n")
     os.mkdir(f.file("geometry.axis"))

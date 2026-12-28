@@ -674,39 +674,43 @@ static int run_script(const Options *opts)
 }
 
 /* ═════════════════════════════════════════════════════════════
- * Quick mode detection (peek at source without full parse)
- * Returns MODE_SCRIPT or MODE_COMPILE.
+ * Is this a script?  Looks for the mode line without parsing the file.
  * ═════════════════════════════════════════════════════════════ */
 
-static ProgramMode detect_mode_quick(const char *path) {
-    FILE *f = fopen(path, "r");
-    if (!f) return MODE_COMPILE; /* fallback */
-
-    char line[256];
-    while (fgets(line, sizeof(line), f)) {
-        /* Skip blank lines and comments */
-        const char *p = line;
-        while (*p == ' ' || *p == '\t') p++;
-        if (*p == '\0' || *p == '\n' || *p == '\r') continue;
-        if (*p == '/' && *(p+1) == '/') continue;
-        if (*p == '#') continue;
+static bool is_script(const char *text) {
+    const char *p = text;
+    if (strncmp(p, UTF8_BOM, 3) == 0) p += 3;
+    for (;;) {
+        p += strspn(p, " \t\r\n");
         /* Imports belong below the mode, the parser reports the mistake */
-        if (strncmp(p, "import ", 7) == 0) continue;
-
-        /* Check for mode declaration */
-        if (strncmp(p, "mode ", 5) == 0) {
-            const char *m = p + 5;
-            while (*m == ' ' || *m == '\t') m++;
-            if (strncmp(m, "script", 6) == 0) {
-                fclose(f);
-                return MODE_SCRIPT;
-            }
-        }
-        fclose(f);
-        return MODE_COMPILE;
+        if (*p == '#' || strncmp(p, "//", 2) == 0 || strncmp(p, "import ", 7) == 0)
+            p += strcspn(p, "\n");
+        else
+            break;
     }
-    fclose(f);
-    return MODE_COMPILE;
+    if (strncmp(p, "mode", 4) != 0 || (p[4] != ' ' && p[4] != '\t')) return false;
+    p += 4;
+    p += strspn(p, " \t");
+    return strncmp(p, "compile", 7) != 0;       /* "mode skript" is an error */
+}
+
+/* Returns false after an error message if the file cannot be read. */
+static bool find_mode(const char *path, ProgramMode *mode) {
+    Arena arena;
+    arena_init(&arena);
+    size_t      len;
+    const char *text = NULL, *error = NULL;
+    FILE       *f = fopen(path, "rb");
+    if (f) {
+        text = file_read(&arena, f, &len, &error);
+        fclose(f);
+    } else {
+        error = strerror(errno);
+    }
+    if (text) *mode = is_script(text) ? MODE_SCRIPT : MODE_COMPILE;
+    else      fprintf(stderr, "error: cannot open '%s': %s\n", path, error);
+    arena_free(&arena);
+    return text != NULL;
 }
 
 /* ═════════════════════════════════════════════════════════════
@@ -835,8 +839,8 @@ int main(int argc, char **argv) {
             opts.format = FMT_DEFAULT;
         }
 
-        /* Quick mode check */
-        ProgramMode mode = detect_mode_quick(opts.input_file);
+        ProgramMode mode;
+        if (!find_mode(opts.input_file, &mode)) return 1;
         if (mode == MODE_COMPILE) {
             fprintf(stderr,
                 "error: '%s' is a compile-mode file.\n\n"
@@ -868,7 +872,8 @@ int main(int argc, char **argv) {
 
     /* ── CMD_NONE: auto-detect ──────────────────────────── */
     {
-        ProgramMode mode = detect_mode_quick(opts.input_file);
+        ProgramMode mode;
+        if (!find_mode(opts.input_file, &mode)) return 1;
 
         if (mode == MODE_SCRIPT) {
             /* Format flags are not supported when running scripts */
