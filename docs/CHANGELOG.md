@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.4.0] - 2026-12-28
+
+Programs can have several files, run about three times as fast, and can be compared with GCC in a new benchmark suite. All programs should be rebuilt with this version.
 
 ### Added
 
