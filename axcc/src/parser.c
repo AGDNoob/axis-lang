@@ -37,8 +37,12 @@ static void parse_error(Parser *p, const char *fmt, ...)
     diag_reportv(DIAG_ERROR, p->file->path, p->file->text, line, col, fmt, ap);
     va_end(ap);
     p->error_count++;
+    if (p->error_count >= 20) {
+        diag_simple(DIAG_ERROR, "too many errors, aborting");
+        exit(1);
+    }
     if (p->check_mode) {
-        longjmp(p->err_jmp, 1);
+        longjmp(*p->err_jmp, 1);
     }
     exit(1);
 }
@@ -715,6 +719,60 @@ static ASTExpr *parse_expression(Parser *p)
  * Block parsing
  * ═════════════════════════════════════════════════════════════ */
 
+/* Check mode only: go on after a mistake.  start is where the statement or
+ * definition with the mistake begins.  The code in the block below it is still
+ * checked, so that all mistakes are found, and the lines after it do not get
+ * wrong messages. */
+static void skip_broken(Parser *p, int start)
+{
+    int open = 0;       /* blocks that were not finished */
+    for (int i = start; i < p->pos; i++) {
+        if (p->tokens[i].type == TOK_INDENT) open++;
+        if (p->tokens[i].type == TOK_DEDENT) open--;
+    }
+    const Token *first = &p->tokens[start], *kind = peek(p, start + 2 - p->pos);
+    bool has_code = first->type != TOK_MATCH &&
+                    !(kind && (kind->type == TOK_FIELD || kind->type == TOK_ENUM));
+
+    do {
+        while (open == 0 && !at_end(p) && !match(p, TOK_NEWLINE) &&
+               !match2(p, TOK_INDENT, TOK_DEDENT))
+            advance(p);
+        skip_newlines(p);
+        if (open == 0 && has_code && match(p, TOK_INDENT)) {
+            ASTStmt **body;
+            int       count;
+            parse_block(p, &body, &count);
+        } else if (open > 0 || match(p, TOK_INDENT)) {
+            do {
+                if (match(p, TOK_INDENT)) open++;
+                if (match(p, TOK_DEDENT)) open--;
+                advance(p);
+            } while (open > 0 && !at_end(p));
+            open = 0;
+        }
+    } while (match(p, TOK_ELSE));
+}
+
+/* A statement in a block, or NULL if it has a mistake (only in check mode) */
+static ASTStmt *parse_checked(Parser *p)
+{
+    if (!p->check_mode) return parse_statement(p);
+
+    jmp_buf  here, *outer = p->err_jmp;
+    int      start = p->pos;
+    ASTStmt *volatile stmt = NULL;
+    p->err_jmp = &here;
+    if (setjmp(here) == 0) {
+        stmt = parse_statement(p);
+        p->err_jmp = outer;
+    } else {
+        p->err_jmp = outer;
+        skip_broken(p, start);
+    }
+    return stmt;
+}
+
 static void parse_block(Parser *p, ASTStmt ***out_body, int *out_count)
 {
     expect(p, TOK_INDENT);
@@ -727,7 +785,8 @@ static void parse_block(Parser *p, ASTStmt ***out_body, int *out_count)
             advance(p);
             continue;
         }
-        ptrvec_push(&stmts, parse_statement(p), p->arena);
+        ASTStmt *stmt = parse_checked(p);
+        if (stmt) ptrvec_push(&stmts, stmt, p->arena);
     }
     expect(p, TOK_DEDENT);
     *out_body  = (ASTStmt **)stmts.items;
@@ -1736,7 +1795,9 @@ static ProgramMode parse_mode(Parser *p)
 {
     /* Whether the rest is a script or not is unknown after a mistake, but it
      * can still be checked. */
-    if (p->check_mode && setjmp(p->err_jmp)) {
+    jmp_buf here;
+    p->err_jmp = &here;
+    if (p->check_mode && setjmp(here)) {
         while (!at_end(p) && !match(p, TOK_NEWLINE))
             advance(p);
         return MODE_SCRIPT;
@@ -1774,16 +1835,19 @@ ASTProgram *parser_parse(Parser *p)
     ptrvec_init(&fields);
     ptrvec_init(&enums);
 
+    jmp_buf here;
+    p->err_jmp = &here;
+
     while (!at_end(p)) {
         if (match(p, TOK_NEWLINE)) { advance(p); continue; }
 
         /* In check mode, wrap each top-level item in setjmp so we can
            recover from parse errors and keep going.                   */
-        if (p->check_mode && setjmp(p->err_jmp)) {
-            /* Panic-mode recovery: skip tokens until top-level newline */
-            while (!at_end(p) && !match(p, TOK_NEWLINE))
-                advance(p);
-            skip_newlines(p);
+        const int start = p->pos;
+        if (p->check_mode && setjmp(here)) {
+            p->err_jmp = &here;
+            skip_broken(p, start);
+            if (p->pos == start) advance(p);
             continue;
         }
 

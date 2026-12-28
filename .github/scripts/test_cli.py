@@ -375,6 +375,52 @@ def test_check_finds_errors_of_all_files(f):
                                         "4 errors found in main.axis")
 
 
+def test_check_goes_on_after_syntax_errors(f):
+    """One message for every mistake, and none for the correct lines around it"""
+    source = """
+        V: field:
+            x: i32 = )              # wrong
+            y: i32 = 3
+
+        func a(x i32) -> i32:       # wrong
+            y: i32 = 3 +            # wrong
+            return y
+
+        func b(x: i32) -> i32:
+            match x:
+                1:
+                    x += )          # wrong
+                    x += 3
+                2 3:                # wrong
+                    x += 1
+                4:
+                    x += 1
+            when x == :             # wrong
+                x += 1
+            else:
+                x = = 6             # wrong
+            while True:
+                for i in range(0 3):  # wrong
+                    x += 1
+                x += i
+            return x
+
+        func main() -> i32:
+            return b(3)
+        """
+    f.write("main.axis", source)
+    r = f.axis("check", "main.axis").expect(1, "", "8 errors found in main.axis")
+    wrong = [n for n, line in enumerate(source.strip("\n").split("\n"), 1) if "# wrong" in line]
+    found = [int(line.rsplit(" ", 1)[1]) for line in r.err.split("\n") if line.startswith("  File ")]
+    assert found == wrong, f"expected errors in the lines {wrong}, got {found}"
+
+
+def test_check_stops_after_many_syntax_errors(f):
+    f.write("main.axis", "mode script\n" + "x: i32 = )\n" * 100)
+    r = f.axis("check", "main.axis").expect(1, "", "too many errors")
+    assert r.err.count("Error: unexpected token") == 20, r.err
+
+
 def test_check_has_no_needless_errors(f):
     """One mistake does not make correct lines look wrong"""
     f.write("main.axis", "mode script\nimport lib.axis\nwriteln(lib.sum())\n")
