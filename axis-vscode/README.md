@@ -10,7 +10,7 @@ Syntax highlighting, snippets, IntelliSense and a built-in linter for the
 
 ### Syntax Highlighting
 
-- **Keywords** — `func`, `return`, `when`, `else`, `while`, `loop`, `repeat`, `break`, `stop`, `continue`, `skip`, `match`, `for`, `in`, `syscall`
+- **Keywords** — `func`, `return`, `when`, `else`, `while`, `loop`, `repeat`, `break`, `stop`, `continue`, `skip`, `match`, `for`, `in`
 - **Labels** — `@label` on loops, plus `stop @label` / `skip @label`
 - **Type definitions** — `field`, `enum` with type name + underlying type coloring
 - **Modifiers** — `update`, `copy`, `const`, and `alias` in `y: i32 = alias x`
@@ -18,7 +18,7 @@ Syntax highlighting, snippets, IntelliSense and a built-in linter for the
 - **Names from other files** — `geometry.length2(v)`, `geometry.Vec2`, `geometry.Axis.X`
 - **Cast operator** — `as` (e.g. `x as i64`)
 - **Logical operators** — `and`, `or`, `not`
-- **Built-in types** — `i8`–`i64`, `u8`–`u64`, `bool`, `str`, `ptr`, `void`
+- **Built-in types** — `i8`–`i64`, `u8`–`u64`, `bool`, `str`, `void`
 - **Array types** — `(i32; 5)`, `(Vec2; 3)` etc.
 - **Mode declarations** — `mode script`, `mode compile`
 - **Copy expressions** — `copy.runtime`, `copy.compile`
@@ -68,7 +68,7 @@ Commands: **AXIS: Check current file**, **AXIS: Clear all diagnostics**.
 ### IntelliSense
 
 - Completion for keywords, primitive types, built-ins (`write`, `writeln`,
-  `input`, `range`, `syscall`) and block snippets.
+  `input`, `range`) and block snippets.
 - Hover documentation with code examples.
 
 ## Configuration
