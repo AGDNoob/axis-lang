@@ -1,0 +1,28 @@
+// -2147483648 is an i32, although 2147483648 is not
+// OUTPUT: -2147483648
+// OUTPUT: -2147483647
+// OUTPUT: -2147483648
+// OUTPUT: -2147483641
+// OUTPUT: -2147483648
+// OUTPUT: 2147483648
+// OUTPUT: -9223372036854775808
+// OUTPUT: -2147483643
+
+func same(n: i32) -> i32:
+    return n
+
+func main() -> i32:
+    for i in range(-2147483648, -2147483646):
+        n: i32 = i
+        writeln(n)
+    writeln(-2147483648)
+    n: i32 = 7
+    n = n + -2147483648
+    writeln(n)
+    writeln(same(-2147483648))
+    writeln(2147483648)
+    big: i64 = -9223372036854775808
+    writeln(big)
+    big = 5
+    writeln(big + -2147483648)
+    return 0

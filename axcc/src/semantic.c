@@ -535,10 +535,13 @@ static const char *analyze_unary(Semantic *s, ASTExpr *e)
     const char *ot = analyze_expr(s, e->unary.operand);
 
     if (e->unary.op == TOK_MINUS) {
-        /* -9223372036854775808: the digits alone only fit u64 */
-        if (e->unary.operand->kind == EXPR_INT_LIT &&
-            e->unary.operand->int_lit.value == INT64_MIN)
-            e->unary.operand->inferred_type = ot = "i64";
+        /* The smallest numbers: the digits alone only fit the next type */
+        if (e->unary.operand->kind == EXPR_INT_LIT) {
+            int64_t digits = e->unary.operand->int_lit.value;
+            if (digits == INT64_MIN)              ot = "i64";
+            if (digits == (int64_t)INT32_MAX + 1) ot = "i32";
+            e->unary.operand->inferred_type = ot;
+        }
         if (!is_signed_type(ot))
             sem_error(s, e->loc, "Unary minus requires signed integer, got '%s'", ot);
         e->inferred_type = ot;
