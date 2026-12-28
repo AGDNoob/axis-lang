@@ -72,7 +72,7 @@ class Expression:
     """Reads the text of one expression into tuples: (kind, parts ...)."""
 
     def __init__(self, text):
-        self.tokens = TOKEN.findall(text.replace("%%", "%"))
+        self.tokens = TOKEN.findall(text)
         self.at = 0
         self.tree = self.read()
         if self.at != len(self.tokens):

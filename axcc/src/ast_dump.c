@@ -19,7 +19,7 @@ static const char *op_str(TokenType t)
     case TOK_MINUS:     return "-";
     case TOK_STAR:      return "*";
     case TOK_SLASH:     return "/";
-    case TOK_PERCENT:   return "%%";
+    case TOK_PERCENT:   return "%";
     case TOK_AMP:       return "&";
     case TOK_PIPE:      return "|";
     case TOK_CARET:     return "^";
@@ -39,7 +39,7 @@ static const char *op_str(TokenType t)
     case TOK_MINUS_ASSIGN:   return "-=";
     case TOK_STAR_ASSIGN:    return "*=";
     case TOK_SLASH_ASSIGN:   return "/=";
-    case TOK_PERCENT_ASSIGN: return "%%=";
+    case TOK_PERCENT_ASSIGN: return "%=";
     case TOK_AMP_ASSIGN:     return "&=";
     case TOK_PIPE_ASSIGN:    return "|=";
     case TOK_CARET_ASSIGN:   return "^=";

@@ -93,6 +93,7 @@ The levels are for compile mode. Scripts are always optimized in the same way, w
 | Flag | Description |
 | ---- | ----------- |
 | `--dump-tokens` | Print the token stream after lexing. |
+| `--dump-ast` | Print the syntax tree after parsing. |
 | `--dump-ir` | Print the IR after optimization. |
 | `--dump-x64` | Print x86-64 code generation info. |
 | `-v`, `--verbose` | Verbose output — prints stage-by-stage progress and statistics. |
