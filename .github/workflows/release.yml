@@ -28,7 +28,9 @@ jobs:
         run: make -j$(nproc)
 
       - name: Run tests
-        run: python3 .github/scripts/run_tests.py
+        run: |
+          python3 .github/scripts/run_tests.py
+          python3 .github/scripts/test_cli.py
 
       - name: Stage artifact
         run: |
@@ -64,7 +66,9 @@ jobs:
 
       - name: Run tests
         shell: cmd
-        run: python .github\scripts\run_tests.py
+        run: |
+          python .github\scripts\run_tests.py || exit 1
+          python .github\scripts\test_cli.py
 
       - name: Stage artifact
         shell: pwsh
