@@ -1884,8 +1884,7 @@ static void analyze_stmt(Semantic *s, ASTStmt *st)
         analyze_expr(s, st->expr_stmt.expr);
         break;
     case STMT_SYSCALL:
-        for (int i = 0; i < st->syscall.arg_count; i++)
-            analyze_expr(s, st->syscall.args[i]);
+        sem_error(s, st->loc, "'syscall' is not supported yet");
         break;
 
     case STMT_BREAK:

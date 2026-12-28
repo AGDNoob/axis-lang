@@ -1,0 +1,7 @@
+// The program was built, but it crashed at this line
+// ERROR: 'syscall' is not supported yet
+// ERROR AT: t818_syscall.axis:6
+
+func main() -> i32:
+    syscall(60, 0)
+    return 0
