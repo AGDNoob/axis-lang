@@ -233,7 +233,7 @@ A file in UTF-16 still does not work, but now the message says why.
 | Missing file | `axis file.axis` asked for the name of the output file before it said that the file does not exist |
 | `update p as type` | The variable of the caller got a wrong value if `p` was an `update` parameter |
 | `-2147483648` | Was an `i64`, although it fits into an `i32` |
-| `axis check` | Crashed after the error message for a wrong `mode` line. Accepted an array literal alone in a line |
+| `axis check` | Crashed after the error message for a wrong `mode` line. Accepted an array literal alone in a line. If the declaration of a variable was wrong, every line of a script that used it was reported too |
 | `--dump-ast` | Printed `%%` instead of `%` |
 
 ---
