@@ -262,7 +262,23 @@ static Symbol *lookup_var(Semantic *s, const char *name, SrcLoc loc)
 {
     Symbol *sym = scope_lookup(s->current_scope, name);
     if (!sym) sem_error(s, loc, "Undefined variable: %s", name);
+    if (sym->has_error) longjmp(s->err_jmp, 1);
     return sym;
+}
+
+/* A script goes on after a wrong declaration. The lines that use the variable
+ * are skipped without a message, there is nothing wrong with them. */
+static void define_wrong_variable(Semantic *s, const ASTStmt *stmt)
+{
+    if (stmt->kind != STMT_VAR_DECL ||
+        scope_lookup(s->global_scope, stmt->var_decl.name)) return;
+    Symbol *sym = ARENA_NEW(s->arena, Symbol);
+    sym->name      = stmt->var_decl.name;
+    sym->type_name = "i32";
+    sym->def_loc   = stmt->loc;
+    sym->used      = true;
+    sym->has_error = true;
+    scope_define(s, sym, stmt->loc);
 }
 
 static FuncSig *lookup_func(Semantic *s, const char *name, SrcLoc loc)
@@ -1820,9 +1836,7 @@ static void check_block_dead_code(Semantic *s, ASTStmt **stmts, int count)
 static void analyze_update_cast(Semantic *s, ASTStmt *st)
 {
     const char *name = st->update_cast.var_name;
-    Symbol *sym = scope_lookup(s->current_scope, name);
-    if (!sym)
-        sem_error(s, st->loc, "undefined variable '%s'", name);
+    Symbol *sym = lookup_var(s, name, st->loc);
 
     if (!sym->is_mutable)
         sem_error(s, st->loc,
@@ -2212,6 +2226,7 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
         for (volatile int i = 0; i < prog->stmt_count; i++) {
             if (s->check_mode && setjmp(s->err_jmp)) {
                 reset_context(s);
+                define_wrong_variable(s, prog->statements[i]);
                 continue;
             }
             analyze_stmt(s, prog->statements[i]);

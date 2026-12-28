@@ -35,6 +35,7 @@ struct Symbol {
     SrcLoc        def_loc;        /* location of definition */
     SrcLoc        cast_loc;       /* 'update name as type' that gave it its type */
     bool          loop_type;      /* a loop has given it a larger type */
+    bool          has_error;      /* its declaration was wrong, this is already reported */
     Symbol       *next;           /* linked list within scope      */
 };
 

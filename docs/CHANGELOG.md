@@ -72,6 +72,7 @@ Programs can have several files, run about three times as fast, and can be compa
 - A comment in the last line without a line break was an error
 - Files that start with a byte order mark (BOM), as some Windows editors write it, were rejected. For UTF-16 there is an error message that says so
 - The mode of a file was not found if long comments stood above it
+- `axis check` reported `Undefined variable` for every use of a variable in a script if only its declaration was wrong
 - `-2147483648` was an `i64`, although it fits into an `i32`
 - `--dump-ast` printed `%%` instead of `%`
 

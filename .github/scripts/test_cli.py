@@ -481,6 +481,11 @@ def test_check_has_no_needless_errors(f):
     f.write("lib.axis", "export func sum() -> i32:\n    return 1\n")
     f.write("main.axis", "import lib.axis\nmode script\nwriteln(lib.sum())\nwriteln(2)\n")
     f.axis("check", "main.axis").expect(1, "", "'mode' has to be the first line", "1 error found")
+    for wrong in ('x: i32 = "five"', "x: Point = 5", "const x: i32", "x: (i32; 9000000)"):
+        f.write("main.axis", f"mode script\n{wrong}\nwriteln(x)\nx = 3\nwhen True:\n"
+                             "    update x as i64\n    writeln(x_input_failed())\nwriteln(y)\n")
+        r = f.axis("check", "main.axis", "--all").expect(1, "", "line 2", "Undefined variable: y")
+        assert r.err.count("Error:") == 2 and "Warning" not in r.err, r.err
 
 
 def test_check_import_lines(f):
