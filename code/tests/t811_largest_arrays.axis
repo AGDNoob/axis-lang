@@ -1,0 +1,19 @@
+// Nearly all of the stack in one function
+// OUTPUT: 1999999
+// OUTPUT: 7
+// OUTPUT: 1999999000000
+
+func main() -> i32:
+    values: (i32; 2000000)
+    rest: (i64; 2)
+    rest[1] = 7
+    for i in range(0, 2000000):
+        values[i] = i
+    writeln(values[1999999])
+    writeln(rest[1])
+    sum: i64 = 0
+    for i in range(0, 2000000):
+        value: i64 = copy values[i] as i64
+        sum += value
+    writeln(sum)
+    return 0

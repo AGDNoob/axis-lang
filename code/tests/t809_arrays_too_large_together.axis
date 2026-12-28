@@ -1,0 +1,10 @@
+// Every array has enough space, but not both of them
+// ERROR: no space left for 'second', a program only has 8 MB for all its variables
+// ERROR AT: t809_arrays_too_large_together.axis:7
+
+func main() -> i32:
+    first: (i32; 1200000)
+    second: (i32; 1200000)
+    first[0] = 1
+    second[0] = 2
+    return first[0] + second[0]

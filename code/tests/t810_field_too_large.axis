@@ -1,0 +1,14 @@
+// The size of a field does not fit into 32 bits
+// ERROR: 'rows' is too large, a program only has 8 MB for all its variables
+// ERROR AT: t810_field_too_large.axis:11
+
+Row: field:
+    cells: (i64; 1000000)
+    name: str = "row"
+
+Table: field:
+    columns: i32 = 3
+    rows: (Row; 600)
+
+func main() -> i32:
+    return 0

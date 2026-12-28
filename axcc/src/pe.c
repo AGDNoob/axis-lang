@@ -1135,7 +1135,7 @@ int pe_write(PECtx *ctx, const X64Ctx *x64)
     opt.DllCharacteristics          = 0x8160;  /* NX_COMPAT|DYNAMIC_BASE|HIGH_ENTROPY_VA|TERMINAL_SERVER_AWARE */
     /* Committed as a whole: functions do not probe the guard page when they set
      * up a frame larger than a page.  8 MiB is also the default on Linux. */
-    opt.SizeOfStackReserve          = 0x800000;
+    opt.SizeOfStackReserve          = STACK_RESERVE;
     opt.SizeOfStackCommit           = 0x800000;
     opt.SizeOfHeapReserve           = 0x100000;
     opt.SizeOfHeapCommit            = 0x1000;

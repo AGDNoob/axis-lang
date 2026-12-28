@@ -72,13 +72,20 @@ bool type_is_unsigned(const TypeEnv *env, const char *name)
     return i >= 0 && builtin_types[i].is_unsigned;
 }
 
+/* Keep a size small enough that adding some of them fits into an int */
+static int limit_size(int64_t size)
+{
+    return (int)AXIS_MIN(size, 2 * STACK_RESERVE);
+}
+
 int type_size_of(const TypeEnv *env, const char *name)
 {
     ASTFieldDef *fd = type_find_field(env, name);
     if (fd) {
         int total = 0;
         for (int i = 0; i < fd->member_count; i++)
-            total += type_node_size(env, fd->members[i].type_node);
+            total = limit_size((int64_t)total +
+                               type_node_size(env, fd->members[i].type_node));
         return total;
     }
     int i = builtin_index(type_resolve(env, name));
@@ -89,8 +96,8 @@ int type_node_size(const TypeEnv *env, const ASTTypeNode *node)
 {
     if (!node) return 8;
     if (node->kind == TYPE_NODE_ARRAY)
-        return type_node_size(env, node->array.elem) *
-               (node->array.size > 0 ? node->array.size : 1);
+        return limit_size((int64_t)type_node_size(env, node->array.elem) *
+                          (node->array.size > 0 ? node->array.size : 1));
     return type_size_of(env, node->simple.name);
 }
 

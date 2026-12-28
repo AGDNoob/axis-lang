@@ -1,0 +1,8 @@
+// The size of an array is not cut off to 32 bits
+// ERROR: 'values' is too large, a program only has 8 MB for all its variables
+// ERROR AT: t808_array_too_large.axis:6
+
+func main() -> i32:
+    values: (i32; 4294967297)
+    values[0] = 1
+    return values[0]

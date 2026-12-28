@@ -302,9 +302,10 @@ static ASTTypeNode *parse_array_type(Parser *p)
         advance(p);
         if (!match(p, TOK_INT_LIT))
             parse_error(p, "expected array size");
-        size = (int)cur(p)->int_val;
-        if (size <= 0)
+        uint64_t count = (uint64_t)cur(p)->int_val;
+        if (count == 0)
             parse_error(p, "array size must be positive");
+        size = (int)AXIS_MIN(count, INT_MAX);   /* too large anyway */
         advance(p);
     }
     expect(p, close);

@@ -34,6 +34,10 @@
 #define AXIS_MAX(a, b)    ((a) > (b) ? (a) : (b))
 #define AXIS_MIN(a, b)    ((a) < (b) ? (a) : (b))
 
+/* Stack of a program for all its variables.  This is what the PE writer asks
+ * for on Windows, and the default of Linux. */
+#define STACK_RESERVE 0x800000
+
 /* Byte order mark, can be at the start of a text file */
 #define UTF8_BOM "\xEF\xBB\xBF"
 

@@ -31,7 +31,11 @@ bool type_is_builtin(const char *name);      /* integers, bool, str         */
 /* true for u8..u64, bool and enums with an unsigned underlying type */
 bool type_is_unsigned(const TypeEnv *env, const char *name);
 
-/* Size in bytes of a scalar, enum or field type */
+/* A bit of the stack is needed for other things */
+#define MAX_VARIABLES (STACK_RESERVE - 0x10000)
+
+/* Size in bytes of a scalar, enum or field type.  Types that are too large for
+ * any program can have a smaller size here, but one above MAX_VARIABLES. */
 int  type_size_of(const TypeEnv *env, const char *name);
 
 /* Size in bytes of any type node, including arrays */

@@ -233,6 +233,23 @@ static void check_type_node(Semantic *s, const ASTTypeNode *node, SrcLoc loc)
         sem_error(s, loc, "Unknown type: %s", t);
 }
 
+static void check_type_size(Semantic *s, const ASTTypeNode *node,
+                            const char *name, SrcLoc loc)
+{
+    if (type_node_size(&s->types, node) > MAX_VARIABLES)
+        sem_error(s, loc, "'%s' is too large, a program only has 8 MB for all "
+                          "its variables", name);
+}
+
+/* Called after size bytes were reserved for a variable */
+static void check_stack_size(Semantic *s, int size, const char *name, SrcLoc loc)
+{
+    if (s->stack_offset <= MAX_VARIABLES) return;
+    s->stack_offset -= size;
+    sem_error(s, loc, "no space left for '%s', a program only has 8 MB for all "
+                      "its variables", name);
+}
+
 static FuncSig *find_func_sig(Semantic *s, const char *name)
 {
     for (FuncSig *f = s->func_sigs; f; f = f->next)
@@ -273,8 +290,11 @@ static Symbol *define_symbol(Semantic *s, const char *name,
     }
 
     int offset = 0;
-    if (!is_param)
-        offset = alloc_slot(s, get_type_size(s, type_name));
+    if (!is_param) {
+        int size = get_type_size(s, type_name);
+        offset = alloc_slot(s, size);
+        check_stack_size(s, size, name, loc);
+    }
 
     Symbol *sym = ARENA_NEW(s->arena, Symbol);
     sym->name        = name;
@@ -299,6 +319,7 @@ static Symbol *define_array_symbol(Semantic *s, const char *name,
 {
     s->stack_offset = align_up(s->stack_offset, 8);
     s->stack_offset += total_size;
+    check_stack_size(s, total_size, name, loc);
 
     Symbol *sym = ARENA_NEW(s->arena, Symbol);
     sym->name        = name;
@@ -921,6 +942,7 @@ static void analyze_array_vardecl(Semantic *s, ASTStmt *vd)
     }
 
     int total = type_node_size(&s->types, arr);
+    check_type_size(s, arr, vd->var_decl.name, vd->loc);
     Symbol *sym = define_array_symbol(s, vd->var_decl.name, arr,
                                       !vd->var_decl.is_const,
                                       total, vd->loc);
@@ -1899,6 +1921,7 @@ static void analyze_function(Semantic *s, ASTFunction *func)
         const char *ptype = type_name_of_node(p->type_node);
 
         check_type_node(s, p->type_node, p->loc);
+        check_type_size(s, p->type_node, p->name, p->loc);
         int offset = alloc_slot(s, p->type_node->kind == TYPE_NODE_ARRAY ||
                                    find_field_def(s, ptype)
                                    ? type_param_slot_size(&s->types, p->type_node)
@@ -2077,6 +2100,7 @@ static void collect_definitions(Semantic *s, ASTProgram *prog)
         check_field_cycle(s, fd, 0, fd);
         for (int m = 0; m < fd->member_count; m++) {
             ASTFieldMember *mem = &fd->members[m];
+            check_type_size(s, mem->type_node, mem->name, mem->loc);
             if (!mem->default_value) continue;
             char what[160];
             snprintf(what, sizeof(what), "Default of '%s.%s'",
