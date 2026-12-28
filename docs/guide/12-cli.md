@@ -211,7 +211,7 @@ The path is only used for the messages and to find the imported files. The file 
 | Flag | Description |
 | ---- | ----------- |
 | `-h`, `--help` | Show usage help and exit. |
-| `--version`, `-V` | Print version (`axis 1.3.1`) and exit. |
+| `--version`, `-V` | Print version (`axis 1.4.0`) and exit. |
 
 ## Next
 

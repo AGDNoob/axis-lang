@@ -266,8 +266,8 @@ static void ensure_cache_dir(const char *input_path) {
 /* ═════════════════════════════════════════════════════════════
  * Build cache path for a given input file
  *
- * e.g. "examples/hello.axis" → "examples/__axcache__/hello-1.3.1.exe",
- * and next to it "hello-1.3.1.exe.sources", see write_source_list().
+ * e.g. "examples/hello.axis" → "examples/__axcache__/hello-1.4.0.exe",
+ * and next to it "hello-1.4.0.exe.sources", see write_source_list().
  *
  * The version is part of the name, so that a new compiler does not run
  * programs that an old one has built.
