@@ -27,14 +27,13 @@ export const AXIS_SYMBOLS: SymbolDoc[] = [
     {
         name: 'input',
         kind: 'function',
-        signature: 'func input(prompt: str) -> str',
+        signature: 'func input(prompt: str = "") -> type of the variable',
         summary:
-            'Read one line from standard input after printing `prompt`. The ' +
-            'result is a `str` which can be cast with `as` to numeric types. ' +
-            'When a cast fails, the paired `<var>_input_failed()` helper ' +
-            'returns `True` on the next call.',
+            'Read one line from standard input, after printing the optional ' +
+            '`prompt`. The type of the variable decides what is read. If the ' +
+            'line is not a valid value, `<var>_input_failed()` returns `True`.',
         example:
-            'age: i32 = input("Age: ") as i32\n' +
+            'age: i32 = input("Age: ")\n' +
             'when age_input_failed():\n' +
             '    writeln("Please enter a valid integer.")',
         snippet: 'input(${1:"prompt: "})',
@@ -42,22 +41,12 @@ export const AXIS_SYMBOLS: SymbolDoc[] = [
     {
         name: 'range',
         kind: 'function',
-        signature: 'func range(start: i64, end: i64) -> range',
+        signature: 'range(start, end, step = 1)',
         summary:
-            'Half-open integer range [start, end) for use with `for ... in`. ' +
-            'Values yielded match the declared loop variable type.',
+            'Integers from `start` up to, but not including `end`, for use ' +
+            'with `for ... in`.',
         example: 'for i in range(0, 10):\n    writeln(i)',
         snippet: 'range(${1:0}, ${2:10})',
-    },
-    {
-        name: 'syscall',
-        kind: 'function',
-        signature: 'syscall(num: i64, ...args) -> i64',
-        summary:
-            'Invoke a raw OS system call. Number and argument conventions ' +
-            'match the host kernel ABI (Linux: rax/rdi/rsi/rdx/r10/r8/r9).',
-        example: 'syscall(1, 1, buf, len)  // write(stdout, buf, len)',
-        snippet: 'syscall(${1:num}, ${0})',
     },
     {
         name: 'i8',
@@ -118,13 +107,7 @@ export const AXIS_SYMBOLS: SymbolDoc[] = [
         name: 'str',
         kind: 'type',
         signature: 'type str',
-        summary: 'UTF-8 string. Immutable and length-prefixed.',
-    },
-    {
-        name: 'ptr',
-        kind: 'type',
-        signature: 'type ptr',
-        summary: 'Opaque pointer. Used for syscall arguments and FFI.',
+        summary: 'Text in UTF-8. A string itself never changes.',
     },
     {
         name: 'void',
@@ -145,7 +128,7 @@ export const KEYWORD_DOCS: Record<string, string> = {
     else: 'Else branch of a `when` chain.',
     while: 'Loop while a condition is true.',
     loop: 'Infinite loop. Exit with `stop` / `break`.',
-    repeat: 'Repeat block. Typically paired with an exit condition.',
+    repeat: 'Infinite loop. Exit with `stop` / `break`.',
     for: 'Iteration loop. Usually combined with `in range(a, b)`.',
     in: 'Iterator-source clause for `for`.',
     match: 'Pattern match over a value. Each arm is `<pattern>:` followed ' +
@@ -176,12 +159,13 @@ export const KEYWORD_DOCS: Record<string, string> = {
     export: 'Let other files import this function, field or enum. Everything else is ' +
         'private to its file.\n\n' +
         '```axis\nexport func area(w: i32, h: i32) -> i32:\n    return w * h\n```',
-    as: 'Type cast expression. `x as i64` converts `x` to an `i64`.\n\n' +
+    as: 'Converts an integer to another integer type, only in a declaration.\n\n' +
+        '```axis\nbig: i64 = copy small as i64\n```\n\n' +
         'In an `import` line: another name for the file or the imported name.',
     and: 'Short-circuiting logical AND.',
     or: 'Short-circuiting logical OR.',
     not: 'Logical NOT.',
-    syscall: 'Raw system call. Kernel-ABI specific.',
+    syscall: 'Reserved word, not supported yet.',
     True: 'Boolean literal `True`.',
     False: 'Boolean literal `False`.',
     script: 'Script execution mode. See `mode`.',

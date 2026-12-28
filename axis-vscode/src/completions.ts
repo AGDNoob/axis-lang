@@ -38,7 +38,6 @@ const KEYWORDS: CompletionSpec[] = [
     { label: 'and', kind: vscode.CompletionItemKind.Operator, detail: 'logical AND' },
     { label: 'or', kind: vscode.CompletionItemKind.Operator, detail: 'logical OR' },
     { label: 'not', kind: vscode.CompletionItemKind.Operator, detail: 'logical NOT' },
-    { label: 'syscall', kind: vscode.CompletionItemKind.Keyword, detail: 'raw system call' },
     { label: 'True', kind: vscode.CompletionItemKind.Value, detail: 'boolean true' },
     { label: 'False', kind: vscode.CompletionItemKind.Value, detail: 'boolean false' },
     { label: 'script', kind: vscode.CompletionItemKind.Value, detail: 'mode: script' },
@@ -54,7 +53,7 @@ const FILE_ENDING: CompletionSpec = {
 };
 
 const TYPES: CompletionSpec[] = (
-    ['i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'bool', 'str', 'ptr', 'void']
+    ['i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'bool', 'str', 'void']
 ).map(t => ({
     label: t,
     kind: vscode.CompletionItemKind.TypeParameter,
