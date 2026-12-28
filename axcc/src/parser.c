@@ -1526,7 +1526,7 @@ static ASTEnumDef parse_enum_def(Parser *p)
     expect(p, TOK_INDENT);
     PtrVec variants;
     ptrvec_init(&variants);
-    int next_val = 0;
+    uint64_t next_val = 0;
     while (!match(p, TOK_DEDENT)) {
         if (at_end(p))
             parse_error(p, "unexpected EOF in enum definition");
@@ -1542,9 +1542,7 @@ static ASTEnumDef parse_enum_def(Parser *p)
             advance(p);
             if (!match(p, TOK_INT_LIT))
                 parse_error(p, "expected integer literal for enum variant value");
-            if (cur(p)->int_val > INT_MAX || cur(p)->int_val < INT_MIN)
-                parse_error(p, "enum variant value out of range");
-            v->value     = (int)cur(p)->int_val;
+            v->value     = (uint64_t)cur(p)->int_val;
             v->has_value = true;
             next_val = v->value + 1;
             advance(p);
@@ -1559,8 +1557,8 @@ static ASTEnumDef parse_enum_def(Parser *p)
             if (strcmp(prev->name, v->name) == 0)
                 parse_error(p, "duplicate enum variant name '%s'", v->name);
             if (prev->value == v->value)
-                parse_error(p, "duplicate enum variant value %d (in '%s' and '%s')",
-                            v->value, prev->name, v->name);
+                parse_error(p, "duplicate enum variant value %llu (in '%s' and '%s')",
+                            (unsigned long long)v->value, prev->name, v->name);
         }
 
         skip_newlines(p);

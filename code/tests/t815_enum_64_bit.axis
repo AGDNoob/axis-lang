@@ -1,0 +1,38 @@
+// Values above 32 bits
+// OUTPUT: 5000000000
+// OUTPUT: 5000000001
+// OUTPUT: 18446744073709551615
+// OUTPUT: 200
+// OUTPUT: big
+// OUTPUT: 5000000000
+
+Id: enum i64:
+    First = 5000000000
+    Second
+    Largest = 9223372036854775807
+
+Mask: enum u64:
+    None
+    All = 0xFFFFFFFFFFFFFFFF
+
+Small: enum u8:
+    High = 200
+
+func main() -> i32:
+    id: Id = Id.First
+    writeln(id)
+    id = Id.Second
+    writeln(id)
+    writeln(Mask.All)
+    writeln(Small.High)
+    id = Id.Largest
+    match id:
+        Id.First:
+            writeln("first")
+        Id.Second:
+            writeln("second")
+        Id.Largest:
+            writeln("big")
+    start: Id
+    writeln(start)
+    return 0

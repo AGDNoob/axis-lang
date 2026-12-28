@@ -350,17 +350,21 @@ static bool is_int_literal(const ASTExpr *e)
 }
 
 /* Can the type hold the value of the literal (see is_int_literal)? */
+static bool number_fits(Semantic *s, uint64_t number, const char *type)
+{
+    int bits = get_type_size(s, type) * 8 - is_signed_type(type);
+    return bits == 64 || number >> bits == 0;
+}
+
 static bool literal_fits(Semantic *s, const ASTExpr *e, const char *type)
 {
     bool     negative = e->kind == EXPR_UNARY;
     uint64_t digits   = (uint64_t)(negative ? e->unary.operand : e)->int_lit.value;
-    int      bits     = get_type_size(s, type) * 8;
 
     if (negative)
         return digits == 0 ||
-               (is_signed_type(type) && digits <= (uint64_t)1 << (bits - 1));
-    if (is_signed_type(type)) bits--;
-    return bits == 64 || digits >> bits == 0;
+               (is_signed_type(type) && number_fits(s, digits - 1, type));
+    return number_fits(s, digits, type);
 }
 
 static const char *coerce_literal(Semantic *s, ASTExpr *expr,
@@ -2097,6 +2101,13 @@ static void collect_definitions(Semantic *s, ASTProgram *prog)
                       "Enum '%s' needs an integer type, got '%s'",
                       prog->enum_defs[i].name,
                       prog->enum_defs[i].underlying_type);
+        for (int v = 0; v < prog->enum_defs[i].variant_count; v++) {
+            const ASTEnumVariant *variant = &prog->enum_defs[i].variants[v];
+            if (!number_fits(s, variant->value, prog->enum_defs[i].underlying_type))
+                sem_error(s, variant->loc, "Value of '%s.%s' does not fit into '%s'",
+                          prog->enum_defs[i].name, variant->name,
+                          prog->enum_defs[i].underlying_type);
+        }
     }
 
     /* Member types and defaults may refer to any field or enum */

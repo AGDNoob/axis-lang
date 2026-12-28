@@ -1,0 +1,10 @@
+// The value was cut off to 8 bits
+// ERROR: Value of 'Level.High' does not fit into 'i8'
+// ERROR AT: t816_enum_value_too_large.axis:7
+
+Level: enum i8:
+    Low
+    High = 200
+
+func main() -> i32:
+    return 0

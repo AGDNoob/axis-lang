@@ -365,7 +365,7 @@ typedef struct {
 
 typedef struct {
     const char *name;
-    int         value;
+    uint64_t    value;
     bool        has_value;      /* false → auto-assigned */
     SrcLoc      loc;
 } ASTEnumVariant;

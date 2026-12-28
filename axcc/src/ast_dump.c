@@ -409,7 +409,7 @@ static void dump_enum_def(FILE *out, const ASTEnumDef *ed)
         indent(out, 2);
         fprintf(out, "%s", v->name);
         if (v->has_value)
-            fprintf(out, " = %d", v->value);
+            fprintf(out, " = %llu", (unsigned long long)v->value);
         fprintf(out, "\n");
     }
 }

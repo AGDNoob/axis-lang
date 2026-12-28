@@ -730,7 +730,8 @@ static void gen_default(IRGen *g, Place dst, ASTTypeNode *type, SrcLoc loc)
              0, loc);
     } else {
         ASTEnumDef *ed = type_find_enum(&g->types, type->simple.name);
-        v = gen_const(g, ed && ed->variant_count > 0 ? ed->variants[0].value : 0,
+        v = gen_const(g, ed && ed->variant_count > 0 ?
+                         (int64_t)ed->variants[0].value : 0,
                       size, is_unsigned(g, type->simple.name), loc);
     }
     store_scalar(g, dst, v, size, loc);
@@ -965,10 +966,10 @@ static IROper gen_enum_access(IRGen *g, ASTExpr *e)
     ASTEnumDef *ed = type_find_enum(&g->types, e->enum_access.enum_name);
     if (!ed) ir_error(g, e->loc, "Unknown enum: %s", e->enum_access.enum_name);
 
-    int val = 0;
+    int64_t val = 0;
     for (int i = 0; i < ed->variant_count; i++)
         if (strcmp(ed->variants[i].name, e->enum_access.variant) == 0)
-            val = ed->variants[i].value;
+            val = (int64_t)ed->variants[i].value;
 
     return gen_const(g, val, type_size_of(&g->types, ed->name),
                      is_unsigned(g, ed->name), e->loc);
