@@ -142,7 +142,8 @@ static void print_source_line(FILE *f, const char *line_start)
 
 /*
  * Print the caret line: spaces up to col, then ^ in the severity color.
- * col is 1-based; we need to account for tabs in the source line.
+ * col is 1-based and counts bytes; we need to account for tabs and for
+ * characters of several bytes in the source line.
  */
 static void print_caret(FILE *f, const char *line_start, int col,
                          DiagSeverity sev)
@@ -152,6 +153,7 @@ static void print_caret(FILE *f, const char *line_start, int col,
     if (line_start) {
         const char *p = line_start;
         for (int i = 1; i < col && *p && *p != '\n'; i++, p++) {
+            if (((unsigned char)*p & 0xC0) == 0x80) continue;
             display_col += (*p == '\t') ? 4 : 1;
         }
     } else {

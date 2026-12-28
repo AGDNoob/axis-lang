@@ -38,6 +38,9 @@ char *file_read(Arena *arena, FILE *f, size_t *len, const char **error)
         *error = strerror(errno);
     else if (used > AXIS_MAX_FILE_SIZE)
         *error = "the file is larger than 64 MB";
+    else if (used >= 2 && (memcmp(buf, "\xFF\xFE", 2) == 0 ||
+                           memcmp(buf, "\xFE\xFF", 2) == 0))
+        *error = "the file is saved as UTF-16, only UTF-8 works";
     else {
         text = arena_strndup(arena, buf, used);
         *len = used;

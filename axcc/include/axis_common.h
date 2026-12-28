@@ -34,6 +34,9 @@
 #define AXIS_MAX(a, b)    ((a) > (b) ? (a) : (b))
 #define AXIS_MIN(a, b)    ((a) < (b) ? (a) : (b))
 
+/* Byte order mark, can be at the start of a text file */
+#define UTF8_BOM "\xEF\xBB\xBF"
+
 /* ── Fatal error ──────────────────────────────────────────── */
 AXIS_PRINTF_FMT
 static inline _Noreturn void axis_fatal(const char *fmt, ...)

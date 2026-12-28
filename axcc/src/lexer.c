@@ -210,7 +210,8 @@ void lexer_init(Lexer *lex, const char *src, size_t len,
     lex->src      = src;
     lex->src_len  = len;
     lex->filename = filename;
-    lex->pos      = 0;
+    /* Some Windows editors start UTF-8 files with a byte order mark */
+    lex->pos      = len >= 3 && memcmp(src, UTF8_BOM, 3) == 0 ? 3 : 0;
     lex->line     = 1;
     lex->col      = 1;
     lex->indent_stack[0] = 0;
@@ -258,7 +259,7 @@ static bool handle_indent(Lexer *lex, Token *out)
 
     /* blank / comment-only line → ignore indentation */
     char c = cur(lex);
-    if (c == '\n' || c == '\r' || c == '\0')     return false;
+    if (lex->pos >= lex->src_len || c == '\n' || c == '\r') return false;
     if (c == '/' && peek(lex,1) == '/') { skip_comment(lex); return false; }
     if (c == '#')                       { skip_comment(lex); return false; }
 
@@ -443,6 +444,15 @@ static Token read_ident(Lexer *lex)
     return tok;
 }
 
+/* Bytes of the current character, more than one outside of ASCII */
+static int char_len(const Lexer *lex)
+{
+    int len = 1;
+    if ((unsigned char)cur(lex) >= 0xC0)
+        while (len < 4 && ((unsigned char)peek(lex, len) & 0xC0) == 0x80) len++;
+    return len;
+}
+
 static const char *line_start(const Lexer *lex)
 {
     size_t start = lex->pos;
@@ -464,6 +474,8 @@ Token lexer_next(Lexer *lex)
             Token t;
             if (handle_indent(lex, &t))
                 return t;
+            /* The last line only had a comment or spaces */
+            if (lex->pos >= lex->src_len) break;
         }
 
         char c = cur(lex);
@@ -623,9 +635,10 @@ Token lexer_next(Lexer *lex)
             adv(lex);
             return mktok(TOK_SLASH, sl, sc, sp, 1);
         }
-        lex_error(lex, lex->line, lex->col, "unexpected character: '%c' (0x%02x)",
-                  c, (unsigned char)c);
-        adv(lex);  /* skip bad character */
+        int len = char_len(lex);
+        lex_error(lex, lex->line, lex->col, "unexpected character: '%.*s' (0x%02x)",
+                  len, sp, (unsigned char)c);
+        for (int i = 0; i < len; i++) adv(lex);
         continue;
     }
 
