@@ -4,13 +4,14 @@ The semantic analyzer (`semantic.c`) performs type checking, scope analysis, and
 
 ## Passes
 
-The analyzer runs five passes over the AST:
+The analyzer runs six passes over the AST:
 
 1. **Pass 0a — Collect field definitions**: Registers all `field` (struct) types in the symbol table so they can be referenced before their definition.
 2. **Pass 0b — Collect enum definitions**: Registers all `enum` types, assigns auto-incremented values to variants.
 3. **Pass 1 — Collect function signatures**: Records every function's name, parameter types, and return type. This allows functions to call each other regardless of definition order.
-4. **Pass 2 — Analyze function bodies**: Full type checking for statements and expressions inside functions.
-5. **Pass 3 — Analyze top-level statements** (script mode only): Type checks the top-level code outside of functions.
+4. **Pass 1b — Analyze default values**: Type checks the default values of field members. They can call functions, so the signatures have to be known.
+5. **Pass 2 — Analyze function bodies**: Full type checking for statements and expressions inside functions.
+6. **Pass 3 — Analyze top-level statements** (script mode only): Type checks the top-level code outside of functions.
 
 ![Semantic analysis passes — Registration → Analysis](img/semantic-passes.svg)
 

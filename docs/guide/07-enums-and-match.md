@@ -45,7 +45,7 @@ BigId: enum i64:
     Second
 ```
 
-Supported types: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`.
+Supported types: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`. A value that does not fit into the type is an error.
 
 ### Enums in Other Files
 

@@ -19,7 +19,7 @@ pos.y = 200
 writeln(pos.x)    # 100
 ```
 
-Fields are zero-initialized by default (using the default values from the definition).
+Fields are zero-initialized by default (using the default values from the definition). A default value can also call a function: `id: i32 = next_id()`.
 
 ## Nested Fields
 
@@ -101,6 +101,19 @@ writeln(myPos.y)    # 20
 ```
 
 Without `update`, the parameter is read-only and the compiler reports an error.
+
+## Constructors
+
+The name of a field, called like a function, creates a value. The values fill the members in order, the other members get their default:
+
+```axis
+start: Vec2 = Vec2(10, 20)
+start = Vec2(30)
+writeln(start.x)    # 30
+writeln(start.y)    # 0
+```
+
+It works wherever a value of this field is allowed, such as in an assignment, as an argument or inside another constructor.
 
 ## Copying Fields
 

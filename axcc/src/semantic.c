@@ -4,6 +4,7 @@
  * Pass 0a: Collect field definitions
  * Pass 0b: Collect enum definitions
  * Pass 1 : Collect function signatures
+ * Pass 1b: Analyse default values of members
  * Pass 2 : Analyse function bodies
  * Pass 3 : Analyse top-level statements
  *
@@ -2118,33 +2119,14 @@ static void collect_definitions(Semantic *s, ASTProgram *prog)
             check_type_node(s, fd->members[m].type_node, fd->members[m].loc);
     }
     for (int i = 0; i < prog->field_count; i++) {
-        ASTFieldDef *fd = &prog->field_defs[i];
-        s->file = fd->file;
-        check_field_cycle(s, fd, 0, fd);
-        for (int m = 0; m < fd->member_count; m++) {
-            ASTFieldMember *mem = &fd->members[m];
-            check_type_size(s, mem->type_node, mem->name, mem->loc);
-            if (!mem->default_value) continue;
-            char what[160];
-            snprintf(what, sizeof(what), "Default of '%s.%s'",
-                     fd->name, mem->name);
-            analyze_init(s, mem->default_value, mem->type_node, what, mem->loc);
-        }
+        s->file = prog->field_defs[i].file;
+        check_field_cycle(s, &prog->field_defs[i], 0, &prog->field_defs[i]);
     }
 }
 
-int semantic_analyze(Semantic *s, ASTProgram *prog)
+/* Pass 1 – function signatures */
+static void collect_functions(Semantic *s, ASTProgram *prog)
 {
-    s->global_scope  = new_scope(s, NULL);
-    s->current_scope = s->global_scope;
-
-    /* Errors in the definitions leave nothing sensible to check further */
-    if (s->check_mode && setjmp(s->err_jmp))
-        return s->error_count;
-
-    collect_definitions(s, prog);
-
-    /* Pass 1 – collect function signatures */
     for (int i = 0; i < prog->func_count; i++) {
         ASTFunction *fn = &prog->functions[i];
         s->file = fn->file;
@@ -2177,6 +2159,38 @@ int semantic_analyze(Semantic *s, ASTProgram *prog)
         fs->next       = s->func_sigs;
         s->func_sigs   = fs;
     }
+}
+
+/* Pass 1b – default values of members, they can call functions */
+static void analyze_member_defaults(Semantic *s, ASTProgram *prog)
+{
+    for (int i = 0; i < prog->field_count; i++) {
+        ASTFieldDef *fd = &prog->field_defs[i];
+        s->file = fd->file;
+        for (int m = 0; m < fd->member_count; m++) {
+            ASTFieldMember *mem = &fd->members[m];
+            check_type_size(s, mem->type_node, mem->name, mem->loc);
+            if (!mem->default_value) continue;
+            char what[160];
+            snprintf(what, sizeof(what), "Default of '%s.%s'",
+                     fd->name, mem->name);
+            analyze_init(s, mem->default_value, mem->type_node, what, mem->loc);
+        }
+    }
+}
+
+int semantic_analyze(Semantic *s, ASTProgram *prog)
+{
+    s->global_scope  = new_scope(s, NULL);
+    s->current_scope = s->global_scope;
+
+    /* Errors in the definitions leave nothing sensible to check further */
+    if (s->check_mode && setjmp(s->err_jmp))
+        return s->error_count;
+
+    collect_definitions(s, prog);
+    collect_functions(s, prog);
+    analyze_member_defaults(s, prog);
 
     /* Pass 2 – analyse function bodies */
     for (volatile int i = 0; i < prog->func_count; i++) {
