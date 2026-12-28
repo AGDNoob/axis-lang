@@ -27,6 +27,8 @@ typedef struct {
     bool        seen_code;      /* something else than imports was parsed */
     ASTImport **imports;        /* all that were parsed so far */
     int         import_count;
+    int         nesting;        /* parentheses etc. that are open now */
+    int         else_whens;     /* the same for 'else when' */
 
     /* Check mode: collect errors and recover instead of aborting */
     bool        check_mode;

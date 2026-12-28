@@ -200,6 +200,20 @@ static void reject_ending(Parser *p, const char *file)
     parse_error(p, ENDING_IN_CODE, right, ".", name);
 }
 
+/* The parser and the passes after it are recursive.  With these limits, 6 MB of
+ * stack are enough (Linux has 8, for Windows see the Makefile). */
+#define MAX_NESTING 1000        /* (((x))) or f(f(f(x))) */
+#define MAX_DEPTH   5000        /* x + x + x, or 'else when' in a row */
+
+/* e is made of part, and maybe of others */
+static void add_part(Parser *p, ASTExpr *e, const ASTExpr *part)
+{
+    e->depth = AXIS_MAX(e->depth, part->depth + 1);
+    if (e->depth > MAX_DEPTH)
+        parse_error(p, "the expression is too long, split it into several "
+                       "parts (the limit is %d operators in a row)", MAX_DEPTH);
+}
+
 static void skip_newlines(Parser *p)
 {
     while (match(p, TOK_NEWLINE))
@@ -279,7 +293,10 @@ static ASTTypeNode *parse_array_type(Parser *p)
     TokenType close = (open == TOK_LPAREN) ? TOK_RPAREN : TOK_RBRACKET;
     advance(p);
 
+    if (++p->nesting > MAX_NESTING)
+        parse_error(p, "too many arrays in each other (the limit is %d)", MAX_NESTING);
     ASTTypeNode *elem = parse_type_node(p);
+    p->nesting--;
     int size = 0;
     if (match(p, TOK_SEMICOLON)) {
         advance(p);
@@ -361,6 +378,7 @@ static ASTExpr *parse_call(Parser *p, const char *file, const char *name,
     e->call.file      = file;
     e->call.args      = (ASTExpr **)args.items;
     e->call.arg_count = args.count;
+    for (int i = 0; i < args.count; i++) add_part(p, e, e->call.args[i]);
     if (args.count > 0)
         e->call.update_flags = arena_alloc(p->arena,
                                            (size_t)args.count * sizeof(bool));
@@ -452,6 +470,7 @@ static ASTExpr *parse_primary(Parser *p)
             e->loc  = l;
             e->copy_cast.expr        = operand;
             e->copy_cast.target_type = target;
+            add_part(p, e, operand);
             return e;
         }
 
@@ -460,6 +479,7 @@ static ASTExpr *parse_primary(Parser *p)
         e->loc  = l;
         e->copy.expr         = operand;
         e->copy.compile_time = compile_time;
+        add_part(p, e, operand);
         return e;
     }
 
@@ -482,6 +502,8 @@ static ASTExpr *parse_primary(Parser *p)
         e->loc  = l;
         e->array_lit.elements = (ASTExpr **)elems.items;
         e->array_lit.count    = elems.count;
+        for (int i = 0; i < elems.count; i++)
+            add_part(p, e, e->array_lit.elements[i]);
         return e;
     }
 
@@ -498,6 +520,7 @@ static ASTExpr *parse_primary(Parser *p)
         e->kind = EXPR_INPUT;
         e->loc  = l;
         e->input.prompt = prompt;
+        if (prompt) add_part(p, e, prompt);
         return e;
     }
 
@@ -575,6 +598,8 @@ static ASTExpr *parse_postfix(Parser *p)
             n->loc  = e->loc;
             n->index.array = e;
             n->index.index = idx;
+            add_part(p, n, e);
+            add_part(p, n, idx);
             e = n;
         } else { /* TOK_DOT */
             Token *t = peek(p, 4);      /* file.axis.name( or :: */
@@ -601,6 +626,7 @@ static ASTExpr *parse_postfix(Parser *p)
             n->loc  = e->loc;
             n->field_access.object = e;
             n->field_access.member = member;
+            add_part(p, n, e);
             e = n;
         }
     }
@@ -608,44 +634,25 @@ static ASTExpr *parse_postfix(Parser *p)
 }
 
 /* ---- unary ---- */
-static ASTExpr *parse_unary(Parser *p);
-
 static ASTExpr *parse_unary(Parser *p)
 {
-    if (match(p, TOK_MINUS)) {
-        SrcLoc l = loc(p);
-        advance(p);
-        ASTExpr *operand = parse_unary(p);
-        ASTExpr *e = NEW_EXPR(p);
+    if (++p->nesting > MAX_NESTING)
+        parse_error(p, "the expression is nested too deeply, split it into "
+                       "several parts (the limit is %d)", MAX_NESTING);
+    ASTExpr *e;
+    if (match(p, TOK_MINUS) || match2(p, TOK_BANG, TOK_NOT)) {
+        e = NEW_EXPR(p);
         e->kind = EXPR_UNARY;
-        e->loc  = l;
-        e->unary.op      = TOK_MINUS;
-        e->unary.operand = operand;
-        return e;
-    }
-    if (match(p, TOK_BANG)) {
-        SrcLoc l = loc(p);
+        e->loc  = loc(p);
+        e->unary.op = cur(p)->type;
         advance(p);
-        ASTExpr *operand = parse_unary(p);
-        ASTExpr *e = NEW_EXPR(p);
-        e->kind = EXPR_UNARY;
-        e->loc  = l;
-        e->unary.op      = TOK_BANG;
-        e->unary.operand = operand;
-        return e;
+        e->unary.operand = parse_unary(p);
+        add_part(p, e, e->unary.operand);
+    } else {
+        e = parse_postfix(p);
     }
-    if (match(p, TOK_NOT)) {
-        SrcLoc l = loc(p);
-        advance(p);
-        ASTExpr *operand = parse_unary(p);
-        ASTExpr *e = NEW_EXPR(p);
-        e->kind = EXPR_UNARY;
-        e->loc  = l;
-        e->unary.op      = TOK_NOT;
-        e->unary.operand = operand;
-        return e;
-    }
-    return parse_postfix(p);
+    p->nesting--;
+    return e;
 }
 
 /* ---- binary precedence levels ---- */
@@ -670,6 +677,8 @@ static ASTExpr *name(Parser *p)                                           \
                 n->binary.left  = e;                                      \
                 n->binary.op    = op;                                     \
                 n->binary.right = right;                                  \
+                add_part(p, n, e);                                        \
+                add_part(p, n, right);                                    \
                 e = n;                                                    \
                 found = true;                                             \
                 break;                                                    \
@@ -760,7 +769,8 @@ static ASTStmt *parse_checked(Parser *p)
     if (!p->check_mode) return parse_statement(p);
 
     jmp_buf  here, *outer = p->err_jmp;
-    int      start = p->pos;
+    const int start = p->pos;
+    const int nesting = p->nesting, else_whens = p->else_whens;
     ASTStmt *volatile stmt = NULL;
     p->err_jmp = &here;
     if (setjmp(here) == 0) {
@@ -768,6 +778,8 @@ static ASTStmt *parse_checked(Parser *p)
         p->err_jmp = outer;
     } else {
         p->err_jmp = outer;
+        p->nesting    = nesting;
+        p->else_whens = else_whens;
         skip_broken(p, start);
     }
     return stmt;
@@ -863,7 +875,11 @@ static ASTStmt *parse_if(Parser *p)
         advance(p);
         if (match(p, TOK_WHEN)) {
             /* else when → chained if */
+            if (++p->else_whens > MAX_DEPTH)
+                parse_error(p, "too many 'else when' in a row, use 'match' "
+                               "(the limit is %d)", MAX_DEPTH);
             ASTStmt *chained = parse_if(p);
+            p->else_whens--;
             else_body  = (ASTStmt **)arena_alloc(p->arena, sizeof(ASTStmt *));
             else_body[0] = chained;
             else_count = 1;
@@ -1846,6 +1862,7 @@ ASTProgram *parser_parse(Parser *p)
         const int start = p->pos;
         if (p->check_mode && setjmp(here)) {
             p->err_jmp = &here;
+            p->nesting = p->else_whens = 0;
             skip_broken(p, start);
             if (p->pos == start) advance(p);
             continue;

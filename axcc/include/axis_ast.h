@@ -74,6 +74,7 @@ struct ASTExpr {
     SrcLoc      loc;
     const char *inferred_type;  /* filled by semantic pass (e.g. "i32") */
     ASTTypeNode *type_node;     /* full type when inferred_type is "array" */
+    int         depth;          /* levels of expressions below this one */
     union {
         /* EXPR_INT_LIT */
         struct { int64_t value; }                               int_lit;

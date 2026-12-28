@@ -8,9 +8,10 @@
 CC       ?= gcc
 CFLAGS   := -std=c11 -Wall -Wextra -Wpedantic -O2 -Iinclude
 LDFLAGS  :=
-# Windows: link kernel32 for console I/O in generated PE
 ifeq ($(OS),Windows_NT)
     EXE := axis.exe
+    # 16 MB of stack for long expressions, see MAX_DEPTH in parser.c
+    LDFLAGS += -Wl,--stack,16777216
 else
     EXE := axis
 endif

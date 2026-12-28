@@ -771,6 +771,32 @@ def test_many_files(f):
     f.build_and_run("main.axis", level="-O0").expect(0, f"{total}\n{total}\n")
 
 
+def test_long_expressions(f):
+    """They work up to a limit, and are an error above it"""
+    def program(value):
+        return f"func f(x: i32) -> i32:\n    return {value}\n\nfunc main() -> i32:\n    return f(1)\n"
+
+    def else_when(n):
+        return program("0\n    ".join(["1\n    when x == 0:\n        return "]
+                       + [f"else when x == {i}:\n        return " for i in range(2, n + 2)]) + "0\n    return 7")
+
+    for name, limit, result, message, make in (
+            ("sum", 5000, 5001 % 256, "the expression is too long", lambda n: program("+".join(["x"] * (n + 1)))),
+            ("parentheses", 999, 1, "nested too deeply", lambda n: program("(" * n + "x" + ")" * n)),
+            ("minus", 999, 255, "nested too deeply", lambda n: program("-" * n + "x")),
+            ("calls", 999, 1, "nested too deeply", lambda n: program("f(" * n + "x" + ")" * n)),
+            ("else_when", 5000, 1, "too many 'else when'", else_when)):
+        f.write(f"{name}.axis", make(limit))
+        f.axis("check", f"{name}.axis").expect(0)
+        if name != "calls":         # f() never ends
+            r = f.build_and_run(f"{name}.axis")
+            assert r.code & 255 == result, f"{name}: {r.code}"
+        for count in limit + 1, 100000:
+            f.write(f"{name}.axis", make(count))
+            for command in "check", "build":
+                f.axis(command, f"{name}.axis").expect(1, "", message, "the limit is")
+
+
 def test_long_names(f):
     file, name = "f" * 90, "n" * 300
     f.write(f"{file}.axis", f"export {name}: field:\n    {name}: i32 = 6\n"
