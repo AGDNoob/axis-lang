@@ -1,4 +1,4 @@
-# AXIS v1.4.0 — Multiple Files and Performance
+# AXIS v1.4.0 — The Multi-File Update
 
 **Philosophy:** "Think in values, compile to metal"
 
@@ -6,9 +6,15 @@
 
 ## 💭 Developer Note
 
-Until now, an AXIS program was one file. That is fine for small things, but at some point you want to use the same function twice without copying it. v1.4.0 adds `import` and `export`: a program can have as many files as you like, and the compiler still builds one binary from them, without a linker, a build system or a project file.
+It is finally here: an AXIS program can have more than one file.
 
-The second half of this release is speed. v1.3.1 threw out many optimizer passes because they changed what programs calculate. That made AXIS correct, but not fast. The optimizer, the register allocator and the code generator have been written again since then, this time with a check for every assumption. On average, programs run 3.1 times as fast as with v1.3.1, and their machine code is 61 % smaller.
+I have been announcing this since around v1.1.0. For v1.3.0 it was even on the plan as one of the big features, and then it did not make it. So until today, the only way to use a function in two programs was to copy it. If you have been waiting for this: thank you for your patience.
+
+The wait was good for something. The old plan was a simple include, which throws the names of all files into one pot. What you get now is better: every file decides with `export` what others can see, and everything else stays private. You see in the code where a name comes from, two files can use the same name for different things, and files can even import each other. You still start only one file, and you still get one binary. No linker, no build system, no project file.
+
+There is a [tutorial](docs/guide/14-tutorial-multiple-files.md) that takes you from one file to a program with several files and folders, step by step.
+
+The second big part of this release is speed. v1.3.1 threw out many optimizer passes because they changed what programs calculate. That made AXIS correct, but not fast. The optimizer, the register allocator and the code generator have been written again since then, this time with a check for every assumption. On average, programs run 3.1 times as fast as with v1.3.1, and their machine code is 61 % smaller.
 
 I also wanted to know where AXIS really stands, so there is a new benchmark suite with 32 programs that compares AXIS with GCC in a fair way. AXIS is 12 % behind `gcc -O2` on Linux and 7 % on Windows. Some programs are far behind, because AXIS has no vector instructions yet. The [benchmarks](docs/Benchmarks.md) show those too.
 
@@ -20,9 +26,9 @@ And there are bug fixes. More than 50,000 random programs were built at all leve
 
 ## 🚀 What's New
 
-### Programs With Several Files
+### Multiple Files, Finally
 
-With `export`, a file says what other files can use. With `import`, another file uses it.
+Write `export` in front of what other files can use, and `import` where you need it.
 
 `geometry.axis`:
 
@@ -49,7 +55,9 @@ v: geometry.Vec2 = geometry.Vec2(3, 4)
 writeln(geometry.length2(v))    // 25
 ```
 
-You start `axis main.axis`, and the compiler finds the other files on its own.
+That is all. You start `axis main.axis` as always, and the compiler finds the other files on its own.
+
+#### Five Ways to Import
 
 | Import | Use |
 | ------ | --- |
@@ -59,12 +67,14 @@ You start `axis main.axis`, and the compiler finds the other files on its own.
 | `import length2 as squared from geometry.axis` | `squared(v)` |
 | `import ../common/text.axis` | `text.headline()` |
 
-- Functions, fields and enums can be exported. Everything without `export` is private to its file. Two files can both have a private function `square`.
-- A path starts at the folder of the file with the `import` line. It does not matter where you run `axis`.
-- Files can import each other. Every file is loaded only once.
-- It works in both modes. Imported files do not need a `mode` line.
-- `import`, `export` and `from` are only keywords where they make sense. Variables with these names keep working.
-- The optimizer sees the whole program. A small function from another file is inlined like one from the same file.
+#### What You Can Rely On
+
+- **Private by default.** Functions, fields and enums can be exported. Everything without `export` belongs to its file, so two files can both have a private function `square`.
+- **Paths that always work.** A path starts at the folder of the file with the `import` line. It does not matter where you run `axis`.
+- **Every file is loaded once.** Files can import each other, and a field is the same type everywhere.
+- **Both modes.** Scripts and standalone binaries can import the same files. Imported files do not need a `mode` line.
+- **No cost.** The optimizer sees the whole program. A small function from another file is inlined like one from the same file.
+- **Old programs keep working.** `import`, `export` and `from` are only keywords where they make sense. Variables with these names are still allowed.
 
 If something is wrong, the message says what to write instead:
 
@@ -75,7 +85,11 @@ If something is wrong, the message says what to write instead:
   Error: write 'import geometry.axis', with the ending of the file
 ```
 
-The new chapter [Multiple Files](docs/guide/13-imports.md) explains all rules, and [`31_multiple_files`](code/examples/31_multiple_files/) is an example.
+#### Where to Start
+
+- [Tutorial: A Program With Several Files](docs/guide/14-tutorial-multiple-files.md) — build one yourself, step by step
+- [Multiple Files](docs/guide/13-imports.md) — all rules, and what the error messages mean
+- [`31_multiple_files`](code/examples/31_multiple_files/) — a finished example
 
 ### A New Optimizer
 
@@ -291,7 +305,9 @@ Some optimizer passes that the new ones make unnecessary: load-store elimination
 
 ## 📚 Updated Documentation
 
+- **`docs/guide/14-tutorial-multiple-files.md`** — New: a tutorial for programs with several files
 - **`docs/guide/13-imports.md`** — New chapter: Multiple Files
+- **`docs/guide/`** — Everything that is new is marked with "New in v1.4.0", and [Getting Started](docs/guide/01-getting-started.md#new-in-v140) has a list of it
 - **`docs/guide/06-fields.md`** — New section: constructors
 - **`docs/guide/08-operators.md`** — Overflow, division by zero, and types after an `update ... as` in a branch
 - **`docs/guide/10-script-mode.md`** — How scripts are optimized, and what the cache compares
@@ -318,9 +334,9 @@ If you use `-O1`, `-O2` or `-Os` in a build script, have a look at the [levels](
 
 ## 🎉 Summary
 
-AXIS v1.4.0 is for programs that got too large for one file, or too slow:
+AXIS v1.4.0 brings what was announced long ago, and a lot of speed on top:
 
-- **`import` and `export`** split a program into files, without any setup.
+- **Multiple files, finally.** `import` and `export` split a program into files, without any setup.
 - **3.1 times as fast** as v1.3.1 on average, with 61 % less machine code.
 - **Close to GCC**: 12 % behind `gcc -O2` on Linux and 7 % on Windows, with a compiler that needs a few milliseconds.
 - **Scripts are optimized**, and still start at once.
