@@ -811,8 +811,7 @@ def test_many_files(f):
             + "    writeln(n)\n"
             + f"    writeln(link0.sum({count}))\n    return 0\n")
     total = sum(range(count))
-    # -O0, because the optimizer needs very long for such a circle of functions
-    f.build_and_run("main.axis", level="-O0").expect(0, f"{total}\n{total}\n")
+    f.build_and_run("main.axis").expect(0, f"{total}\n{total}\n")
 
 
 def test_names_in_other_languages(f):
