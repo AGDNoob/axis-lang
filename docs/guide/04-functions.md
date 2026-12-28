@@ -81,7 +81,9 @@ Other functions work the same in both modes.
 
 ## Functions in Other Files
 
-With `export` in front of `func`, other files can import a function. See [Multiple Files](13-imports.md).
+> **New in v1.4.0**
+
+With `export` in front of `func`, other files can import a function. See [Multiple Files](13-imports.md), or follow the [tutorial](14-tutorial-multiple-files.md).
 
 ## Next
 

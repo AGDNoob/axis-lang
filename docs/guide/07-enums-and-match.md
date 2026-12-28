@@ -47,7 +47,11 @@ BigId: enum i64:
 
 Supported types: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`. A value that does not fit into the type is an error.
 
+> **New in v1.4.0:** enums with `i64` or `u64` can have values above 32 bits.
+
 ### Enums in Other Files
+
+> **New in v1.4.0**
 
 With `export` in front, an enum can be used in other files: `export Color: enum:`. See [Multiple Files](13-imports.md).
 

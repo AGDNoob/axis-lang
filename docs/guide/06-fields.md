@@ -19,7 +19,9 @@ pos.y = 200
 writeln(pos.x)    # 100
 ```
 
-Fields are zero-initialized by default (using the default values from the definition). A default value can also call a function: `id: i32 = next_id()`.
+Fields are zero-initialized by default (using the default values from the definition).
+
+> **New in v1.4.0:** a default value can also call a function: `id: i32 = next_id()`.
 
 ## Nested Fields
 
@@ -115,6 +117,8 @@ writeln(start.y)    # 0
 
 It works wherever a value of this field is allowed, such as in an assignment, as an argument or inside another constructor.
 
+> **New in v1.4.0:** constructors work in every expression. Before, they were only allowed in declarations, as arguments and inside other constructors.
+
 ## Copying Fields
 
 Use `copy` for explicit deep copies:
@@ -146,6 +150,8 @@ item.id = 8        # ERROR
 `const` in front of the type makes all members constant: `const Item: field:`.
 
 ## Fields in Other Files
+
+> **New in v1.4.0**
 
 With `export` in front, a field can be used in other files: `export Vec2: field:`. See [Multiple Files](13-imports.md).
 

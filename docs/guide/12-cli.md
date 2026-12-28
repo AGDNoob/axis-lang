@@ -36,6 +36,8 @@ Validate a source file **without** generating code or running it. The compiler r
 axis check program.axis --all
 ```
 
+> **New in v1.4.0**
+
 Imported files are checked too. You can also check a file that is only imported: if it exports something, it does not need a `main()` function. See [Multiple Files](13-imports.md#checking).
 
 See [Check Flags](#check-flags) below for the available warning flags.
@@ -81,6 +83,8 @@ axis program.axis -o out # compile → builds it
 | `-Os` | Optimize for size. |
 
 ![Optimization levels](img/cli-opt-levels.svg)
+
+> **Changed in v1.4.0:** every level does something different. In v1.3.1, `-O1`, `-O2` and `-Os` were the same.
 
 A program does the same at every level, only faster or slower. The step from `-O0` to `-O1` is the largest, `-O3` helps mostly programs that work on arrays ([Benchmarks](../Benchmarks.md)).
 
@@ -186,6 +190,8 @@ axis check broken.axis
 This makes `axis check` useful in CI pipelines and editors.
 
 ### Text From Standard Input
+
+> **New in v1.4.0**
 
 With `--stdin`, the text of the file comes from standard input. This is meant for editors, which can check a file before it is saved:
 

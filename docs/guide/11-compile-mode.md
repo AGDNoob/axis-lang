@@ -61,7 +61,7 @@ func main() -> i32:
     return 0
 ```
 
-Functions can also be in other files, see [Multiple Files](13-imports.md). Only the file you build needs a `main()` function.
+> **New in v1.4.0:** functions can also be in other files, see [Multiple Files](13-imports.md). Only the file you build needs a `main()` function.
 
 ## Binary Size
 

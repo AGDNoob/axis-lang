@@ -34,6 +34,8 @@ On subsequent runs:
 2. If nothing has changed, it runs the cached binary directly
 3. If something has changed, it recompiles and updates the cache
 
+> **Changed in v1.4.0:** the cache compares contents. Before, it compared the time of the last change.
+
 ## Structure
 
 Script mode programs have top-level statements. No `main()` function needed:
@@ -57,6 +59,8 @@ Functions can be defined anywhere and called from top-level code. They can also 
 ## Performance
 
 A script becomes native code, like a program in compile mode. The first run includes the compilation: a few milliseconds for a usual script, about a tenth of a second for one with 10,000 lines on Windows and half of that on Linux. After that, the script starts from the cache, until you change it.
+
+> **New in v1.4.0:** scripts are optimized.
 
 Scripts are optimized in a way that takes no noticeable time: every function on its own. The `-O` flags have no effect. Compile mode looks at the whole program, for example it puts small functions into the place where they are called. So a program that calculates a lot is still faster there. A script with more than about 6,000 lines is not optimized at all, so that it starts at once.
 

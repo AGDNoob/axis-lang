@@ -127,6 +127,8 @@ update y as i8               # narrows y in place — truncated; compiler warns
 
 Widening (`copy ... as`) sign-extends signed types and zero-extends unsigned types. Narrowing (`update ... as`) truncates the value and emits a compiler warning.
 
+> **Changed in v1.4.0:** casts in branches and loops keep the value of the variable, as described here. Before, it was lost if the branch did not run.
+
 `update x as type` changes the type of `x` for all code below it. If the cast is in a branch, nobody knows before the program runs if it happens. So below the branch, `x` has the larger one of the two types, and keeps its value in both cases:
 
 ```axis
