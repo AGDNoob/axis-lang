@@ -224,7 +224,7 @@ needed more than 20 seconds or 3 GB of memory:
 | 5 huge functions | 20,228 | 6.71 | **0.20** |
 | 5,000 loops in one function | 20,006 | too much memory | **0.28** |
 | A `match` with 10,000 cases | 20,011 | too much memory | **1.18** |
-| 400 arrays with 500 numbers each | 2,205 | 4.99 | **3.50** |
+| 400 arrays with 500 numbers each | 2,205 | 4.99 | **0.51** |
 
 ### Binary Size
 
@@ -233,11 +233,11 @@ Linux and Windows:
 
 | Level | AXCC | GCC, Linux | GCC, Windows |
 | --- | ---: | ---: | ---: |
-| `-O0` | 19,146 | 17,900 | 20,080 |
-| `-O1` | 10,771 | 11,367 | 13,072 |
-| `-O2` | 12,767 | 13,643 | 15,744 |
-| `-O3` | 18,357 | 21,249 | 22,848 |
-| `-Os` | 10,766 | 8,167 | 8,800 |
+| `-O0` | 19,624 | 17,900 | 20,080 |
+| `-O1` | 10,791 | 11,367 | 13,072 |
+| `-O2` | 12,787 | 13,643 | 15,744 |
+| `-O3` | 18,377 | 21,249 | 22,848 |
+| `-Os` | 10,786 | 8,167 | 8,800 |
 
 | Finished file, average | AXCC | GCC |
 | --- | ---: | ---: |

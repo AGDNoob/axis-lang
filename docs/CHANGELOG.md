@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `axis check` checks all imported files too, and shows the file name for every error. A file that is only imported can be checked without a `main()` function
 - `axis check --unused` warns about unused imports
 - `axis check --stdin path/file.axis` reads the text of the file from standard input, for editors with unsaved text
+- Constructors work in all expressions: `p = Vec2(1, 2)`, `line.to = Vec2(3, 4)`, `Vec2(1, 2).x`. Before, only declarations, arguments and other constructors could have them
+- The default value of a member can call a function: `id: i32 = next_id()`
+- Enums with `i64` or `u64` can have values above 32 bits
 - New guide chapter: Multiple Files
 - New example: `31_multiple_files/`
 - New optimizer passes ([list](technical/08-optimizations.md)):
@@ -37,8 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New register allocator and code generator: values stay in registers across calls, there is no frame pointer, and functions only save the registers that they use
 - The optimization levels are different things now: `-O1` keeps the program small, `-O2` (default) is made for speed, `-O3` can make the program much larger, `-Os` makes it as small as possible
 - Scripts are optimized too, as far as it takes no noticeable time: every function on its own, and nothing in scripts with more than about 6,000 lines. The `-O` flags still have no effect on them
-- The compiler is faster and needs less memory: 18 test programs with about 20,000 lines take 0.1 to 3.5 seconds at `-O2`, most of them less than 0.6. Version 1.3.1 could not build 11 of them, because it needed more than 20 seconds or 3 GB of memory
+- The compiler is faster and needs less memory: 18 test programs with about 20,000 lines take 0.1 to 1.2 seconds at `-O2`, most of them less than 0.3. Version 1.3.1 could not build 11 of them, because it needed more than 20 seconds or 3 GB of memory
 - The script cache compares the contents of the script and of all files it imports. Before, it compared the time of the last change
+- A syntax error gives one message, not one for every line below it. After 20 of them, the compiler stops
+- `axis file.axis` says so if the file does not exist. Before, it asked for the name of an output file first
+- The smallest number divided by -1 is the smallest number again, as for all other calculations that are too large. Before, the program crashed
+- These mistakes are compile errors now, before they built a program that crashed or calculated with wrong values:
+  - Arrays and variables that need more than the 8 MB of a program. The size of an array was cut off to 32 bits
+  - Enum values that do not fit into the type of the enum
+  - `syscall`, which is not supported yet
+  - An array literal alone in a line. Only `axis check` accepted it
 - `update x as type` between types like `i32` and `u32`, where none can hold all values of the other, is a compile error in a branch or loop if `x` is declared outside of it. `y: u32 = copy x as u32` works everywhere
 
 ### Removed
@@ -52,6 +63,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update p as type` for an `update` parameter: the variable of the caller got a wrong value
 - Programs with long chains of functions that call each other, about 1,000 of them, made the compiler slow and could use up all memory
 - `axis check` crashed after the error message for a wrong `mode` line, for example `mode skript`
+- The compiler crashed with very long or deeply nested expressions. They work up to 5,000 operators in a row and 1,000 levels of parentheses, and are an error above
+- Programs with large arrays full of numbers, or with many thousand texts, took very long to compile
+- A script could not start on Windows if it was changed while it was still running, and sometimes if it was started several times at once
+- Files and folders with names in other languages could not be opened on Windows
+- A comment in the last line without a line break was an error
+- Files that start with a byte order mark (BOM), as some Windows editors write it, were rejected. For UTF-16 there is an error message that says so
+- The mode of a file was not found if long comments stood above it
+- `-2147483648` was an `i64`, although it fits into an `i32`
+- `--dump-ast` printed `%%` instead of `%`
 
 ---
 
