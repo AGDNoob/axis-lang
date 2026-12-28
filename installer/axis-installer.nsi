@@ -105,7 +105,7 @@ Section "AXIS Compiler" SecMain
     FileWrite $0 "echo   analysis, x86-64 code generation, PE/ELF emission -- is 100%%$\r$\n"
     FileWrite $0 "echo   handwritten by a single person.$\r$\n"
     FileWrite $0 "echo.$\r$\n"
-    FileWrite $0 "echo   While AXCC has been extensively tested (470 test cases covering$\r$\n"
+    FileWrite $0 "echo   While AXCC has been extensively tested (707 test cases covering$\r$\n"
     FileWrite $0 "echo   all language features), you may still encounter bugs.$\r$\n"
     FileWrite $0 "echo.$\r$\n"
     FileWrite $0 "echo   If you find a bug, please open an issue on GitHub:$\r$\n"

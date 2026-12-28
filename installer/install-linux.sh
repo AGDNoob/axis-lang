@@ -211,7 +211,7 @@ show_success() {
     echo "  analysis, x86-64 code generation, PE/ELF emission -- is 100%"
     echo "  handwritten by a single person."
     echo ""
-    echo "  While AXCC has been extensively tested (470 test cases covering"
+    echo "  While AXCC has been extensively tested (707 test cases covering"
     echo "  all language features), you may still encounter bugs."
     echo ""
     echo -e "  If you find a bug, please open an issue on GitHub:"
