@@ -19,6 +19,11 @@ char *file_read(Arena *arena, FILE *f, size_t *len, const char **error);
 /* Standard input without any conversion of line breaks */
 FILE  *file_stdin(void);
 
+/* Let a Windows console show UTF-8 until the program ends or calls the other
+ * function, which it does before it starts a script. */
+void console_begin_utf8(void);
+void console_end_utf8(void);
+
 /* Rename a file, and replace the one that has the new name already.  Fails on
  * Windows if that one is a running program. */
 bool file_replace(const char *old_path, const char *new_path);

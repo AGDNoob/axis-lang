@@ -12,6 +12,8 @@ ifeq ($(OS),Windows_NT)
     EXE := axis.exe
     # 16 MB of stack for long expressions, see MAX_DEPTH in parser.c
     LDFLAGS += -Wl,--stack,16777216
+    WINDRES ?= windres
+    RESOURCE := build/resource.o
 else
     EXE := axis
 endif
@@ -28,7 +30,7 @@ DEPS := $(OBJS:.o=.d)
 
 all: $(EXE)
 
-$(EXE): $(OBJS)
+$(EXE): $(OBJS) $(RESOURCE)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 ifeq ($(OS),Windows_NT)
 	@echo @"%%~dp0axis.exe" %%* > $(subst axis.exe,ax.bat,$@)
@@ -38,6 +40,9 @@ endif
 
 $(OBJDIR)/%.o: $(SRCDIR)/%.c | $(OBJDIR)
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+$(OBJDIR)/resource.o: $(SRCDIR)/axis.rc $(SRCDIR)/axis.manifest | $(OBJDIR)
+	$(WINDRES) -I $(SRCDIR) $< $@
 
 # Rebuild an object file when a header it includes has changed
 -include $(DEPS)

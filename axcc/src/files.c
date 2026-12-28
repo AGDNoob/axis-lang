@@ -57,6 +57,28 @@ FILE *file_stdin(void)
     return stdin;
 }
 
+#ifdef _WIN32
+static UINT g_console_code_page = 0;    /* the one from before */
+#endif
+
+void console_begin_utf8(void)
+{
+#ifdef _WIN32
+    if (!_isatty(_fileno(stderr))) return;
+    g_console_code_page = GetConsoleOutputCP();
+    SetConsoleOutputCP(CP_UTF8);
+    atexit(console_end_utf8);
+#endif
+}
+
+void console_end_utf8(void)
+{
+#ifdef _WIN32
+    if (g_console_code_page) SetConsoleOutputCP(g_console_code_page);
+    g_console_code_page = 0;
+#endif
+}
+
 bool file_replace(const char *old_path, const char *new_path)
 {
 #ifdef _WIN32

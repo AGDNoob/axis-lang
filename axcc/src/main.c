@@ -414,6 +414,8 @@ static bool cache_is_fresh(const char *input_path, const char *exe_path,
  * ═════════════════════════════════════════════════════════════ */
 
 static int run_executable(const char *path, bool verbose) {
+    fflush(stderr);
+    console_end_utf8();
     if (verbose) {
         fprintf(stderr, "[axis] running '%s'...\n", path);
     }
@@ -828,6 +830,7 @@ static int check_file(const char *input_path, const Options *opts) {
 
 int main(int argc, char **argv) {
     diag_init();
+    console_begin_utf8();
     atexit(axis_cleanup);
 
     Options opts;

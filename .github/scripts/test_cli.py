@@ -815,6 +815,30 @@ def test_many_files(f):
     f.build_and_run("main.axis", level="-O0").expect(0, f"{total}\n{total}\n")
 
 
+def test_names_in_other_languages(f):
+    folder = "Größe 日本語 мир"
+    f.write(f"{folder}/число.axis", """
+        mode script
+        import parts/lib.axis
+        writeln(lib.number())
+        writeln("größe 数")
+        """)
+    f.write(f"{folder}/parts/lib.axis", number_file(7))
+    for _ in range(2):          # the second time from the cache
+        f.axis("run", f"{folder}/число.axis").expect(0, "7\ngröße 数\n")
+    f.write(f"{folder}/main.axis", """
+        import parts/lib.axis
+
+        func main() -> i32:
+            return lib.number()
+        """)
+    f.axis("build", "main.axis", "-o", "программа", cwd=folder).expect(0)
+    r = subprocess.run([f.file(f"{folder}/программа")], capture_output=True, timeout=60)
+    assert r.returncode == 7, r
+    f.write(f"{folder}/main.axis", "func main() -> i32:\n    return x\n")
+    f.axis("check", f"{folder}/main.axis").expect(1, "", f'File "{folder}/main.axis", line 2')
+
+
 def test_long_expressions(f):
     """They work up to a limit, and are an error above it"""
     def program(value):
