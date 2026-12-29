@@ -19,6 +19,8 @@ AXIS is a programming language with Python-like syntax. It has two modes:
 
 Both modes produce native x86-64 machine code via the AXCC compiler.
 
+This is the first chapter of the guide. All chapters are listed in the [contents](README.md).
+
 ## Installation
 
 **Windows:** download `axis-installer.exe` from the [latest release](https://github.com/AGDNoob/axis-lang/releases/latest) and run it. Leave "Add AXIS to PATH" checked, so that you can use `axis` in every folder.
