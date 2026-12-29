@@ -31,7 +31,7 @@ Source Code (.axis)
      │
      ▼
 ┌──────────┐
-│  Parser  │  parser.c (~1880 lines)
+│  Parser  │  parser.c (~1960 lines)
 │          │  Token stream → Abstract Syntax Tree (AST)
 └────┬─────┘
      │
@@ -43,26 +43,26 @@ Source Code (.axis)
      │
      ▼
 ┌──────────────────┐
-│ Semantic Analyzer │  semantic.c (~1880 lines)
+│ Semantic Analyzer │  semantic.c (~2240 lines)
 │                  │  Type checking, scope analysis, stack layout
 └────┬─────────────┘
      │
      ▼
 ┌──────────────┐
-│ IR Generator │  irgen.c (~1790 lines)
+│ IR Generator │  irgen.c (~1930 lines)
 │              │  AST → Three-address intermediate representation
 └────┬─────────┘
      │
      ▼
 ┌──────────────────┐
-│    Optimizer     │  opt_*.c (~3570 lines): passes on flat IR
-│                  │  ssa.c (~990 lines): SSA form
-│                  │  ssa_*.c (~4230 lines): passes on SSA form
+│    Optimizer     │  opt_*.c (~3700 lines): passes on flat IR
+│                  │  ssa.c (~1000 lines): SSA form
+│                  │  ssa_*.c (~4250 lines): passes on SSA form
 └────┬─────────────┘
      │
      ▼
 ┌───────────────────┐
-│ x64 Code Generator│  x64.c (~2550 lines), regalloc.c (~890 lines), asm.c (~340 lines)
+│ x64 Code Generator│  x64.c (~2610 lines), regalloc.c (~900 lines), asm.c (~340 lines)
 │                   │  IR → registers → x86-64 machine code + relocations
 └────┬──────────────┘
      │
@@ -73,7 +73,7 @@ Source Code (.axis)
 └─────────────┘
 ```
 
-Total: approximately 26,700 lines of C (36 source files, 20 headers).
+Total: approximately 27,700 lines of C (36 source files, 20 headers).
 
 ## Programs with Several Files
 
