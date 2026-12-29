@@ -66,6 +66,8 @@ g.away.score = 1
 
 ## Arrays of Fields
 
+With the `Player` from above:
+
 ```axis
 players: (Player; 5)
 players[0].name = "Bob"
@@ -121,7 +123,7 @@ It works wherever a value of this field is allowed, such as in an assignment, as
 
 ## Copying Fields
 
-Use `copy` for explicit deep copies:
+Assigning a field copies all of its members, with or without `copy` in front:
 
 ```axis
 original: Vec2
