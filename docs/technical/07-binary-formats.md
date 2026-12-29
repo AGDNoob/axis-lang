@@ -113,14 +113,13 @@ Some operations need more than a few instructions. For these, the generated code
 
 ## Relocation Resolution
 
-Both writers resolve the relocations recorded by the x64 backend:
+Calls between functions of the program are already resolved by the code generator. The writers resolve the rest, calls of runtime routines and addresses of strings:
 
 1. **Lay out sections** at their final virtual addresses
 2. **Walk the relocation list** and compute the target address for each entry
 3. **Patch the machine code** with the resolved values:
-   - `RELOC_REL32`: `target - (site + 4)` (PC-relative)
-   - `RELOC_ABS64`: absolute target address
-   - `RELOC_RIP_REL32`: `target - (site + 4)` adjusted for `.rdata` offset
+   - `RELOC_REL32`: `target - (site + 4)` for a call
+   - `RELOC_RIP_REL32`: `target - (site + 4)` for a string
 
 ## Binary Size
 

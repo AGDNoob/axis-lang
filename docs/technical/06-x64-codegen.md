@@ -97,11 +97,11 @@ Not all addresses are known while the code is written. The generator leaves them
 
 | Relocation type | Description |
 | --- | --- |
-| `RELOC_REL32` | 32-bit PC-relative offset (for CALL and JMP) |
-| `RELOC_ABS64` | 64-bit absolute address (for data pointers) |
-| `RELOC_RIP_REL32` | 32-bit RIP-relative offset (for `.rdata` references) |
+| `RELOC_REL32` | 32-bit PC-relative offset, for calls |
+| `RELOC_RIP_REL32` | 32-bit RIP-relative offset, for strings |
+| `RELOC_ABS64` | 64-bit absolute address, not used at the moment |
 
-The PE or ELF writer fills them in when it knows where the sections are.
+Calls between functions of the program are filled in as soon as all functions are written. The PE or ELF writer fills in the others when it knows where the sections are.
 
 ## Output
 
@@ -109,7 +109,7 @@ The result is an `X64Ctx` structure with
 
 - the `.text` buffer: machine code and jump tables
 - the `.rdata` buffer: string literals
-- the list of relocations
+- the relocations that are still open
 - the functions and their offsets in `.text`
 
 The PE or ELF writer makes the executable from it.
