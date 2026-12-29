@@ -29,4 +29,4 @@ New to AXIS? Begin with [Getting Started](01-getting-started.md) and go through 
 | Chapter | What you learn |
 | ------- | -------------- |
 | 13. [Multiple Files](13-imports.md) | All rules for `import` and `export` |
-| 14. [Tutorial: A Program With Several Files](14-tutorial-multiple-files.md) | Build one yourself, step by step |
+| 14. [Tutorial: A Program With Several Files](14-tutorial-multiple-files.md) | Split a program into several files, step by step |

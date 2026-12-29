@@ -1,6 +1,8 @@
 # Multiple Files
 
-> **New in v1.4.0.** This chapter explains all rules. If you want to try it out first, start with the [tutorial](14-tutorial-multiple-files.md), it builds a program with several files step by step.
+> **New in v1.4.0**
+
+This chapter has all rules. The [tutorial](14-tutorial-multiple-files.md) splits a program into several files, step by step.
 
 A program can be split into several files. With `export`, a file says what other files can use. With `import`, another file uses it.
 
