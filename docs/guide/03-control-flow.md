@@ -1,5 +1,7 @@
 # Control Flow
 
+> To run the examples, put `mode script` in the first line of your file, see [Getting Started](01-getting-started.md#running-the-examples).
+
 ## Conditionals: `when` / `else when` / `else`
 
 AXIS uses `when` instead of `if`:

@@ -87,6 +87,21 @@ axis hello.axis -o hello
 
 The output is a standalone binary with zero runtime dependencies. On Windows, write the ending `.exe` yourself, otherwise you cannot start the file.
 
+## Running the Examples
+
+The examples in the next chapters leave out the `mode` line. To run one, put it into a file that starts with `mode script`:
+
+```axis
+mode script
+
+x: i32 = 42
+writeln(x)
+```
+
+Without this line, AXIS takes the file for a program in compile mode, and reports an error because there is code outside of functions.
+
+Some examples use a variable, a function or a field from an example before them. Put both into your file then. Lines marked with `ERROR` show what is not allowed, so leave them out.
+
 ## Checking Without Compiling
 
 Use `axis check` to validate a source file without producing a binary:

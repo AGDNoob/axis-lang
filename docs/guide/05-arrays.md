@@ -1,5 +1,7 @@
 # Arrays
 
+> To run the examples, put `mode script` in the first line of your file, see [Getting Started](01-getting-started.md#running-the-examples).
+
 ## Declaring Arrays
 
 Arrays have a fixed size and element type:

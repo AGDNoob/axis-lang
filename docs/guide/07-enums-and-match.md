@@ -1,5 +1,7 @@
 # Enums and Match
 
+> To run the examples, put `mode script` in the first line of your file, see [Getting Started](01-getting-started.md#running-the-examples).
+
 ## Enums
 
 Enums define a set of named constants:

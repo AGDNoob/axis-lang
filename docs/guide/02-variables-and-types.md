@@ -1,5 +1,7 @@
 # Variables and Types
 
+> To run the examples, put `mode script` in the first line of your file, see [Getting Started](01-getting-started.md#running-the-examples).
+
 ## Declaring Variables
 
 Variables are declared with a name, type, and optional initial value:

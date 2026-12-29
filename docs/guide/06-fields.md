@@ -1,5 +1,7 @@
 # Fields
 
+> To run the examples, put `mode script` in the first line of your file, see [Getting Started](01-getting-started.md#running-the-examples).
+
 Fields are custom data types that group related values. They're similar to structs in C, but without methods.
 
 ## Defining a Field

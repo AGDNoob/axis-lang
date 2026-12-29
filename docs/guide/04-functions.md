@@ -1,5 +1,7 @@
 # Functions
 
+> To run the examples, put `mode script` in the first line of your file, see [Getting Started](01-getting-started.md#running-the-examples).
+
 ## Defining Functions
 
 ```axis
