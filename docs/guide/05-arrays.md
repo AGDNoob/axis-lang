@@ -56,12 +56,21 @@ when arr[1] > 10:          # OK — used in expression
 
 ## Supported Element Types
 
-Arrays can hold any integer type or `str`:
+Arrays can hold integers, `bool`, `str`, [enums](07-enums-and-match.md) and [fields](06-fields.md#arrays-of-fields):
 
 ```axis
 bytes: (u8; 4) = [0, 127, 200, 255]
 words: (i64; 2) = [1000000, 2000000]
 names: (str; 3) = ["Alice", "Bob", "Charlie"]
+flags: (bool; 2) = [True, False]
+```
+
+They can also hold other arrays:
+
+```axis
+grid: ((i32; 3); 2)      # 2 rows with 3 numbers each
+grid[1][2] = 5
+writeln(grid[1][2])      # 5
 ```
 
 ## Compound Assignment on Elements
