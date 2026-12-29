@@ -128,7 +128,9 @@ update y as i8               # from here on, y is an i8
 writeln(y)                   # 44
 ```
 
-A larger type always keeps the value. A smaller type cuts the number off if it does not fit, like the 300 above, so the compiler prints a warning.
+A larger type keeps the value. A smaller type cuts the number off if it does not fit, like the 300 above, so the compiler prints a warning.
+
+Be careful with negative numbers: unsigned types do not have them. `-5` becomes `18446744073709551611` as a `u64`, and there is no warning.
 
 Only integers can be cast. A `bool` cannot become a number, and a number cannot become a `bool`.
 
