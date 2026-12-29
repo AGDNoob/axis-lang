@@ -11,7 +11,7 @@ Operand types (`IROperKind`):
 - `NONE` — unused operand slot
 - `TEMP` — virtual register (numbered sequentially)
 - `IMM` — immediate integer value
-- `STACK` — stack-relative address
+- `STACK` — place in the stack frame, `--dump-ir` prints it as `[rbp-8]`
 - `LABEL` — branch target
 - `FUNC` — function reference
 - `STR` — index into the string table
@@ -81,7 +81,7 @@ Each comparison produces 0 or 1 in the destination temporary.
 | Opcode | Description |
 | --- | --- |
 | `WRITE` | Output value |
-| `READ` | Input value (read/readln/readchar variant stored in instruction) |
+| `READ` | Read a line as a number (0) or as text (1), or ask if the last input has failed (3). The variant is an immediate operand |
 
 ### Memory
 
@@ -113,7 +113,7 @@ Each comparison produces 0 or 1 in the destination temporary.
 
 | Opcode | Description |
 | --- | --- |
-| `SYSCALL` | System call with argument count |
+| `SYSCALL` | Reserved. The semantic analyzer rejects `syscall`, it is not supported yet |
 
 ## Translation Patterns
 
@@ -124,11 +124,11 @@ Binary operations are decomposed into three-address form:
 ```text
 a + b * c
 →
-  t0 = LOAD_VAR b
-  t1 = LOAD_VAR c
-  t2 = MUL t0, t1
-  t3 = LOAD_VAR a
-  t4 = ADD t3, t2
+  t0 = LOAD_VAR a
+  t1 = LOAD_VAR b
+  t2 = LOAD_VAR c
+  t3 = MUL t1, t2
+  t4 = ADD t0, t3
 ```
 
 Short-circuit evaluation for `and`/`or` generates conditional jumps:
@@ -139,13 +139,14 @@ x and y
   t0 = <evaluate x>
   JZ t0, label_false
   t1 = <evaluate y>
-  JZ t1, label_false
-  t2 = LOAD_IMM 1
+  t2 = MOV t1
   JMP label_end
 label_false:
   t2 = LOAD_IMM 0
 label_end:
 ```
+
+`or` does the same with `JNZ` and the value 1.
 
 ### Control Flow Patterns
 
@@ -204,7 +205,7 @@ Top-level statements of a script become a function of their own. Everything else
 
 ### String Table
 
-String literals are collected into a string table during IR generation. Each string gets an index, and `LOAD_STR` references it by index. The x64 backend later emits these strings into the `.rdata` section.
+String literals are collected into a string table during IR generation. Each string gets an index, and `LOAD_STR` references it by index. The PE writer puts these strings into the `.rdata` section, the ELF writer into the second segment.
 
 ## Next
 
