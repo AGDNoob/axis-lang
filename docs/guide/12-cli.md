@@ -87,7 +87,7 @@ axis program.axis        # compile → builds it, asks for the name of the outpu
 
 ![Optimization levels](img/cli-opt-levels.svg)
 
-> **Changed in v1.4.0:** every level does something different. In v1.3.1, `-O1`, `-O2` and `-Os` were the same.
+> **Changed in v1.4.0:** every level does something different.
 
 A program does the same at every level, only faster or slower. The step from `-O0` to `-O1` is the largest, `-O3` helps mostly programs that work on arrays ([Benchmarks](../Benchmarks.md)).
 

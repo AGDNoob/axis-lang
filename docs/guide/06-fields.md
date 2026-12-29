@@ -119,9 +119,9 @@ writeln(start.x)    # 30
 writeln(start.y)    # 0
 ```
 
-It works wherever a value of this field is allowed, such as in an assignment, as an argument or inside another constructor.
+It works wherever a value of this field is allowed, also as an argument or inside another constructor.
 
-> **New in v1.4.0:** constructors work in every expression. Before, they were only allowed in declarations, as arguments and inside other constructors.
+> **New in v1.4.0:** constructors work in every expression, for example in an assignment.
 
 ## Copying Fields
 
