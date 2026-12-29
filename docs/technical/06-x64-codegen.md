@@ -34,7 +34,7 @@ Functions of an AXIS program use the same convention on Windows and Linux:
 
 Arrays and fields are passed as an address. An `update` parameter has a second, hidden argument: the address where the new value goes.
 
-Only the built-in routines for input, output and memory follow the rules of the system: calls into the Windows API with shadow space, or Linux system calls.
+The [runtime routines](07-binary-formats.md#runtime-routines) for input, output and strings are called in the same way. Inside, they follow the rules of the system: calls of `msvcrt.dll` with shadow space on Windows, system calls on Linux.
 
 ## Stack Frame
 
@@ -82,6 +82,10 @@ Every instruction uses the size of the AXIS type:
 | `i64`, `u64`, `str` | 8 bytes | `rax`, `rcx`, … |
 
 Calculations with small types use 32-bit registers. The result is brought back to the size of the type afterwards, so it wraps around where the type does.
+
+## Copying Memory
+
+Arrays and fields with up to 128 bytes are copied with single moves of up to 8 bytes, larger ones with `rep movsq`. Setting them to zero works the same way, with `rep stosq` for more than 128 bytes. `copy`, `copy.runtime` and `copy.compile` make no difference.
 
 ## Jump Tables
 
