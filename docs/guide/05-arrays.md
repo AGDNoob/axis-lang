@@ -114,18 +114,9 @@ writeln(original[0])    # 99
 
 ### Copy Modes
 
-In compile mode, there are two copy variants:
+You can also write `copy.runtime` or `copy.compile` instead of `copy`. All three do the same.
 
-```axis
-arr2: (i32; 5) = copy arr1            # default (same as copy.runtime)
-arr3: (i32; 5) = copy.runtime arr1    # explicit runtime-optimized
-arr4: (i32; 5) = copy.compile arr1    # compile-time-optimized
-```
-
-- **`copy` / `copy.runtime`** — Uses `REP MOVSB` for memory-to-memory copy. Fast at runtime, especially for larger arrays.
-- **`copy.compile`** — Generates an inline byte-copy loop. Produces a smaller binary but may be slightly slower for large copies.
-
-In script mode, both behave identically.
+> **Changed in v1.4.0:** the compiler chooses the fastest way to copy by the size of the array.
 
 ## Next
 
