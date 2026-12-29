@@ -123,10 +123,10 @@ Calls between functions of the program are already resolved by the code generato
 
 ## Binary Size
 
-Typical AXIS executables are very small because there is no runtime, no standard library, and no dynamic linking overhead (on Linux). A minimal compile-mode program produces:
+AXIS executables are small, because they only contain the code of the program and the runtime routines. A minimal compile-mode program has:
 
-- Windows PE: ~3 KB
-- Linux ELF: ~2–3 KB
+- Windows PE: 2.5 KB
+- Linux ELF: 4.1 KB. The second segment starts at 4096 bytes, so no program is smaller than that
 
 ## Next
 

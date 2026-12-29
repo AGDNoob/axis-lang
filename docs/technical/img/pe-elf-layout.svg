@@ -29,20 +29,19 @@
 
   <!-- PE data sections -->
   <rect x="58" y="222" width="208" height="28" rx="4" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
-  <text x="162" y="241" text-anchor="middle" font-size="11" fill="#1E40AF">.text (code, execute/read)</text>
+  <text x="162" y="241" text-anchor="middle" font-size="11" fill="#1E40AF">.text (code, read + execute)</text>
 
   <rect x="58" y="256" width="208" height="28" rx="4" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
-  <text x="162" y="275" text-anchor="middle" font-size="11" fill="#1E40AF">.rdata (strings, read-only)</text>
+  <text x="162" y="275" text-anchor="middle" font-size="11" fill="#1E40AF">.rdata (strings, read + write)</text>
 
   <rect x="58" y="290" width="208" height="28" rx="4" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
   <text x="162" y="309" text-anchor="middle" font-size="11" fill="#1E40AF">.idata (imports)</text>
 
-  <rect x="58" y="324" width="208" height="28" rx="4" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
-  <text x="162" y="343" text-anchor="middle" font-size="11" fill="#1E40AF">.data (writable data)</text>
+  <text x="162" y="343" text-anchor="middle" font-size="11" font-weight="bold" fill="#1E40AF">Functions of msvcrt.dll</text>
 
   <!-- PE info -->
   <text x="162" y="374" text-anchor="middle" font-size="11" fill="#374151">Image base: 0x400000</text>
-  <text x="162" y="392" text-anchor="middle" font-size="12" font-weight="bold" fill="#2563EB">~3 KB typical</text>
+  <text x="162" y="392" text-anchor="middle" font-size="12" font-weight="bold" fill="#2563EB">from 2.5 KB</text>
 
   <!-- ELF64 column title -->
   <text x="478" y="24" text-anchor="middle" font-size="16" font-weight="bold" fill="#059669">ELF64 (Linux)</text>
@@ -63,21 +62,21 @@
   <!-- ELF segments -->
   <rect x="374" y="142" width="208" height="60" rx="4" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1"/>
   <text x="478" y="164" text-anchor="middle" font-size="11" font-weight="bold" fill="#065F46">Segment 1</text>
-  <text x="478" y="180" text-anchor="middle" font-size="10" fill="#374151">.text + stubs (read + execute)</text>
+  <text x="478" y="180" text-anchor="middle" font-size="10" fill="#374151">code (read + execute)</text>
 
   <rect x="374" y="210" width="208" height="60" rx="4" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1"/>
   <text x="478" y="232" text-anchor="middle" font-size="11" font-weight="bold" fill="#065F46">Segment 2</text>
-  <text x="478" y="248" text-anchor="middle" font-size="10" fill="#374151">.data (read + write)</text>
+  <text x="478" y="248" text-anchor="middle" font-size="10" fill="#374151">strings (read + write)</text>
 
   <!-- ELF info -->
   <text x="478" y="298" text-anchor="middle" font-size="11" font-weight="bold" fill="#065F46">Direct syscalls — no libc</text>
 
   <rect x="390" y="310" width="176" height="52" rx="4" fill="white" stroke="#6EE7B7" stroke-width="1"/>
   <text x="478" y="330" text-anchor="middle" font-size="10" fill="#374151">write(1) · read(0) · exit(60) · brk(12)</text>
-  <text x="478" y="348" text-anchor="middle" font-size="10" fill="#374151">Entry: _start → main → sys_exit</text>
+  <text x="478" y="348" text-anchor="middle" font-size="10" fill="#374151">Entry: stub → main → exit</text>
 
   <text x="478" y="380" text-anchor="middle" font-size="11" fill="#374151">Load address: 0x400000</text>
-  <text x="478" y="398" text-anchor="middle" font-size="12" font-weight="bold" fill="#059669">~2 KB typical</text>
+  <text x="478" y="398" text-anchor="middle" font-size="12" font-weight="bold" fill="#059669">from 4.1 KB</text>
 
   <!-- VS label -->
   <text x="320" y="226" text-anchor="middle" font-size="20" font-weight="bold" fill="#9CA3AF">vs</text>
