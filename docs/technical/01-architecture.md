@@ -153,10 +153,10 @@ This avoids most `malloc`/`free` calls and memory leaks. The most important oper
 
 The driver handles:
 
-1. **Command-line parsing**: Source file, output path, `--pe`/`--elf` format flags
-2. **Mode detection**: Scans the first non-comment line for `mode script` or `mode compile`
+1. **Command-line parsing**: Command (`run`, `build`, `check`), source file, output path, format, optimization level, dump and check flags
+2. **Mode detection**: Skips blank lines, comments and imports, and looks if the next line is `mode script`. A file without a `mode` line is in compile mode
 3. **Script mode caching**: If the source file is in script mode, AXCC checks `<dir>/__axcache__/<basename>-<version>.exe` (or no extension on Linux). The compiler version is part of the name, so a new version never runs programs built by an old one. Next to the binary, a file with the same name and `.sources` at the end lists the binary itself, the main file and all imported files, one per line: size, FNV-1a hash (64 bit) of the content, and path from the folder of the main file. If all these files are still the same, AXCC runs the cached binary directly. Otherwise it recompiles and updates the cache. The new files are written under names of their own and then renamed, so the same script can run or start several times at once. If Windows does not allow to replace the cached binary because it is still running, AXCC runs the new one directly and deletes it afterwards. The time of the last change does not matter.
-4. **Pipeline execution**: Calls each stage in sequence, passing the output of one stage as input to the next.
+4. **Pipeline execution**: Calls each stage in sequence, passing the output of one stage as input to the next. `axis check` stops after the semantic analyzer. Scripts and programs with `-O0` do not go through all optimizer passes, see [Optimizations](08-optimizations.md#levels)
 
 ## Next
 
