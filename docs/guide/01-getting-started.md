@@ -112,7 +112,7 @@ Use `axis check` to validate a source file without producing a binary:
 axis check program.axis --all
 ```
 
-This reports all syntax and semantic errors at once, plus optional warnings for dead code (`--dead`) and unused variables (`--unused`). See [Command-Line Interface](12-cli.md) for details.
+This reports several errors at once instead of stopping at the first one, plus optional warnings for dead code (`--dead`) and unused variables (`--unused`). See [Command-Line Interface](12-cli.md) for details.
 
 ## VS Code Extension
 
@@ -132,7 +132,7 @@ If you already know AXIS, these are the parts of the guide to look at. Everythin
 | Constructors in every expression: `p = Vec2(1, 2)` | [Fields](06-fields.md#constructors) |
 | Default values of members that call a function | [Fields](06-fields.md#using-fields) |
 | Enum values above 32 bits | [Enums and Match](07-enums-and-match.md#custom-underlying-type) |
-| `update x as type` in branches and loops | [Operators](08-operators.md#type-casting) |
+| `update x as type` in branches and loops | [Operators](08-operators.md#casts-in-branches-and-loops) |
 | Scripts are optimized | [Script Mode](10-script-mode.md#performance) |
 | `-O1`, `-O2` and `-Os` are different levels | [Command-Line Interface](12-cli.md#optimization-levels) |
 | `axis check` looks at imported files, and can read from standard input | [Command-Line Interface](12-cli.md#check-flags) |

@@ -13,7 +13,7 @@ func add(a: i32, b: i32) -> i32:
 ```
 
 - `func` starts a function definition
-- Parameters have explicit types, and the function cannot change them
+- Parameters have explicit types and are read-only
 - `-> type` declares the return type; `return` returns a value
 
 ## Calling Functions
