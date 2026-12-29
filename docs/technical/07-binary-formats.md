@@ -17,10 +17,9 @@ COFF Header
 Optional Header (PE32+)
 Section Headers
 ─────────────────
-.text   (code, execute/read)
-.rdata  (string literals, read-only)
-.idata  (import table)
-.data   (writable data)
+.text   (code and runtime routines, execute/read)
+.rdata  (string literals and data of the runtime routines, read/write)
+.idata  (import table, read/write)
 ```
 
 ### Key Parameters
@@ -30,11 +29,20 @@ Section Headers
 | Image base | `0x00400000` |
 | File alignment | 512 bytes |
 | Section alignment | 4096 bytes |
-| Stack size | Default |
+| Stack size | 8 MB |
+| Subsystem | Console |
 
 ### Import Table
 
-AXIS programs use Windows API functions for I/O, memory, and process management. The import table in `.idata` references `kernel32.dll` and lists the needed functions (e.g., `WriteFile`, `ReadFile`, `GetStdHandle`, `ExitProcess`, `HeapAlloc`).
+AXIS programs use functions of `msvcrt.dll`, which is part of Windows. The import table in `.idata` always lists the same ten:
+
+| Functions | Purpose |
+| --- | --- |
+| `printf`, `putchar` | Output |
+| `getchar` | Input |
+| `malloc`, `realloc`, `free`, `strlen`, `strcmp` | Strings |
+| `_write` | Error message for a division by zero |
+| `exit` | End of the program |
 
 The PE writer builds the import directory, import lookup table, and import address table so the Windows loader can resolve these at load time.
 
@@ -43,7 +51,7 @@ The PE writer builds the import directory, import lookup table, and import addre
 The PE entry point is a small stub that:
 
 1. Calls the generated top-level code (or `main()` in compile mode)
-2. Calls `ExitProcess` with the return value
+2. Calls `exit` with the return value of `main()`, or with 0 for a script
 
 ## ELF64 (Linux)
 
