@@ -55,7 +55,7 @@ The PE entry point is a small stub that:
 
 ## ELF64 (Linux)
 
-Written by `elf.c`. The output is a statically linked Linux executable.
+Written by `elf.c`. The output is a statically linked Linux executable. It has no section headers and no symbols.
 
 ### ELF Layout
 
@@ -63,8 +63,8 @@ Written by `elf.c`. The output is a statically linked Linux executable.
 ELF64 Header
 Program Headers (2 × PT_LOAD)
 ─────────────────
-Segment 1: .text + stubs  (read + execute)
-Segment 2: .data           (read + write)
+Segment 1: headers, code and runtime routines                  (read + execute)
+Segment 2: string literals and data of the runtime routines   (read + write)
 ```
 
 ### ELF Key Parameters
@@ -72,7 +72,8 @@ Segment 2: .data           (read + write)
 | Parameter | Value |
 | --- | --- |
 | Load address | `0x400000` |
-| Entry point | `_start` |
+| Segment alignment | 4096 bytes, in the file too |
+| Entry point | A small stub behind the runtime routines |
 
 ### System Calls
 
@@ -83,20 +84,32 @@ Linux executables use direct syscalls instead of shared libraries:
 | `write` | 1 | Output to stdout/stderr |
 | `read` | 0 | Input from stdin |
 | `exit` | 60 | Terminate process |
-| `brk` | 12 | Heap memory allocation |
+| `brk` | 12 | Memory for strings |
 
 ### ELF Entry Point
 
-The ELF entry point (`_start`) is a minimal stub:
+The entry point is a minimal stub:
 
 ```asm
-; call generated code
+sub  rsp, 40
 call main_or_toplevel
-; exit with return value
-mov  edi, eax
+mov  edi, eax    ; for a script: xor edi, edi
 mov  eax, 60     ; sys_exit
 syscall
 ```
+
+## Runtime Routines
+
+Some operations need more than a few instructions. For these, the generated code calls routines that both writers put behind the code of the program:
+
+| Routine | Purpose |
+| --- | --- |
+| `__axis_write_i64`, `__axis_write_u64`, `__axis_write_str`, `__axis_write_bool`, `__axis_write_nl` | Output of one value, or of a line break |
+| `__axis_read_line`, `__axis_read_i64`, `__axis_read_failed` | `input()`, and whether it failed |
+| `__axis_str_concat`, `__axis_str_eq` | `+`, `==` and `!=` for strings |
+| `__axis_div_zero` | Error message for a division by zero |
+
+`pe.c` and `elf.c` have their own versions with the same names. On Windows they call `msvcrt.dll`, on Linux they use system calls. The machine code for reading input is in `axis_rt.h`, and both systems use the same one to convert text to a number. Every program contains all routines, they need less than 1 KB together.
 
 ## Relocation Resolution
 
