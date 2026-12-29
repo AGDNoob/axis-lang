@@ -89,8 +89,8 @@ axis hello.axis
 # Compile mode — produce a standalone binary
 axis hello.axis -o hello.exe        # on Windows
 axis hello.axis -o hello            # on Linux
-axis hello.axis -o hello.exe --pe   # Windows PE, on every system
-axis hello.axis -o hello --elf      # Linux ELF64, on every system
+axis hello.axis -o hello.exe --pe   # for Windows, also built on Linux
+axis hello.axis -o hello --elf      # for Linux, also built on Windows
 
 # Check mode — validate without compiling
 axis check program.axis             # syntax + semantic errors

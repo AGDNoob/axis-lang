@@ -133,7 +133,7 @@ while row <= 3:
 
 ## Labeled Loops
 
-Use `@name` to tag a loop, then `stop @name` or `skip @name` to target it from an inner scope:
+Use `@name` to label a loop, then `stop @name` or `skip @name` to target it from an inner scope:
 
 ```axis
 row: i32 = 1
@@ -149,7 +149,7 @@ row: i32 = 1
     row = row + 1
 ```
 
-The `@name` tag goes before the loop keyword. Loop flags work on `while`, `repeat`, and `for`. Unlabeled `stop` and `skip` still apply to the innermost loop.
+The label `@name` goes before the loop keyword. Labels work on `while`, `repeat`, and `for`. Unlabeled `stop` and `skip` still apply to the innermost loop.
 
 ## Next
 

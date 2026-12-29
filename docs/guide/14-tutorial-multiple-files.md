@@ -370,6 +370,6 @@ What you have used:
 
 ---
 
-*This is the last chapter of the AXIS Language Guide. Now you know the whole language, go and build something.*
+*This is the last chapter of the AXIS Language Guide.*
 
 ← [Multiple Files](13-imports.md)
