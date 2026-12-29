@@ -18,7 +18,7 @@ From lowest to highest:
 | 8 | `<<` `>>` | Left |
 | 9 | `+` `-` | Left |
 | 10 | `*` `/` `%` | Left |
-| 11 | `-` `not` (unary) | Right (prefix) |
+| 11 | `-` `not` `!` (unary) | Right (prefix) |
 | 12 | `[]` `.` (index, field access) | Left (postfix) |
 
 ## AST Node Types
@@ -33,14 +33,14 @@ From lowest to highest:
 | `IDENT` | Variable reference |
 | `BINARY` | Binary operation (op, left, right) |
 | `UNARY` | Unary operation (op, operand) |
-| `CALL` | Function call (name, arguments) |
+| `CALL` | Function call or constructor of a field (name, arguments) |
 | `INDEX` | Array index `arr[i]` |
 | `FIELD_ACCESS` | Field member access `obj.member` |
 | `ENUM_ACCESS` | Enum variant access `Color.Red` |
 | `ARRAY_LIT` | Array literal |
 | `COPY` | Copy expression (`copy expr`) |
 | `COPY_CAST` | Copy with type cast (`copy expr as type`) |
-| `RANGE` | Range expression `start..end` with optional step |
+| `RANGE` | `range(start, end)` with optional step, only in `for` loops |
 | `INPUT` | Built-in `input()` / `input(prompt)` expression |
 | `INPUT_FAILED` | Per-variable input failure check (`var_input_failed()`) |
 
@@ -48,7 +48,7 @@ From lowest to highest:
 
 | Kind | Description |
 | --- | --- |
-| `VAR_DECL` | Variable declaration (always with a type) |
+| `VAR_DECL` | Variable declaration (always with a type), also with `const` or `alias` |
 | `ASSIGN` | Variable assignment |
 | `INDEX_ASSIGN` | Array element assignment |
 | `FIELD_ASSIGN` | Field member assignment |
@@ -56,14 +56,14 @@ From lowest to highest:
 | `EXPR` | Expression used as statement |
 | `WRITE` | Output statement |
 | `IF` | Conditional with optional else |
-| `WHILE` | While loop |
-| `REPEAT` | Infinite loop |
-| `FOR` | For loop (range or array iteration) |
-| `BREAK` | Exit loop |
-| `CONTINUE` | Skip to next iteration |
+| `WHILE` | While loop, with an optional label |
+| `REPEAT` | Infinite loop, with an optional label |
+| `FOR` | For loop (range or array iteration), with an optional label |
+| `BREAK` | Exit the innermost loop, or the one with the given label |
+| `CONTINUE` | Skip to the next iteration of this loop |
 | `RETURN` | Return from function |
 | `MATCH` | Pattern matching statement |
-| `SYSCALL` | System call |
+| `SYSCALL` | System call, not supported yet: the semantic analyzer reports an error |
 | `UPDATE_CAST` | Update variable type (`update name as type`) |
 
 ### Top-Level Definitions
