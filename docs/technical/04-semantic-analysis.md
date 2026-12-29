@@ -70,15 +70,18 @@ The results are the `joins` of the statement: name, type and stack slot. The IR 
 
 ## Stack Layout
 
-During analysis, each local variable is assigned a stack offset. Offsets grow downward from the end of the stack frame:
+During analysis, each local variable is assigned a stack offset. Offsets grow downward from the end of the stack frame. Numbers and strings are aligned to their size:
 
 ```text
-[end - 8]   ← first local
-[end - 16]  ← second local
+[end - 4]   ← first local, i32
+[end - 8]   ← second local, i32
+[end - 16]  ← third local, i64
 ...
 ```
 
-The total stack size is recorded per function and used later by the x64 code generator for the function prologue.
+All variables together have 8 MB, the size of the stack. If a function needs more, the analyzer reports an error.
+
+The total size is recorded per function. The final stack frame is often smaller, because the optimizer moves variables into registers.
 
 ## Next
 
