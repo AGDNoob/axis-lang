@@ -11,7 +11,7 @@ func add(a: i32, b: i32) -> i32:
 ```
 
 - `func` starts a function definition
-- Parameters have explicit types
+- Parameters have explicit types, and the function cannot change them
 - `-> type` declares the return type; `return` returns a value
 
 ## Calling Functions
@@ -24,9 +24,7 @@ writeln(result)    # 30
 
 ## The `update` Modifier
 
-By default, parameters are passed by value and are read-only. To modify the caller's variable, use `update`:
-
-![Normal parameter vs update parameter](img/update-modifier.svg)
+Parameters are read-only: a function can use them, but the compiler reports an error if it tries to change them. With `update`, the function changes the variable of the caller:
 
 ```axis
 func double(update x: i32):
@@ -37,7 +35,9 @@ double(val)
 writeln(val)    # 10
 ```
 
-A parameter without a modifier cannot be changed inside the function, the compiler reports an error. To change it without touching the caller's variable, use `copy`:
+## The `copy` Modifier
+
+With `copy`, the function gets its own copy. It can change the copy, and the variable of the caller stays the same:
 
 ```axis
 func try_double(copy x: i32):
@@ -47,6 +47,8 @@ val: i32 = 5
 try_double(val)
 writeln(val)    # still 5
 ```
+
+![copy parameter vs update parameter](img/update-modifier.svg)
 
 ## Multiple `update` Parameters
 
