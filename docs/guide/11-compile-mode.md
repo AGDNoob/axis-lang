@@ -29,7 +29,7 @@ The output binary can be distributed and run on any machine with the same OS and
 
 ## Entry Point
 
-Compile mode requires a `main()` function that returns `i32`:
+Compile mode requires a `main()` function. The number it returns becomes the exit code of the program:
 
 ```axis
 mode compile
@@ -39,7 +39,7 @@ func main() -> i32:
     return 0    // exit code
 ```
 
-The return value becomes the process exit code. Without a return type the exit code is 0. `main()` cannot have parameters.
+You can also leave out the return type, `func main():`. The exit code is 0 then. `main()` cannot have parameters.
 
 ## Helper Functions
 

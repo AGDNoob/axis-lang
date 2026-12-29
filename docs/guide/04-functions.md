@@ -69,7 +69,7 @@ writeln(y)    # 1
 
 ## Compile Mode: `main()`
 
-In compile mode, your program needs a `main()` function that returns `i32`. The return value becomes the process exit code:
+In compile mode, your program needs a `main()` function. The number it returns becomes the exit code of the program:
 
 ```axis
 mode compile
