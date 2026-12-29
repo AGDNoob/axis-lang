@@ -19,21 +19,23 @@ AXIS is a programming language with Python-like syntax. It has two modes:
 
 Both modes produce native x86-64 machine code via the AXCC compiler.
 
-## Building AXCC
+## Installation
 
-You need a C compiler (GCC or compatible).
+**Windows:** download `axis-installer.exe` from the [latest release](https://github.com/AGDNoob/axis-lang/releases/latest) and run it. Leave "Add AXIS to PATH" checked, so that you can use `axis` in every folder.
+
+**Linux** (x86-64, also in WSL):
 
 ```bash
-# Windows (MinGW)
-cd axcc
-mingw32-make CC=gcc
-
-# Linux
-cd axcc
-make CC=gcc
+curl -fsSL https://raw.githubusercontent.com/AGDNoob/axis-lang/main/installer/install-linux.sh | bash
 ```
 
-This produces a single binary: `axis.exe` (Windows) or `axis` (Linux). No other dependencies.
+Then open a new terminal and check that it works:
+
+```bash
+axis --version
+```
+
+You can also build the compiler yourself, see [Building from Source](../../README.md#building-from-source).
 
 ## Your First Program
 
@@ -48,7 +50,7 @@ writeln("Hello, World!")
 Run it:
 
 ```bash
-./axis hello.axis
+axis hello.axis
 ```
 
 Output:

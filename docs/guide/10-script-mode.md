@@ -13,7 +13,7 @@ writeln("This compiles to native code and runs")
 ## Running
 
 ```bash
-./axis program.axis
+axis program.axis
 ```
 
 No `-o` flag, no build step. Just run.
