@@ -1,42 +1,36 @@
 # Tutorial: A Program With Several Files
 
-> **New in v1.4.0.** You need this version for the tutorial, `axis --version` shows which one you have.
+> **New in v1.4.0**
 
-In this tutorial, a hero fights a dragon. The program starts as one file. Step by step it gets a second file, a folder, a second program that uses the same code, and at the end it becomes a standalone binary.
+This chapter splits a program into several files, step by step. All rules are in [Multiple Files](13-imports.md).
 
-You should know [functions](04-functions.md) and [fields](06-fields.md). All rules about imports are in [Multiple Files](13-imports.md), here you only need to follow the steps.
+## Starting Point
 
-## Step 1: One File
+The program is one file, `main.axis`. It has a field, three functions, and the code that uses them:
 
-Make a new folder, and in it a file `main.axis`:
+`main.axis`:
 
 ```axis
 mode script
 
-Fighter: field:
-    name: str = ""
-    health: i32 = 100
-    strength: i32 = 10
+Rect: field:
+    width: i32 = 0
+    height: i32 = 0
 
-func attack(attacker: Fighter, update target: Fighter):
-    target.health = damaged(target.health, attacker.strength)
+func area(r: Rect) -> i32:
+    return r.width * r.height
 
-func damaged(health: i32, damage: i32) -> i32:
-    when damage > health:
-        return 0
-    return health - damage
+func longest_side(r: Rect) -> i32:
+    return larger(r.width, r.height)
 
-hero: Fighter = Fighter("Hero", 50, 12)
-dragon: Fighter = Fighter("Dragon", 80, 7)
+func larger(a: i32, b: i32) -> i32:
+    when a > b:
+        return a
+    return b
 
-while hero.health > 0 and dragon.health > 0:
-    attack(dragon, hero)
-    attack(hero, dragon)
-
-write("Hero: ")
-writeln(hero.health)
-write("Dragon: ")
-writeln(dragon.health)
+room: Rect = Rect(5, 4)
+writeln(area(room))            # 20
+writeln(longest_side(room))    # 5
 ```
 
 Run it:
@@ -45,328 +39,218 @@ Run it:
 axis main.axis
 ```
 
-```text
-Hero: 1
-Dragon: 0
-```
+## Moving Code to a Second File
 
-That was close. The program works, but everything is in one place: what a fighter is, how a fight works, and the story of this one fight. If you want to write a second story, you have to copy the rest.
+Create `shapes.axis` next to `main.axis`, and move the field and the functions there. Everything that `main.axis` uses needs `export`:
 
-## Step 2: Move the Fighters to Their Own File
-
-Make a file `fighter.axis` next to `main.axis`, and move the field and both functions to it. Write `export` in front of everything that `main.axis` needs:
-
-`fighter.axis`:
+`shapes.axis`:
 
 ```axis
-export Fighter: field:
-    name: str = ""
-    health: i32 = 100
-    strength: i32 = 10
+export Rect: field:
+    width: i32 = 0
+    height: i32 = 0
 
-export func attack(attacker: Fighter, update target: Fighter):
-    target.health = damaged(target.health, attacker.strength)
+export func area(r: Rect) -> i32:
+    return r.width * r.height
 
-func damaged(health: i32, damage: i32) -> i32:
-    when damage > health:
-        return 0
-    return health - damage
+export func longest_side(r: Rect) -> i32:
+    return larger(r.width, r.height)
+
+func larger(a: i32, b: i32) -> i32:
+    when a > b:
+        return a
+    return b
 ```
 
-It has no `mode` line, because you never start this file. Only the file that you start needs one.
+The file has no `mode` line. Only the file you start needs one.
 
-In `main.axis`, the `import` line takes the place of what you have moved:
+`main.axis` imports the new file:
 
 `main.axis`:
 
 ```axis
 mode script
 
-import fighter.axis
+import shapes.axis
 
-hero: fighter.Fighter = fighter.Fighter("Hero", 50, 12)
-dragon: fighter.Fighter = fighter.Fighter("Dragon", 80, 7)
-
-while hero.health > 0 and dragon.health > 0:
-    fighter.attack(dragon, hero)
-    fighter.attack(hero, dragon)
-
-write("Hero: ")
-writeln(hero.health)
-write("Dragon: ")
-writeln(dragon.health)
+room: shapes.Rect = shapes.Rect(5, 4)
+writeln(shapes.area(room))            # 20
+writeln(shapes.longest_side(room))    # 5
 ```
 
-Start it as before. You only name `main.axis`, the compiler finds the other file through the `import` line:
+You still run `axis main.axis`. The compiler finds `shapes.axis` through the `import` line.
 
-```bash
-axis main.axis
-```
+## Private Functions
 
-```text
-Hero: 1
-Dragon: 0
-```
-
-The import line has the ending of the file, `fighter.axis`. In the code it is only `fighter`.
-
-## Step 3: Some Things Stay Private
-
-`damaged` has no `export`. It is a helper of `fighter.axis`, and nobody else has to know about it. Try to use it in `main.axis` anyway, with this line at the end:
+`larger` has no `export`, so it is private. Using it in `main.axis` is an error:
 
 ```axis
-writeln(fighter.damaged(10, 3))
+writeln(shapes.larger(1, 2))    # ERROR
 ```
 
 ```text
-  File "main.axis", line 16
-    writeln(fighter.damaged(10, 3))
+  File "main.axis", line 8
+    writeln(shapes.larger(1, 2))    # ERROR
             ^
-  Error: 'damaged' is private in 'fighter.axis', write 'export' in front of it to use it here
+  Error: 'larger' is private in 'shapes.axis', write 'export' in front of it to use it here
 ```
 
-You get the same message if you forget an `export`. Here it is what we want, so delete the line again.
+Private names do not collide. `main.axis` can have its own function `larger`.
 
-Private names are never in the way: `main.axis` could have its own function `damaged`, and both would work.
+## Importing Single Names
 
-## Step 4: Import Single Names
-
-`fighter.Fighter` is a bit long. If you list the names that you need, you can use them without the file in front:
+List the names to use them without the file in front:
 
 `main.axis`:
 
 ```axis
 mode script
 
-import Fighter, attack from fighter.axis
+import Rect, area, longest_side from shapes.axis
 
-hero: Fighter = Fighter("Hero", 50, 12)
-dragon: Fighter = Fighter("Dragon", 80, 7)
-
-while hero.health > 0 and dragon.health > 0:
-    attack(dragon, hero)
-    attack(hero, dragon)
-
-write("Hero: ")
-writeln(hero.health)
-write("Dragon: ")
-writeln(dragon.health)
+room: Rect = Rect(5, 4)
+writeln(area(room))            # 20
+writeln(longest_side(room))    # 5
 ```
 
-Now the code looks like in step 1, but the file is half as long.
+## Using a Folder
 
-Which way is better? With `fighter.attack`, everybody sees where the function comes from. With single names, the code is shorter. Use what is easier to read.
-
-## Step 5: Use a Folder
-
-The program should draw a bar for the health. That has nothing to do with fighting, so it gets its own file. Make a folder `ui`, and in it a file `bar.axis`:
+Files can be in folders. Create the folder `output` with the file `report.axis`:
 
 ```text
 main.axis
-fighter.axis
-ui/
-    bar.axis
+shapes.axis
+output/
+    report.axis
 ```
 
-`ui/bar.axis`:
+`output/report.axis`:
 
 ```axis
-import Fighter from ../fighter.axis
+import Rect, area from ../shapes.axis
 
-// One # for every 5 points of health
-export func show(fighter: Fighter):
-    write(fighter.name)
-    write(" ")
-    write(fighter.health)
-    write(" ")
-    points: i32 = 5
-    while points <= fighter.health:
-        write("#")
-        points += 5
-    writeln("")
+export func print_rect(name: str, r: Rect):
+    write(name)
+    write(": ")
+    write(r.width)
+    write(" x ")
+    write(r.height)
+    write(" = ")
+    writeln(area(r))
 ```
 
-An imported file can have imports too. The path starts at the folder of the file that it is written in. `bar.axis` is in `ui`, so it needs `..` to go up one folder.
-
-`main.axis` is one folder higher, and goes down into `ui`:
+A path starts at the folder of the file with the `import` line. `..` is the folder above.
 
 `main.axis`:
 
 ```axis
 mode script
 
-import Fighter, attack from fighter.axis
-import ui/bar.axis
+import Rect from shapes.axis
+import output/report.axis
 
-hero: Fighter = Fighter("Hero", 50, 12)
-dragon: Fighter = Fighter("Dragon", 80, 7)
-
-while hero.health > 0 and dragon.health > 0:
-    attack(dragon, hero)
-    attack(hero, dragon)
-    bar.show(hero)
-    bar.show(dragon)
+room: Rect = Rect(5, 4)
+report.print_rect("Room", room)    # Room: 5 x 4 = 20
 ```
 
-```text
-Hero 43 ########
-Dragon 68 #############
-Hero 36 #######
-Dragon 56 ###########
-Hero 29 #####
-Dragon 44 ########
-Hero 22 ####
-Dragon 32 ######
-Hero 15 ###
-Dragon 20 ####
-Hero 8 #
-Dragon 8 #
-Hero 1
-Dragon 0
-```
+In the code, the file has the last part of its path as name, without `.axis`: `report`.
 
-The name in the code is only the last part of the path: `import ui/bar.axis` gives you `bar`.
+Both files import `Rect`. It is the same type in both, because every file is loaded only once.
 
-Both `main.axis` and `bar.axis` import `Fighter`. The compiler still loads `fighter.axis` only once, so it is the same type in both files, and `main.axis` can pass its hero to `bar.show`.
+## Using the Files in Another Program
 
-## Step 6: A Second Program
+A second program can import the same files. Create `total.axis` next to `main.axis`:
 
-Now it pays off. The hero should fight in an arena, against one enemy after the other. This is a new program, but the fight is the same.
-
-The loop is still in `main.axis`. You cannot import it from there, because `main.axis` is a script with code outside of functions. So make it a function, and add it at the end of `fighter.axis`:
-
-```axis
-export func duel(update hero: Fighter, update enemy: Fighter):
-    while hero.health > 0 and enemy.health > 0:
-        attack(enemy, hero)
-        attack(hero, enemy)
-```
-
-Then make a file `arena.axis` next to `main.axis`:
-
-`arena.axis`:
+`total.axis`:
 
 ```axis
 mode script
 
-import Fighter, duel from fighter.axis
-import ui/bar.axis
+import Rect, area from shapes.axis
+import output/report.axis
 
-hero: Fighter = Fighter("Hero", 50, 12)
-
-enemy: Fighter = Fighter("Rat", 10, 1)
-duel(hero, enemy)
-bar.show(hero)
-
-enemy = Fighter("Wolf", 30, 4)
-duel(hero, enemy)
-bar.show(hero)
-
-enemy = Fighter("Troll", 60, 6)
-duel(hero, enemy)
-bar.show(hero)
+rooms: (Rect; 3) = [Rect(5, 4), Rect(3, 3), Rect(6, 2)]
+total: i32 = 0
+for room in rooms:
+    report.print_rect("Room", room)
+    total += area(room)
+writeln(total)
 ```
 
-```bash
-axis arena.axis
-```
+Output:
 
 ```text
-Hero 49 #########
-Hero 37 #######
-Hero 7 #
+Room: 5 x 4 = 20
+Room: 3 x 3 = 9
+Room: 6 x 2 = 12
+41
 ```
 
-`enemy = Fighter("Wolf", 30, 4)` gives the variable a completely new value. Constructors in an assignment are also new in v1.4.0.
+If you change `shapes.axis`, the change applies to both programs. The scripts are compiled again on their next run.
 
-There are two programs now, and what they have in common exists only once. If you change `attack`, both of them change. Scripts notice this on their own: they are compiled again if one of their imported files has changed.
+## Compile Mode
 
-## Step 7: A Standalone Binary
+Imports work the same in compile mode:
 
-Imports work the same in compile mode. Make a file `game.axis`, with a `main()` function this time:
-
-`game.axis`:
+`app.axis`:
 
 ```axis
 mode compile
 
-import Fighter, duel from fighter.axis
-import ui/bar.axis as health
+import Rect from shapes.axis
+import output/report.axis as out
 
 func main() -> i32:
-    hero: Fighter = Fighter("Hero", 50, 12)
-    dragon: Fighter = Fighter("Dragon", 80, 7)
-
-    duel(hero, dragon)
-    health.show(hero)
-    health.show(dragon)
+    out.print_rect("Room", Rect(5, 4))
     return 0
 ```
 
-`as health` gives the file another name, only in `game.axis`. This helps if two files have the same name, or if a name is already taken.
+`as` gives the imported file another name, here `out`.
 
-Build it, and start the result:
+Build it and run the result:
 
 ```bash
 # Windows
-axis game.axis -o game.exe
-./game.exe
+axis app.axis -o app.exe
+./app.exe
 
 # Linux
-axis game.axis -o game
-./game
+axis app.axis -o app
+./app
 ```
+
+Output:
 
 ```text
-Hero 1
-Dragon 0
+Room: 5 x 4 = 20
 ```
 
-All three files are in this one binary. You can give it to somebody who does not have AXIS, and none of the `.axis` files are needed any more.
+The binary contains the code of all files. The `.axis` files are not needed to run it.
 
-## Step 8: Check Everything
+## Checking
 
-`axis check` looks at the file and at everything it imports, without running it:
+`axis check` also checks the imported files:
 
 ```bash
-axis check game.axis --all
+axis check app.axis --all
 ```
 
 ```text
-game.axis: OK
+app.axis: OK
 ```
 
-If there is a mistake in `fighter.axis`, the message shows that file and the line in it. With `--all`, you also get a warning for imports that you do not use.
+If there is an error in an imported file, the message shows the name of that file.
 
-The [VS Code extension](https://marketplace.visualstudio.com/items?itemName=axis-lang.axis-language) does the same while you type.
+## Summary
 
-## What You Have Now
-
-```text
-main.axis            the fight with the dragon, a script
-arena.axis           the arena, a script
-game.axis            the fight with the dragon, a standalone binary
-fighter.axis         what a fighter is, and how a fight works
-ui/
-    bar.axis         how a fighter looks on the screen
-```
-
-What you have used:
-
-| You want to | Write |
-| ----------- | ----- |
-| Make something available to other files | `export` in front of `func`, a field or an enum |
-| Use a whole file | `import fighter.axis`, then `fighter.attack(...)` |
-| Use single names | `import Fighter, attack from fighter.axis` |
-| Use a file in a folder | `import ui/bar.axis` |
-| Use a file in the folder above | `import ../fighter.axis` |
-| Give a file another name | `import ui/bar.axis as health` |
-
-## Try It Yourself
-
-- Give `Fighter` a new member `armor: i32 = 0` that makes every hit weaker. You only need to change `fighter.axis`, all three programs still work.
-- Put an enum `Element` with `Fire`, `Water` and `Earth` in a file `element.axis`, export it, and use it in `fighter.axis`.
-- Let the player type the name of the hero with `input()`, see [I/O](09-io.md).
+| Goal | Code |
+| ---- | ---- |
+| Make a function, a field or an enum available to other files | `export` in front of it |
+| Import a file | `import shapes.axis`, then `shapes.area(...)` |
+| Import single names | `import Rect, area from shapes.axis` |
+| Import a file from a folder | `import output/report.axis` |
+| Import a file from the folder above | `import ../shapes.axis` |
+| Give a file another name | `import output/report.axis as out` |
 
 ---
 
