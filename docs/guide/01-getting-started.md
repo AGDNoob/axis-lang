@@ -74,17 +74,16 @@ func main() -> i32:
 Build it:
 
 ```bash
-# Windows PE
-./axis hello.axis -o hello
+# Windows
+axis hello.axis -o hello.exe
+./hello.exe
 
-# Linux ELF64
-./axis hello.axis -o hello --elf
-
-# Explicit PE
-./axis hello.axis -o hello.exe --pe
+# Linux
+axis hello.axis -o hello
+./hello
 ```
 
-The output is a standalone binary with zero runtime dependencies.
+The output is a standalone binary with zero runtime dependencies. On Windows, write the ending `.exe` yourself, otherwise you cannot start the file.
 
 ## Checking Without Compiling
 

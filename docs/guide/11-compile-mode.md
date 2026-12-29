@@ -15,15 +15,14 @@ func main() -> i32:
 ## Building
 
 ```bash
-# Windows PE executable
-./axis program.axis -o program
+# Windows
+axis program.axis -o program.exe
 
-# Linux ELF64 executable
-./axis program.axis -o program --elf
-
-# Explicit PE (e.g. cross-compile on Linux)
-./axis program.axis -o program.exe --pe
+# Linux
+axis program.axis -o program
 ```
+
+On Windows, write the ending `.exe` yourself, otherwise you cannot start the file.
 
 The output binary can be distributed and run on any machine with the same OS and architecture. No AXIS installation needed on the target machine.
 
@@ -76,6 +75,14 @@ AXCC can produce both PE (Windows) and ELF (Linux) binaries from the same machin
 - `--pe` — force Windows PE output
 - `--elf` — force Linux ELF64 output
 - No flag — use the current OS default (PE on Windows, ELF on Linux)
+
+```bash
+# A Windows program, built on Linux
+axis program.axis -o program.exe --pe
+
+# A Linux program, built on Windows
+axis program.axis -o program --elf
+```
 
 ## Checking Without Compiling
 

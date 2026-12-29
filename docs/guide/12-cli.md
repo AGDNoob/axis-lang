@@ -23,7 +23,8 @@ Compile-mode files are rejected — use `build` for those. Format flags (`--pe`,
 Compile a compile-mode file to a standalone binary.
 
 ```bash
-axis build program.axis -o program
+axis build program.axis -o program.exe    # Windows
+axis build program.axis -o program        # Linux
 ```
 
 Script-mode files are rejected — use `run` for those.
@@ -53,9 +54,11 @@ If no subcommand is given, the compiler peeks at the `mode` declaration:
 - **Script file** → cached in `__axcache__/` and executed (like `run`)
 - **Compile file** → compiled to binary (like `build`); prompts for output path if `-o` is not set
 
+A file without a `mode` line is a compile file.
+
 ```bash
-axis hello.axis          # script → runs it
-axis program.axis -o out # compile → builds it
+axis hello.axis          # script  → runs it
+axis program.axis        # compile → builds it, asks for the name of the output
 ```
 
 ---
@@ -64,7 +67,7 @@ axis program.axis -o out # compile → builds it
 
 | Flag | Description |
 | ---- | ----------- |
-| `-o <file>` | Set output file path. Default: input name with `.exe` (Windows) or no extension (Linux). |
+| `-o <file>` | Set output file path. Default: input name with `.exe` (Windows) or no extension (Linux). With `-o`, the name is used as it is, so write `.exe` yourself on Windows. |
 | `--pe` | Force output as Windows PE executable. |
 | `--elf` | Force output as Linux ELF64 executable. |
 

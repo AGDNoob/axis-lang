@@ -87,9 +87,10 @@ Or search for **"AXIS"** in the Extensions sidebar (`Ctrl+Shift+X`).
 axis hello.axis
 
 # Compile mode — produce a standalone binary
-axis hello.axis -o hello            # default format for current OS
-axis hello.axis -o hello --pe       # Windows PE
-axis hello.axis -o hello --elf      # Linux ELF64
+axis hello.axis -o hello.exe        # on Windows
+axis hello.axis -o hello            # on Linux
+axis hello.axis -o hello.exe --pe   # Windows PE, on every system
+axis hello.axis -o hello --elf      # Linux ELF64, on every system
 
 # Check mode — validate without compiling
 axis check program.axis             # syntax + semantic errors
